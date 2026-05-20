@@ -18,7 +18,7 @@ pub struct PluginId(pub u64);
 pub struct CapabilityToken(pub u64);
 
 /// Explicit transaction block mapping cross-process message variations.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u8)]
 pub enum MessageType {
     InvokeCommand = 0,
