@@ -4,24 +4,27 @@ pub mod enforcer;
 
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
-use std::process::{Command, Child};
-use std::sync::Arc;
 use ipc_channel::ipc::IpcSender;
+use std::process::{Child, Command};
+use std::sync::Arc;
 
 /// Operational errors encountered during child process spawning and handle bootstrapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostManagerError {
     BinarySpawnFailed,
     BootstrapLinkFailed,
-    NodeRegistrationFailed,
 }
 
 impl std::fmt::Display for HostManagerError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            HostManagerError::BinarySpawnFailed => write!(f, "Failed to spawn child worker process binary target"),
-            HostManagerError::BootstrapLinkFailed => write!(f, "Failed to instantiate operating system bootstrap channel links"),
-            HostManagerError::NodeRegistrationFailed => write!(f, "Failed to log active node inside routing matrix map"),
+            HostManagerError::BinarySpawnFailed => {
+                write!(f, "Failed to spawn child worker process binary target")
+            }
+            HostManagerError::BootstrapLinkFailed => write!(
+                f,
+                "Failed to instantiate operating system bootstrap channel links"
+            ),
         }
     }
 }
@@ -71,16 +74,19 @@ impl FerrumHostManager {
             .map_err(|_| HostManagerError::BinarySpawnFailed)?;
 
         // 4. Block synchronously on the server socket until the child connects and passes its runtime transmission channel
-        let (_, raw_handshake_bytes) = server.accept()
+        let (_, raw_handshake_bytes) = server
+            .accept()
             .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
 
         // 5. Deserialize the unmanaged OS file descriptor channel handle sent by the child
         let child_tx_channel: IpcSender<Vec<u8>> = bincode::deserialize(&raw_handshake_bytes)
             .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
 
-        // 6. Register the active channel handle into our central communication router mesh matrix via register_node
-        self.router.register_node(persona, child_tx_channel)
-            .map_err(|_| HostManagerError::NodeRegistrationFailed)?;
+        // 6. Securely execute the asynchronous router registration task inside a block context
+        let router_clone = Arc::clone(&self.router);
+        tokio::runtime::Handle::current().block_on(async move {
+            router_clone.register_node(persona, child_tx_channel).await;
+        });
 
         // 7. Log the active child handle to allow clean process termination scoping later
         let mut workers = self.active_workers.lock().unwrap();
