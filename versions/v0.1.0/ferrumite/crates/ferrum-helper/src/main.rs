@@ -1,30 +1,59 @@
-use std::env;
-use std::process::exit;
+// Inside /crates/ferrum-helper/src/main.rs
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+mod persona;
+
+use persona::WorkerPersona;
+use std::env;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
 
-    // The first argument represents the required process persona
-    let process_type = args.get(1).map(|s| s.as_str()).unwrap_or("unknown");
+    // 1. Extract required command-line routing configurations passed down by the Parent Host Manager
+    let mut persona_opt = None;
+    let mut bootstrap_opt = None;
 
-    match process_type {
-        "--type=renderer" => {
-            // production complete execution boundary for Servo engine
-            ferrum_core::renderer::run_renderer_loop().await?;
+    for arg in &args {
+        if arg.starts_with("--type=") {
+            persona_opt = match &arg[7..] {
+                "renderer" => Some(WorkerPersona::Renderer),
+                "gpu" => Some(WorkerPersona::Gpu),
+                "plugin-host" => Some(WorkerPersona::PluginHost),
+                _ => None,
+            };
+        } else if arg.starts_with("--bootstrap-channel=") {
+            bootstrap_opt = Some(arg[20..].to_string());
         }
-        "--type=gpu" => {
-            // isolated WebRender graphics canvas loop
-            ferrum_core::gpu::run_gpu_loop().await?;
+    }
+
+    // 2. Fail closed immediately if an unauthorized process execution format is attempted
+    let persona = match persona_opt {
+        Some(p) => p,
+        None => {
+            eprintln!("Error: Missing or invalid worker --type specification.");
+            std::process::exit(1);
         }
-        "--type=plugin-host" => {
-            // deterministic Fuel-tracked Wasm isolation host
-            ferrum_core::plugin_host::run_plugin_host_loop().await?;
+    };
+
+    let bootstrap_channel_name = match bootstrap_opt {
+        Some(b) => b,
+        None => {
+            eprintln!("Error: Missing required parent --bootstrap-channel connection token.");
+            std::process::exit(1);
         }
-        _ => {
-            eprintln!("Fatal error: Unknown or missing Ferrumite process identity flag.");
-            exit(1);
+    };
+
+    // 3. Apply the strict kernel-level security isolation profile BEFORE starting any system loops
+    unsafe {
+        if let Err(err) = persona.apply_sandboxing_profile() {
+            eprintln!("Security Sandbox Failure: {}", err);
+            std::process::exit(1);
         }
+    }
+
+    // 4. Enter the dedicated process isolation event loop execution chain
+    if let Err(err) = persona.run_event_loop(&bootstrap_channel_name) {
+        eprintln!("Runtime Process Failure: {}", err);
+        std::process::exit(1);
     }
 
     Ok(())

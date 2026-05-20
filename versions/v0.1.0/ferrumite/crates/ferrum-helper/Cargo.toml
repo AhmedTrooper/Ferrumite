@@ -1,8 +1,10 @@
 [package]
 name = "ferrum-helper"
-version.workspace = true
-edition.workspace = true
+version = "0.1.0"
+edition = "2024"
 
 [dependencies]
-ferrum-core = { path = "../ferrum-core" }
-tokio.workspace = true
+ferrum-sandbox = { path = "../ferrum-sandbox" }
+ferrum-ipc-protocol = { path = "../ferrum-ipc-protocol" }
+ferrum-shm = { path = "../ferrum-shm" }
+ipc-channel = "0.18.0"
