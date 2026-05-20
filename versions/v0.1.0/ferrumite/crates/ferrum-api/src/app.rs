@@ -253,28 +253,34 @@ impl ApplicationHandler for AppRunner {
         match event {
             WindowEvent::RedrawRequested => {
                 if let (Some(surface), Some(shm)) = (&mut self.sb_surface, &self.shm) {
-                    if let Some(ref window) = self.window {
-                        let size = window.inner_size();
-                        if size.width > 0 && size.height > 0 {
-                            let _ = surface.resize(
-                                std::num::NonZeroU32::new(size.width).unwrap(),
-                                std::num::NonZeroU32::new(size.height).unwrap(),
-                            );
+                    // ONLY paint if a fresh frame is ready
+                    if shm.get_state() == ferrum_shm::ShmState::ReadyToRead as u8 {
+                        if let Some(ref window) = self.window {
+                            let size = window.inner_size();
+                            if size.width > 0 && size.height > 0 {
+                                let _ = surface.resize(
+                                    std::num::NonZeroU32::new(size.width).unwrap(),
+                                    std::num::NonZeroU32::new(size.height).unwrap(),
+                                );
 
-                            let mut buffer = surface.buffer_mut().unwrap();
-                            let shm_data = shm.as_slice();
-                            
-                            // Copy SHM data to softbuffer (RGBA -> softbuffer format 0x00RRGGBB)
-                            for (i, pixel) in buffer.iter_mut().enumerate() {
-                                let offset = i * 4;
-                                if offset + 3 < shm_data.len() {
-                                    let r = shm_data[offset] as u32;
-                                    let g = shm_data[offset + 1] as u32;
-                                    let b = shm_data[offset + 2] as u32;
-                                    *pixel = (r << 16) | (g << 8) | b;
+                                let mut buffer = surface.buffer_mut().unwrap();
+                                let shm_data = shm.as_slice();
+                                
+                                // Copy SHM data to softbuffer (RGBA -> softbuffer format 0x00RRGGBB)
+                                for (i, pixel) in buffer.iter_mut().enumerate() {
+                                    let offset = i * 4;
+                                    if offset + 3 < shm_data.len() {
+                                        let r = shm_data[offset] as u32;
+                                        let g = shm_data[offset + 1] as u32;
+                                        let b = shm_data[offset + 2] as u32;
+                                        *pixel = (r << 16) | (g << 8) | b;
+                                    }
                                 }
+                                buffer.present().unwrap();
+
+                                // Signal that we are done reading
+                                shm.set_state(ferrum_shm::ShmState::Idle);
                             }
-                            buffer.present().unwrap();
                         }
                     }
                 }

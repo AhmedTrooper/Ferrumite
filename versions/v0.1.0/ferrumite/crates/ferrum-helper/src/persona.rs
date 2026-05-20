@@ -86,10 +86,16 @@ impl WorkerPersona {
             loop {
                 let state = render_state_clone.lock().unwrap();
                 if let Some((ref s, ref info, ref renderer)) = *state {
+                    // 1. Signal we are starting a write
+                    s.set_state(ferrum_shm::ShmState::Writing);
+
                     unsafe {
                         let data = s.as_mut_slice();
                         renderer.render_frame(data, info.width, info.height);
                     }
+
+                    // 2. Signal the frame is complete and ready for the Main process to display
+                    s.set_state(ferrum_shm::ShmState::ReadyToRead);
 
                     // Simulate a JS call after 300 frames (~5 seconds)
                     if frame == 300 {
