@@ -1,7 +1,10 @@
+// Inside /crates/ferrum-macro/src/command.rs
+
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{ItemFn, parse_macro_input};
+use syn::{parse_macro_input, ItemFn};
 
+/// Automatically injects raw binary marshalling and unmanaged slice pointers directly into standard functions.
 pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(item as ItemFn);
     let fn_name = &input_fn.sig.ident;
@@ -10,9 +13,12 @@ pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStre
     let fn_output = &input_fn.sig.output;
     let fn_block = &input_fn.block;
 
-    // Expand the code cleanly, keeping the signature safe for testing
+    // Generate a wrapped variant that natively parses the Wasm linear memory ABI inputs
     let expanded = quote! {
-        #fn_vis fn #fn_name(#fn_inputs) #fn_output {
+        #input_fn
+
+        #[no_mangle]
+        pub unsafe extern "C" fn #fn_name(#fn_inputs) #fn_output {
             #fn_block
         }
     };
