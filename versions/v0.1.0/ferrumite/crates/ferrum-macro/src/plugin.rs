@@ -8,7 +8,6 @@ use syn::{parse_macro_input, ItemStruct};
 pub fn expand_ferrum_plugin(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_struct = parse_macro_input!(item as ItemStruct);
     let struct_name = &input_struct.ident;
-    let struct_vis = &input_struct.vis;
 
     let expanded = quote! {
         #input_struct
