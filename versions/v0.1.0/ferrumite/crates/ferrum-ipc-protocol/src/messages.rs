@@ -27,11 +27,20 @@ pub enum MessageType {
     SharedMemorySync = 3,
     WatchdogPing = 4,
     WatchdogPong = 5,
+    InitializeRenderer = 6,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ShmInfo {
+    pub os_id: String,
+    pub size: usize,
+    pub width: u32,
+    pub height: u32,
 }
 
 /// The immutable header appended to every binary transport packet inside Ferrumite.
 /// We use explicit C representation to maintain exact multi-process network byte ordering.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(C)]
 pub struct MessageHeader {
     pub magic: [u8; 4],        // Always b"FRMT"

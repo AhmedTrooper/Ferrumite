@@ -2,12 +2,15 @@ use crate::error::{FerrumError, Result};
 use crate::window::WindowBuilder;
 use ferrum_core::FerrumEngineCore;
 use ferrum_core::host::window::FerrumWindowBridge;
+use ferrum_shm::FerrumShm;
+use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, ShmInfo};
 use std::path::PathBuf;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ControlFlow, EventLoop};
 use winit::window::Window;
+use softbuffer::{Context, Surface};
 
 pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
@@ -107,6 +110,8 @@ impl App {
             window: None,
             window_bridge: None,
             window_builder: self.window_builder,
+            shm: None,
+            sb_surface: None,
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -119,6 +124,8 @@ struct AppRunner {
     window: Option<Arc<Window>>,
     window_bridge: Option<FerrumWindowBridge>,
     window_builder: WindowBuilder,
+    shm: Option<Arc<FerrumShm>>,
+    sb_surface: Option<Surface<Arc<Window>, Arc<Window>>>,
 }
 
 impl ApplicationHandler for AppRunner {
@@ -134,6 +141,50 @@ impl ApplicationHandler for AppRunner {
                 let window_arc = Arc::new(w);
                 let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
                 
+                // Initialize softbuffer context and surface
+                if let Ok(context) = Context::new(Arc::clone(&window_arc)) {
+                    if let Ok(surface) = Surface::new(&context, Arc::clone(&window_arc)) {
+                        self.sb_surface = Some(surface);
+                    }
+                }
+
+                // Initialize Shared Memory for 1024x768 RGBA (4 bytes per pixel)
+                let width = 1024;
+                let height = 768;
+                let shm_size = width * height * 4;
+                let shm_id = format!("ferrum_shm_{}", std::process::id());
+                
+                if let Ok(shm) = FerrumShm::create(&shm_id, shm_size) {
+                    let shm_arc = Arc::new(shm);
+                    self.shm = Some(Arc::clone(&shm_arc));
+
+                    // Tell the Renderer process to connect to this SHM
+                    let info = ShmInfo {
+                        os_id: shm_id,
+                        size: shm_size,
+                        width: width as u32,
+                        height: height as u32,
+                    };
+
+                    let payload = bincode::serialize(&info).unwrap_or_default();
+                    let header = MessageHeader::new(
+                        MessageType::InitializeRenderer,
+                        0,
+                        0,
+                        0,
+                        payload.len() as u32,
+                    );
+
+                    let router = self.core.router();
+                    tokio::spawn(async move {
+                        let _ = router.dispatch_packet(
+                            ferrum_core::ipc::ProcessIdentity::Renderer,
+                            &header,
+                            &payload
+                        ).await;
+                    });
+                }
+
                 self.window = Some(window_arc);
                 self.window_bridge = Some(bridge);
                 println!("[UI Engine] Window successfully mapped and requested for presentation.");
@@ -149,8 +200,35 @@ impl ApplicationHandler for AppRunner {
     ) {
         match event {
             WindowEvent::RedrawRequested => {
-                // In a real app, this is where we would swap the buffers from the Renderer process.
-                // For now, we just acknowledge the OS event to keep the window mapped.
+                if let (Some(surface), Some(shm)) = (&mut self.sb_surface, &self.shm) {
+                    if let Some(ref window) = self.window {
+                        let size = window.inner_size();
+                        if size.width > 0 && size.height > 0 {
+                            let _ = surface.resize(
+                                std::num::NonZeroU32::new(size.width).unwrap(),
+                                std::num::NonZeroU32::new(size.height).unwrap(),
+                            );
+
+                            let mut buffer = surface.buffer_mut().unwrap();
+                            let shm_data = shm.as_slice();
+                            
+                            // Copy SHM data to softbuffer (RGBA -> softbuffer format 0x00RRGGBB)
+                            for (i, pixel) in buffer.iter_mut().enumerate() {
+                                let offset = i * 4;
+                                if offset + 3 < shm_data.len() {
+                                    let r = shm_data[offset] as u32;
+                                    let g = shm_data[offset + 1] as u32;
+                                    let b = shm_data[offset + 2] as u32;
+                                    *pixel = (r << 16) | (g << 8) | b;
+                                }
+                            }
+                            buffer.present().unwrap();
+                        }
+                    }
+                }
+                if let Some(ref window) = self.window {
+                    window.request_redraw();
+                }
             }
             WindowEvent::Resized(physical_size) => {
                 if let Some(ref bridge) = self.window_bridge {

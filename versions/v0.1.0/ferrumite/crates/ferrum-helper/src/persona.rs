@@ -1,7 +1,9 @@
 // Inside /crates/ferrum-helper/src/persona.rs
 
 use ferrum_sandbox::{SandboxConfig, linux};
+use ferrum_shm::FerrumShm;
 use ipc_channel::ipc::{IpcSender, IpcReceiver};
+use std::sync::Arc;
 
 /// High-level engine personas that our unified worker binary can transform into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -74,15 +76,59 @@ impl WorkerPersona {
 
         println!("[Worker {:?}] Handshake completed successfully. Monitoring incoming packet loop...", self);
 
+        let mut shm: Option<Arc<FerrumShm>> = None;
+
         // 4. Enter the infinite message polling event loop execution state
         loop {
             match worker_rx.recv() {
                 Ok(raw_packet) => {
-                    // Packet received safely across the kernel process boundary!
-                    // In future updates, we pass this directly to our raw command routing tables.
                     if raw_packet.is_empty() {
                         continue;
                     }
+
+                    // Extract header and payload
+                    let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
+                    if raw_packet.len() >= header_size {
+                        let header_res = bincode::deserialize::<ferrum_ipc_protocol::messages::MessageHeader>(&raw_packet[..header_size]);
+                        let payload = &raw_packet[header_size..];
+
+                        if let Ok(header) = header_res {
+                            if header.msg_type == ferrum_ipc_protocol::messages::MessageType::InitializeRenderer {
+                                if let Ok(info) = bincode::deserialize::<ferrum_ipc_protocol::messages::ShmInfo>(payload) {
+                                println!("[Worker Renderer] Attaching to SHM segment: {}", info.os_id);
+                                if let Ok(s) = FerrumShm::attach(&info.os_id) {
+                                    let s_arc = Arc::new(s);
+                                    shm = Some(Arc::clone(&s_arc));
+
+                                    // Start a background rendering "heartbeat" to fill the buffer
+                                    let s_clone = Arc::clone(&s_arc);
+                                    std::thread::spawn(move || {
+                                        let mut frame = 0u64;
+                                        loop {
+                                            unsafe {
+                                                let data = s_clone.as_mut_slice();
+                                                for y in 0..info.height {
+                                                    for x in 0..info.width {
+                                                        let offset = (y * info.width + x) as usize * 4;
+                                                        if offset + 3 < data.len() {
+                                                            // Draw a beautiful animated gradient
+                                                            data[offset] = (x ^ (frame as u32 / 10)) as u8;     // R
+                                                            data[offset + 1] = (y ^ (frame as u32 / 20)) as u8; // G
+                                                            data[offset + 2] = (frame % 255) as u8;            // B
+                                                            data[offset + 3] = 255;                             // A
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            frame += 1;
+                                            std::thread::sleep(std::time::Duration::from_millis(16)); // ~60fps
+                                        }
+                                    });
+                                }
+                            }
+                        }
+                    }
+                    
                     println!("[Worker {:?}] Received incoming packet from Main process (len: {} bytes)", self, raw_packet.len());
                 }
                 Err(_) => {
