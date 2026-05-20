@@ -20,3 +20,4 @@ wasmtime-wasi.workspace = true
 libc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+bincode = "1.3.3"

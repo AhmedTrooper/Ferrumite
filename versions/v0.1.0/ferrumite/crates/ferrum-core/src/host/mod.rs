@@ -78,8 +78,8 @@ impl FerrumHostManager {
         let child_tx_channel: IpcSender<Vec<u8>> = bincode::deserialize(&raw_handshake_bytes)
             .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
 
-        // 6. Register the active channel handle into our central communication router mesh matrix
-        self.router.register_node_route(persona, child_tx_channel)
+        // 6. Register the active channel handle into our central communication router mesh matrix via register_node
+        self.router.register_node(persona, child_tx_channel)
             .map_err(|_| HostManagerError::NodeRegistrationFailed)?;
 
         // 7. Log the active child handle to allow clean process termination scoping later
