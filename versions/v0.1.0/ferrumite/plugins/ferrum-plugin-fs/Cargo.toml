@@ -1,0 +1,7 @@
+[package]
+name = "ferrum-plugin-fs"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ferrum-plugin-api = { path = "../../crates/ferrum-plugin-api" }

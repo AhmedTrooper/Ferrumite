@@ -1,0 +1,8 @@
+[package]
+name = "ferrum-shm"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+shared_memory.workspace = true
+libc.workspace = true
