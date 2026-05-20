@@ -8,3 +8,4 @@ ferrum-sandbox = { path = "../ferrum-sandbox" }
 ferrum-ipc-protocol = { path = "../ferrum-ipc-protocol" }
 ferrum-shm = { path = "../ferrum-shm" }
 ipc-channel = "0.18.0"
+bincode = "1.3.3"
