@@ -1,7 +1,8 @@
 use ferrum_api::app::App;
 use ferrum_api::window::WindowBuilder;
 
-fn main() -> ferrum_api::error::Result<()> {
+#[tokio::main]
+async fn main() -> ferrum_api::error::Result<()> {
     println!("[Ecosystem Setup] Bootstrapping Ferrumite Engine using Builder API...");
 
     let window = WindowBuilder::new()
@@ -12,7 +13,7 @@ fn main() -> ferrum_api::error::Result<()> {
     let app = App::builder()
         .with_window(window)
         // .helper_binary_path(path) is optional, builder auto-resolves for dev
-        .build()?;
+        .build().await?;
 
     println!("[Ecosystem Setup] Running application loop...");
     app.run()

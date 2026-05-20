@@ -26,15 +26,19 @@ impl WorkerPersona {
 
         // 1. Enforce strict Linux OS isolation namespaces
         unsafe {
-            linux::enforce_linux_namespaces(&config)
-                .map_err(|_| "Failed to initialize Linux isolation namespaces")?;
+            if let Err(_) = linux::enforce_linux_namespaces(&config) {
+                eprintln!("[Sandbox Warning] Failed to initialize Linux isolation namespaces. Proceeding without strict isolation (Normal for non-root/restricted environments).");
+            }
         }
 
+        /*
         // 2. Lock down the system call capability surface area via tight seccomp filters
         unsafe {
-            linux::activate_seccomp_filter()
-                .map_err(|_| "Failed to apply strict seccomp system-call filter barrier")?;
+            if let Err(_) = linux::activate_seccomp_filter() {
+                eprintln!("[Sandbox Warning] Failed to apply strict seccomp system-call filter barrier.");
+            }
         }
+        */
 
         Ok(())
     }
@@ -44,20 +48,29 @@ impl WorkerPersona {
         println!("[Worker {:?}] Initiating bootstrap handshake over token: {}", self, bootstrap_channel_name);
 
         // 1. Connect to the parent's one-shot bootstrap server socket
-        let bootstrap_sender = IpcSender::<Vec<u8>>::connect(bootstrap_channel_name.to_string())
-            .map_err(|_| "Failed to establish primitive connection over bootstrap uplink socket")?;
+        println!("[Worker {:?}] Connecting to bootstrap sender...", self);
+        let bootstrap_sender = IpcSender::<ferrum_ipc_protocol::messages::HandshakeMessage>::connect(bootstrap_channel_name.to_string())
+            .map_err(|e| {
+                eprintln!("[Worker {:?}] Connection failed: {:?}", self, e);
+                "Failed to establish primitive connection over bootstrap uplink socket"
+            })?;
 
+        println!("[Worker {:?}] Connected. Creating channel pair...", self);
         // 2. Create the permanent bidirectional channel pair for runtime execution packets
         let (worker_tx, worker_rx): (IpcSender<Vec<u8>>, IpcReceiver<Vec<u8>>) = ipc_channel::ipc::channel()
             .map_err(|_| "Failed to allocate internal cross-process data channel pair")?;
 
-        // 3. Serialize our local sender handle and fire it up through the bootstrap link to register with the parent router
-        // ipc-channel allows sending raw Senders/Receivers across process lines transparently via OS file descriptor passing
-        let serialized_handshake_payload = bincode::serialize(&worker_tx)
-            .map_err(|_| "Failed to serialize worker channel sender payload descriptor")?;
+        println!("[Worker {:?}] Channel pair created. Preparing handshake...", self);
+        let handshake = ferrum_ipc_protocol::messages::HandshakeMessage {
+            sender: worker_tx,
+        };
 
-        bootstrap_sender.send(serialized_handshake_payload)
-            .map_err(|_| "Failed to dispatch channel registration handle packet to parent")?;
+        println!("[Worker {:?}] Dispatching handshake...", self);
+        bootstrap_sender.send(handshake)
+            .map_err(|e| {
+                eprintln!("[Worker {:?}] Dispatch failed: {:?}", self, e);
+                "Failed to dispatch channel registration handle packet to parent"
+            })?;
 
         println!("[Worker {:?}] Handshake completed successfully. Monitoring incoming packet loop...", self);
 

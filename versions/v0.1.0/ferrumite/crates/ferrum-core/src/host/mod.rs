@@ -50,7 +50,7 @@ impl FerrumHostManager {
     }
 
     /// Spawns an isolated child process node, linking it securely back to the central IPC mesh.
-    pub fn spawn_isolated_node(
+    pub async fn spawn_isolated_node(
         &self,
         helper_binary_path: &str,
         persona: ProcessIdentity,
@@ -75,19 +75,17 @@ impl FerrumHostManager {
             .map_err(|_| HostManagerError::BinarySpawnFailed)?;
 
         // 4. Block synchronously on the server socket until the child connects and passes its runtime transmission channel
-        let (_, raw_handshake_bytes) = server
-            .accept()
-            .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
+        // We use spawn_blocking here because ipc-channel's accept() is a blocking OS call.
+        let handshake = tokio::task::spawn_blocking(move || {
+            let (_, handshake) = server.accept().map_err(|_| HostManagerError::BootstrapLinkFailed)?;
+            Ok::<ferrum_ipc_protocol::messages::HandshakeMessage, HostManagerError>(handshake)
+        }).await.map_err(|_| HostManagerError::BootstrapLinkFailed)??;
 
-        // 5. Deserialize the unmanaged OS file descriptor channel handle sent by the child
-        let child_tx_channel: IpcSender<Vec<u8>> = bincode::deserialize(&raw_handshake_bytes)
-            .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
+        // 5. Extract the unmanaged OS file descriptor channel handle sent by the child
+        let child_tx_channel = handshake.sender;
 
-        // 6. Securely execute the asynchronous router registration task inside a block context
-        let router_clone = Arc::clone(&self.router);
-        tokio::runtime::Handle::current().block_on(async move {
-            router_clone.register_node(persona, child_tx_channel).await;
-        });
+        // 6. Securely execute the asynchronous router registration task
+        self.router.register_node(persona, child_tx_channel).await;
 
         // 7. Log the active child handle to allow clean process termination scoping later
         let mut workers = self.active_workers.lock().unwrap();

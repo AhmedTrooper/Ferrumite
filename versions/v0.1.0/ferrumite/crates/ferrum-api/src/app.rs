@@ -32,7 +32,7 @@ impl AppBuilder {
         self
     }
 
-    pub fn build(self) -> Result<App> {
+    pub async fn build(self) -> Result<App> {
         let core = Arc::new(
             FerrumEngineCore::bootstrap()
                 .map_err(|e| FerrumError::BootstrapError(e.to_string()))?,
@@ -68,7 +68,7 @@ impl AppBuilder {
             .to_str()
             .ok_or_else(|| FerrumError::BootstrapError("Invalid helper path".to_string()))?;
 
-        core.launch_sandboxed_workers(helper_str_path)
+        core.launch_sandboxed_workers(helper_str_path).await
             .map_err(|e| FerrumError::BootstrapError(e.to_string()))?;
 
         let event_loop = EventLoop::new().map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -145,9 +145,9 @@ impl ApplicationHandler for AppRunner {
         match event {
             WindowEvent::Resized(physical_size) => {
                 if let Some(ref bridge) = self.window_bridge {
-                    let bridge_ref = bridge;
-                    tokio::runtime::Handle::current().block_on(async move {
-                        if let Err(e) = bridge_ref.dispatch_resize_event(physical_size.width, physical_size.height).await {
+                    let bridge_clone = bridge.clone();
+                    tokio::spawn(async move {
+                        if let Err(e) = bridge_clone.dispatch_resize_event(physical_size.width, physical_size.height).await {
                             eprintln!("[Viewport Error] Failed streaming resize frames to Renderer process: {:?}", e);
                         }
                     });

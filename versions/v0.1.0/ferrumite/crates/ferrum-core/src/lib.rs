@@ -35,21 +35,21 @@ impl FerrumEngineCore {
     }
 
     /// Spawns the standard 3 isolated process architecture layers securely.
-    pub fn launch_sandboxed_workers(
+    pub async fn launch_sandboxed_workers(
         &self,
         helper_binary_path: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         // 1. Fire up the isolated Renderer node context
         self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer)?;
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer).await?;
 
         // 2. Fire up the isolated hardware acceleration GPU node context
         self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu)?;
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu).await?;
 
         // 3. Fire up the isolated WebAssembly runtime Plugin Host context
         self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginHost)?;
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginHost).await?;
 
         println!("[Main Process] All 3 isolated child sandboxes initialized and tracking cleanly.");
         Ok(())

@@ -1,5 +1,14 @@
 // Inside /crates/ferrum-ipc-protocol/src/messages.rs
 
+use serde::{Deserialize, Serialize};
+use ipc_channel::ipc::IpcSender;
+
+/// The initial handshake message sent by a child process to register its communication channel.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct HandshakeMessage {
+    pub sender: IpcSender<Vec<u8>>,
+}
+
 /// Unique identifier mapping a dedicated plugin instance inside the 4th process.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PluginId(pub u64);

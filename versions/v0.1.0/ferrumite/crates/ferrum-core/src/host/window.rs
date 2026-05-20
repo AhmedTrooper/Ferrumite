@@ -6,6 +6,7 @@ use std::sync::Arc;
 use winit::window::Window;
 
 /// Coordinates viewport operations and state mapping from native OS windows directly to our child processes.
+#[derive(Clone)]
 pub struct FerrumWindowBridge {
     router: Arc<FerrumIpcRouter>,
     _window: Arc<Window>,

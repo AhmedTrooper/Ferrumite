@@ -81,8 +81,8 @@ impl FerrumIpcRouter {
     }
 
     /// Bootstraps a temporary, secure one-shot OS server token to pass down during child binary execution forks.
-    pub fn create_bootstrap_link() -> Result<(String, IpcOneShotServer<Vec<u8>>), IpcRouterError> {
-        let (server, server_name) = IpcOneShotServer::<Vec<u8>>::new()
+    pub fn create_bootstrap_link() -> Result<(String, IpcOneShotServer<ferrum_ipc_protocol::messages::HandshakeMessage>), IpcRouterError> {
+        let (server, server_name) = IpcOneShotServer::<ferrum_ipc_protocol::messages::HandshakeMessage>::new()
             .map_err(|_| IpcRouterError::ChannelCreationConnectionFailed)?;
 
         Ok((server_name, server))
