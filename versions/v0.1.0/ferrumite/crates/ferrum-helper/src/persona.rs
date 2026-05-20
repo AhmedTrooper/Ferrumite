@@ -81,11 +81,12 @@ impl WorkerPersona {
         let render_state_clone = Arc::clone(&render_state);
 
         // Start a single background rendering thread
+        let p_tx_loop = parent_tx_main.clone();
         std::thread::spawn(move || {
             let mut frame = 0u64;
             loop {
-                let state = render_state_clone.lock().unwrap();
-                if let Some((ref s, ref info, ref renderer)) = *state {
+                let mut state = render_state_clone.lock().unwrap();
+                if let Some((ref s, ref info, ref mut renderer)) = *state {
                     // Signal we are writing
                     s.set_state(ferrum_shm::ShmState::Writing);
 
@@ -107,7 +108,7 @@ impl WorkerPersona {
                         );
                         let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
                         packet.extend_from_slice(cmd_name);
-                        let _ = parent_tx_main.send(packet);
+                        let _ = p_tx_loop.send(packet);
                     }
                 }
                 drop(state);
@@ -157,7 +158,15 @@ impl WorkerPersona {
                                         
                                         let mut state = render_state.lock().unwrap();
                                         if let Some((_, _, ref mut renderer)) = *state {
-                                            renderer.handle_mouse_click(x, y);
+                                            if let Some(cmd_name) = renderer.handle_mouse_click(x, y) {
+                                                let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                    ferrum_ipc_protocol::messages::MessageType::InvokeCommand,
+                                                    0, 0, 0, cmd_name.len() as u32
+                                                );
+                                                let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                                                packet.extend_from_slice(cmd_name.as_bytes());
+                                                let _ = parent_tx_main.send(packet);
+                                            }
                                         }
                                     }
                                 } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::KeyboardEvent {

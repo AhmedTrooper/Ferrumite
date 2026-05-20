@@ -2,11 +2,20 @@ pub mod constellation;
 
 use crate::renderer::constellation::Constellation;
 
+pub struct InteractiveRegion {
+    pub x: u32,
+    pub y: u32,
+    pub w: u32,
+    pub h: u32,
+    pub command: String,
+}
+
 pub struct ServoRenderer {
     constellation: Constellation,
     pub html_content: String,
     pub focus_id: Option<String>,
     pub input_buffer: String,
+    pub interactive_regions: Vec<InteractiveRegion>,
 }
 
 impl ServoRenderer {
@@ -18,6 +27,7 @@ impl ServoRenderer {
             html_content: String::new(),
             focus_id: None,
             input_buffer: String::new(),
+            interactive_regions: Vec::new(),
         }
     }
 
@@ -27,6 +37,7 @@ impl ServoRenderer {
             html_content: String::new(),
             focus_id: None,
             input_buffer: String::new(),
+            interactive_regions: Vec::new(),
         }
     }
 
@@ -39,25 +50,24 @@ impl ServoRenderer {
         self.constellation.resize(width, height);
     }
 
-    pub fn handle_mouse_click(&mut self, x: u32, y: u32) {
-        // Dashboard Hit-Testing Logic
-        let sidebar_w = 240;
+    pub fn handle_mouse_click(&mut self, x: u32, y: u32) -> Option<String> {
+        for region in &self.interactive_regions {
+            if x >= region.x && x <= region.x + region.w && y >= region.y && y <= region.y + region.h {
+                println!("[Framework] UI Interaction detected: triggering command '{}'", region.command);
+                return Some(region.command.clone());
+            }
+        }
+        
+        // Fallback to internal focus management (will be replaced by Servo's DOM tree)
         let topbar_h = 64;
         let form_y = topbar_h + 100;
-        
-        // Check for Input Box (approximate location)
-        if x > sidebar_w + 40 && x < sidebar_w + 290 && y > form_y && y < form_y + 40 {
-            self.focus_id = Some("cmd-input".to_string());
-            println!("[Servo] Element Focused: <input id='cmd-input'>");
-        } 
-        // Check for Select (approximate location)
-        else if x > sidebar_w + 310 && x < sidebar_w + 560 && y > form_y && y < form_y + 40 {
-            self.focus_id = Some("node-select".to_string());
-            println!("[Servo] Element Focused: <select id='node-select'>");
-        }
-        else {
+        if y > form_y && y < form_y + 40 {
+            if x > 280 && x < 530 { self.focus_id = Some("cmd-input".to_string()); }
+            else if x > 550 && x < 800 { self.focus_id = Some("node-select".to_string()); }
+        } else {
             self.focus_id = None;
         }
+        None
     }
 
     pub fn handle_keyboard_event(&mut self, is_backspace: bool, text: String) {
@@ -197,7 +207,10 @@ impl ServoRenderer {
         }
     }
 
-    pub fn render_frame(&self, buffer: &mut [u8], width: u32, height: u32) {
+    pub fn render_frame(&mut self, buffer: &mut [u8], width: u32, height: u32) {
+        // Clear regions every frame for dynamic layout
+        self.interactive_regions.clear();
+
         // Dashboard Layout Constants
         let sidebar_w = 240;
         let topbar_h = 64;
@@ -325,6 +338,12 @@ impl ServoRenderer {
         let btn_x = sidebar_w + 40;
         let btn_y = card_y + card_h + 40;
         if btn_y + 40 < height {
+            // Register this region in the framework's hit-test map
+            self.interactive_regions.push(InteractiveRegion {
+                x: btn_x, y: btn_y, w: 180, h: 40,
+                command: "get_system_info".to_string(),
+            });
+
             for y in btn_y..btn_y + 40 {
                 for x in btn_x..btn_x + 180 {
                     let offset = (y * width + x) as usize * 4;
