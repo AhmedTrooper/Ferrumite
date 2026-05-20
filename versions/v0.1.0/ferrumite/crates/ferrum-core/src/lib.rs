@@ -69,12 +69,12 @@ impl FerrumEngineCore {
     /// Exposes a shared hook handle to the centralized IPC router mesh network.
     #[inline]
     pub fn router(&self) -> &FerrumIpcRouter {
-        &self.host_manager.router()
+        &self.router
     }
 
     /// Exposes a shared hook handle to the centralized capability enforcer matrix.
     #[inline]
     pub fn enforcer(&self) -> &CentralizedCapabilityEnforcer {
-        &self.host_manager.enforcer()
+        &self.enforcer
     }
 }
