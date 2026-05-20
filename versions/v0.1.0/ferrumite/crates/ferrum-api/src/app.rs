@@ -357,6 +357,30 @@ impl ApplicationHandler for AppRunner {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
+                let router = self.core.router();
+                let mut payload = Vec::with_capacity(8);
+                payload.extend_from_slice(&(position.x as u32).to_ne_bytes());
+                payload.extend_from_slice(&(position.y as u32).to_ne_bytes());
+                
+                let header = MessageHeader::new(MessageType::HoverEvent, 0, 0, 0, 8);
+                tokio::spawn(async move {
+                    let _ = router.dispatch_packet(ferrum_core::ipc::ProcessIdentity::Renderer, &header, &payload).await;
+                });
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (dx, dy) = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(x, y) => (x as i32 * 20, y as i32 * 20),
+                    winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.x as i32, pos.y as i32),
+                };
+                let router = self.core.router();
+                let mut payload = Vec::with_capacity(8);
+                payload.extend_from_slice(&dx.to_ne_bytes());
+                payload.extend_from_slice(&dy.to_ne_bytes());
+                
+                let header = MessageHeader::new(MessageType::ScrollEvent, 0, 0, 0, 8);
+                tokio::spawn(async move {
+                    let _ = router.dispatch_packet(ferrum_core::ipc::ProcessIdentity::Renderer, &header, &payload).await;
+                });
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == winit::event::ElementState::Pressed && button == winit::event::MouseButton::Left {

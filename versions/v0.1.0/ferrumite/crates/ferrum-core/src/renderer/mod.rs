@@ -14,10 +14,12 @@ pub struct ServoRenderer {
     constellation: Constellation,
     pub html_content: String,
     pub focus_id: Option<String>,
+    pub hover_id: Option<String>,
     pub input_buffer: String,
     pub last_response: String,
     pub interactive_regions: Vec<InteractiveRegion>,
     pub sequence_counter: u32,
+    pub scroll_offset: i32,
 }
 
 impl ServoRenderer {
@@ -28,10 +30,12 @@ impl ServoRenderer {
             constellation,
             html_content: String::new(),
             focus_id: None,
+            hover_id: None,
             input_buffer: String::new(),
             last_response: "WAITING FOR CMD...".to_string(),
             interactive_regions: Vec::new(),
             sequence_counter: 0,
+            scroll_offset: 0,
         }
     }
 
@@ -40,10 +44,12 @@ impl ServoRenderer {
             constellation: Constellation::new(),
             html_content: String::new(),
             focus_id: None,
+            hover_id: None,
             input_buffer: String::new(),
             last_response: "WAITING FOR CMD...".to_string(),
             interactive_regions: Vec::new(),
             sequence_counter: 0,
+            scroll_offset: 0,
         }
     }
 
@@ -56,9 +62,27 @@ impl ServoRenderer {
         self.constellation.resize(width, height);
     }
 
+    pub fn handle_scroll(&mut self, _dx: i32, dy: i32) {
+        self.scroll_offset = (self.scroll_offset - dy).max(0);
+    }
+
+    pub fn handle_hover(&mut self, x: u32, y: u32) {
+        if x < 240 {
+            if y > 50 && y < 85 { self.hover_id = Some("nav-dash".to_string()); }
+            else if y > 85 && y < 115 { self.hover_id = Some("nav-files".to_string()); }
+            else if y > 115 && y < 145 { self.hover_id = Some("nav-plugins".to_string()); }
+            else { self.hover_id = None; }
+        } else {
+            self.hover_id = None;
+        }
+    }
+
     pub fn handle_mouse_click(&mut self, x: u32, y: u32) -> Option<(String, u32)> {
         for region in &self.interactive_regions {
-            if x >= region.x && x <= region.x + region.w && y >= region.y && y <= region.y + region.h {
+            // Account for scroll in hit-testing for main content area
+            let ry = if region.x >= 240 { region.y.saturating_sub(self.scroll_offset as u32) } else { region.y };
+            
+            if x >= region.x && x <= region.x + region.w && y >= ry && y <= ry + region.h {
                 self.sequence_counter += 1;
                 println!("[Framework] UI Interaction detected: triggering command '{}' (seq: {})", region.command, self.sequence_counter);
                 return Some((region.command.clone(), self.sequence_counter));
@@ -66,8 +90,8 @@ impl ServoRenderer {
         }
         
         // Fallback to internal focus management
-        let topbar_h = 64;
-        let form_y = topbar_h + 100;
+        let topbar_h = 64u32;
+        let form_y = (topbar_h + 100).saturating_sub(self.scroll_offset as u32);
         if y > form_y && y < form_y + 40 {
             if x > 280 && x < 530 { self.focus_id = Some("cmd-input".to_string()); }
             else if x > 550 && x < 800 { self.focus_id = Some("node-select".to_string()); }
@@ -252,80 +276,109 @@ impl ServoRenderer {
             }
         }
 
-        // Sidebar Text
+        // Sidebar Text with Hover Highlights
         self.draw_text(buffer, width, 20, 20, "FERRUMITE");
-        self.draw_text(buffer, width, 20, 60, "DASHBOARD");
-        self.draw_text(buffer, width, 20, 90, "FILES");
-        self.draw_text(buffer, width, 20, 120, "PLUGINS");
+        
+        let nav_items = [("DASHBOARD", "nav-dash"), ("FILES", "nav-files"), ("PLUGINS", "nav-plugins")];
+        for (i, (label, id)) in nav_items.iter().enumerate() {
+            let y_pos = 60 + (i as u32 * 30);
+            if self.hover_id.as_deref() == Some(*id) {
+                // Draw hover background in sidebar
+                for sy in y_pos..y_pos+20 {
+                    for sx in 10..230 {
+                        let offset = (sy * width + sx) as usize * 4;
+                        if offset + 3 < buffer.len() {
+                            buffer[offset] = 40;
+                            buffer[offset + 1] = 44;
+                            buffer[offset + 2] = 52;
+                        }
+                    }
+                }
+            }
+            self.draw_text(buffer, width, 20, y_pos, label);
+        }
 
         // Top Bar Text
         self.draw_text(buffer, width, sidebar_w + 30, 22, "SEARCH...");
         self.draw_text(buffer, width, width.saturating_sub(150), 22, "AHMED T.");
 
-        // Content Area Content
+        // Scroll Offset Application
+        let scroll_y = self.scroll_offset as u32;
+
+        // Content Area Content (Scroll-adjusted)
         if self.html_content.contains("Welcome back") {
-            self.draw_text(buffer, width, sidebar_w + 40, topbar_h + 40, "WELCOME BACK, AHMED");
-            self.draw_text(buffer, width, sidebar_w + 40, topbar_h + 70, "ENGINE RUNNING: SERVO ACTIVE");
+            let y_welcome = topbar_h + 40;
+            if y_welcome >= scroll_y {
+                self.draw_text(buffer, width, sidebar_w + 40, y_welcome - scroll_y, "WELCOME BACK, AHMED");
+            }
+            
+            let y_status = topbar_h + 70;
+            if y_status >= scroll_y {
+                self.draw_text(buffer, width, sidebar_w + 40, y_status - scroll_y, "ENGINE RUNNING: SERVO ACTIVE");
+            }
         }
 
-        // Form Elements
-        let form_y = topbar_h + 100;
-        self.draw_text(buffer, width, sidebar_w + 40, form_y - 25, "COMMAND NAME");
-        self.draw_text(buffer, width, sidebar_w + 310, form_y - 25, "TARGET NODE");
+        // Form Elements (Scroll-adjusted)
+        let form_y = (topbar_h + 100).saturating_sub(scroll_y);
+        if form_y < height {
+            self.draw_text(buffer, width, sidebar_w + 40, form_y.saturating_sub(25), "COMMAND NAME");
+            self.draw_text(buffer, width, sidebar_w + 310, form_y.saturating_sub(25), "TARGET NODE");
 
-        for i in 0..2 {
-            let field_x = sidebar_w + 40 + (i * 270);
-            let is_focused = match (i, self.focus_id.as_deref()) {
-                (0, Some("cmd-input")) => true,
-                (1, Some("node-select")) => true,
-                _ => false,
-            };
+            for i in 0..2 {
+                let field_x = sidebar_w + 40 + (i * 270);
+                let is_focused = match (i, self.focus_id.as_deref()) {
+                    (0, Some("cmd-input")) => true,
+                    (1, Some("node-select")) => true,
+                    _ => false,
+                };
 
-            for y in form_y..form_y + 40 {
-                for x in field_x..field_x + 250 {
-                    let offset = (y * width + x) as usize * 4;
-                    if offset + 3 < buffer.len() {
-                        if is_focused {
-                            // Highlight focused border
-                            if x == field_x || x == field_x + 249 || y == form_y || y == form_y + 39 {
-                                buffer[offset] = 0;
-                                buffer[offset + 1] = 123;
-                                buffer[offset + 2] = 255;
+                for y in form_y..form_y + 40 {
+                    if y >= height { break; }
+                    for x in field_x..field_x + 250 {
+                        let offset = (y * width + x) as usize * 4;
+                        if offset + 3 < buffer.len() {
+                            if is_focused {
+                                // Highlight focused border
+                                if x == field_x || x == field_x + 249 || y == form_y || y == form_y + 39 {
+                                    buffer[offset] = 0;
+                                    buffer[offset + 1] = 123;
+                                    buffer[offset + 2] = 255;
+                                } else {
+                                    buffer[offset] = 24;
+                                    buffer[offset + 1] = 26;
+                                    buffer[offset + 2] = 31;
+                                }
                             } else {
                                 buffer[offset] = 24;
                                 buffer[offset + 1] = 26;
                                 buffer[offset + 2] = 31;
                             }
-                        } else {
-                            buffer[offset] = 24;
-                            buffer[offset + 1] = 26;
-                            buffer[offset + 2] = 31;
                         }
                     }
                 }
+                let label = if i == 0 { 
+                    if self.input_buffer.is_empty() { "TYPE HERE..." } else { &self.input_buffer }
+                } else { "RENDERER v" };
+                self.draw_text(buffer, width, field_x + 15, form_y + 12, label);
             }
-            let label = if i == 0 { 
-                if self.input_buffer.is_empty() { "TYPE HERE..." } else { &self.input_buffer }
-            } else { "RENDERER v" };
-            self.draw_text(buffer, width, field_x + 15, form_y + 12, label);
         }
 
-        // Cards (3-column grid simulation)
-        let card_y = form_y + 80;
+        // Cards (3-column grid simulation, Scroll-adjusted)
+        let card_start_y = (topbar_h + 200).saturating_sub(scroll_y);
         let card_w = 200;
         let card_h = 100;
         for i in 0..3 {
             let card_x = sidebar_w + 40 + (i * (card_w + 20));
-            if card_x + card_w >= width { continue; }
-            if card_y + card_h >= height { continue; }
+            let cy = card_start_y;
+            if cy + card_h < topbar_h || cy >= height { continue; }
 
             // Draw card background
-            for y in card_y..card_y + card_h {
+            for y in cy..cy + card_h {
+                if y < topbar_h || y >= height { continue; }
                 for x in card_x..card_x + card_w {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {
                         if i == 0 {
-                            // First card is blue
                             buffer[offset] = 0;
                             buffer[offset + 1] = 123;
                             buffer[offset + 2] = 255;
@@ -337,50 +390,50 @@ impl ServoRenderer {
                     }
                 }
             }
-            // Card Text
             let label = match i {
                 0 => "STATUS: OK",
                 1 => "MEMORY: 124MB",
                 _ => "SERVO: RUNNING",
             };
-            self.draw_text(buffer, width, card_x + 10, card_y + 10, label);
-            
-            if i == 0 {
-                self.draw_text(buffer, width, card_x + 10, card_y + 40, "CONNECTED");
+            if cy + 10 >= topbar_h {
+                self.draw_text(buffer, width, card_x + 10, cy + 10, label);
             }
         }
 
-        // Response Terminal Area
-        let term_y = card_y + card_h + 40;
+        // Response Terminal Area (Scroll-adjusted)
+        let term_y = (topbar_h + 340).saturating_sub(scroll_y);
         let term_w = width.saturating_sub(sidebar_w + 80);
-        let term_h = height.saturating_sub(term_y + 40);
+        let term_h = 200;
         
-        if term_h > 50 {
+        if term_y < height && term_y + term_h > topbar_h {
             for y in term_y..term_y + term_h {
+                if y < topbar_h || y >= height { continue; }
                 for x in sidebar_w + 40..sidebar_w + 40 + term_w {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {
-                        buffer[offset] = 10; // Very dark black
+                        buffer[offset] = 10;
                         buffer[offset + 1] = 10;
                         buffer[offset + 2] = 10;
                     }
                 }
             }
-            self.draw_text(buffer, width, sidebar_w + 55, term_y + 15, "SYSTEM LOG >");
-            self.draw_text(buffer, width, sidebar_w + 55, term_y + 45, &format!("LAST RESPONSE: {}", self.last_response));
+            if term_y + 15 >= topbar_h {
+                self.draw_text(buffer, width, sidebar_w + 55, term_y + 15, "SYSTEM LOG >");
+                self.draw_text(buffer, width, sidebar_w + 55, term_y + 45, &format!("LAST RESPONSE: {}", self.last_response));
+            }
         }
 
-        // Invoke Button
+        // Invoke Button (Scroll-adjusted)
         let btn_x = sidebar_w + 40;
-        let btn_y = term_y + term_h.saturating_sub(60);
-        if btn_y + 40 < height {
-            // Register this region in the framework's hit-test map
+        let btn_y = (topbar_h + 560).saturating_sub(scroll_y);
+        if btn_y < height && btn_y + 40 > topbar_h {
             self.interactive_regions.push(InteractiveRegion {
                 x: btn_x, y: btn_y, w: 180, h: 40,
                 command: "get_system_info".to_string(),
             });
 
             for y in btn_y..btn_y + 40 {
+                if y < topbar_h || y >= height { continue; }
                 for x in btn_x..btn_x + 180 {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {

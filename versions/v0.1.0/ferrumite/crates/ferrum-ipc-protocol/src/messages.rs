@@ -32,6 +32,8 @@ pub enum MessageType {
     ResizeRenderer = 7,
     MouseEvent = 8,
     KeyboardEvent = 9,
+    ScrollEvent = 10,
+    HoverEvent = 11,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
