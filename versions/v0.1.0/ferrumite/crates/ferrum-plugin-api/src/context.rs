@@ -27,6 +27,12 @@ impl PluginContext {
         self.plugin_id
     }
 
+    /// Accesses the unique cryptographic validation token required for cross-process capability verification.
+    #[inline]
+    pub fn token(&self) -> u64 {
+        self.token
+    }
+
     /// Queries whether the plugin's loaded manifest allows a specific system interaction capability.
     #[inline]
     pub fn has_capability(&self, capability_bit: u64) -> bool {
