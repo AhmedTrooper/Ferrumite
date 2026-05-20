@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = [
+    "cli",
+    "crates/ferrum-api",
+    "crates/ferrum-plugin-api",
+    "crates/ferrum-core",
+    "crates/ferrum-ipc-protocol",
+    "crates/ferrum-runtime",
+    "crates/ferrum-sandbox",
+    "crates/ferrum-macro",
+    "crates/ferrum-helper",
+    "crates/ferrum-shm",
+    "plugins/ferrum-plugin-fs"
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+authors = ["Your Team"]
+license = "MIT OR Apache-2.0"
+
+[workspace.dependencies]
+# IPC & Serialization
+flatbuffers = "24.3.25"
+ipc-channel = "0.18.0"
+shared_memory = "0.12.4"
+
+# Windowing & Graphics Engine
+winit = "0.30.0"
+servo = "0.1.0"
+webrender = "0.68.0"
+raw-window-handle = "0.6.2"
+
+# Async & OS Engine
+tokio = { version = "1.38.0", features = ["full"] }
+libc = "0.2.155"
+
+# Plugin Host Runtime
+wasmtime = { version = "21.0.0", features = ["component-model"] }
+wasmtime-wasi = "21.0.0"
+
+# Code Generation Tools
+syn = { version = "2.0.68", features = ["full", "extra-traits"] }
+quote = "1.0.36"
+proc-macro2 = "1.0.86"
+serde = { version = "1.0.203", features = ["derive"] }
+serde_json = "1.0.120"

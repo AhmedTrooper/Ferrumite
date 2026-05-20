@@ -1,0 +1,8 @@
+[package]
+name = "ferrum-helper"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ferrum-core = { path = "../ferrum-core" }
+tokio.workspace = true

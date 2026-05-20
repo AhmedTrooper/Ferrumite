@@ -1,0 +1,22 @@
+[package]
+name = "ferrum-core"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+ferrum-ipc-protocol = { path = "../ferrum-ipc-protocol" }
+ferrum-sandbox = { path = "../ferrum-sandbox" }
+ferrum-shm = { path = "../ferrum-shm" }
+
+winit.workspace = true
+servo.workspace = true
+webrender.workspace = true
+raw-window-handle.workspace = true
+tokio.workspace = true
+ipc-channel.workspace = true
+flatbuffers.workspace = true
+wasmtime.workspace = true
+wasmtime-wasi.workspace = true
+libc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
