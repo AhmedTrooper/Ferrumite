@@ -1,6 +1,7 @@
 // Inside /crates/ferrum-core/src/host/mod.rs
 
 pub mod enforcer;
+pub mod window;
 
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
