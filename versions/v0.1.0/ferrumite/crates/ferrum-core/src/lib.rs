@@ -4,9 +4,9 @@ pub mod host;
 pub mod ipc;
 pub mod plugin_host;
 
+use crate::host::FerrumHostManager;
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
-use crate::host::FerrumHostManager;
 use std::sync::Arc;
 use tokio::sync::Notify;
 
@@ -35,15 +35,21 @@ impl FerrumEngineCore {
     }
 
     /// Spawns the standard 3 isolated process architecture layers securely.
-    pub fn launch_sandboxed_workers(&self, helper_binary_path: &str) -> Result<(), Box<dyn std::error::Error>> {
+    pub fn launch_sandboxed_workers(
+        &self,
+        helper_binary_path: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
         // 1. Fire up the isolated Renderer node context
-        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer)?;
+        self.host_manager
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer)?;
 
         // 2. Fire up the isolated hardware acceleration GPU node context
-        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu)?;
+        self.host_manager
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu)?;
 
         // 3. Fire up the isolated WebAssembly runtime Plugin Host context
-        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginHost)?;
+        self.host_manager
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginHost)?;
 
         println!("[Main Process] All 3 isolated child sandboxes initialized and tracking cleanly.");
         Ok(())
@@ -66,10 +72,16 @@ impl FerrumEngineCore {
         self.shutdown_notifier.notify_one();
     }
 
-    /// Exposes a shared hook handle to the centralized IPC router mesh network.
+    /// Exposes a public shared hook handle to the centralized host lifecycle manager.
     #[inline]
-    pub fn router(&self) -> &FerrumIpcRouter {
-        &self.router
+    pub fn host_manager(&self) -> &FerrumHostManager {
+        &self.host_manager
+    }
+
+    /// Clones and exposes a shared atomic handle instance of the centralized IPC router mesh network.
+    #[inline]
+    pub fn router(&self) -> Arc<FerrumIpcRouter> {
+        Arc::clone(&self.router)
     }
 
     /// Exposes a shared hook handle to the centralized capability enforcer matrix.

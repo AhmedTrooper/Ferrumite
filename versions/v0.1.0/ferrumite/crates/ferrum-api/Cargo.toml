@@ -6,4 +6,5 @@ edition.workspace = true
 [dependencies]
 ferrum-core = { path = "../ferrum-core" }
 raw-window-handle.workspace = true
+winit.workspace = true
 tokio = { version = "1.43.0", features = ["full"] }

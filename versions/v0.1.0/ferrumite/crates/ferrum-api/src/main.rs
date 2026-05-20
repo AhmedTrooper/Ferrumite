@@ -4,16 +4,75 @@ use ferrum_core::FerrumEngineCore;
 use ferrum_core::host::window::FerrumWindowBridge;
 use std::path::PathBuf;
 use std::sync::Arc;
-use winit::event::{Event, WindowEvent};
+use winit::application::ApplicationHandler;
+use winit::event::WindowEvent;
 use winit::event_loop::{ControlFlow, EventLoop};
-use winit::window::WindowBuilder;
+use winit::window::{Window, WindowAttributes};
+
+struct FerrumApp {
+    core: Arc<FerrumEngineCore>,
+    window: Option<Arc<Window>>,
+    window_bridge: Option<FerrumWindowBridge>,
+}
+
+impl ApplicationHandler for FerrumApp {
+    fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+        if self.window.is_none() {
+            let attrs = WindowAttributes::default()
+                .with_title("Ferrumite Engine")
+                .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0));
+
+            if let Ok(w) = event_loop.create_window(attrs) {
+                let window_arc = Arc::new(w);
+
+                // Extract the shared router atomic reference handle cleanly
+                let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
+
+                self.window = Some(window_arc);
+                self.window_bridge = Some(bridge);
+                println!(
+                    "[Ecosystem Setup] Winit Window built and connected to downstream viewport bridges."
+                );
+            }
+        }
+    }
+
+    fn window_event(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        _window_id: winit::window::WindowId,
+        event: WindowEvent,
+    ) {
+        match event {
+            WindowEvent::Resized(physical_size) => {
+                if let Some(ref bridge) = self.window_bridge {
+                    let bridge_ref = bridge;
+                    // Stream size updates safely over into the isolated Servo rendering sandbox
+                    tokio::runtime::Handle::current().block_on(async move {
+                        if let Err(e) = bridge_ref.dispatch_resize_event(physical_size.width, physical_size.height).await {
+                            eprintln!("[Viewport Error] Failed streaming resize frames to Renderer process: {:?}", e);
+                        }
+                    });
+                }
+            }
+            WindowEvent::CloseRequested => {
+                println!(
+                    "[Ecosystem Shutdown] Close requested. Shutting down process mesh sandboxes..."
+                );
+                self.core.trigger_shutdown();
+                event_loop.exit();
+            }
+            _ => {}
+        }
+    }
+}
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("[Ecosystem Setup] Bootstrapping Ferrumite Engine Core...");
 
     // 1. Initialize the master orchestrator engine layer states
-    let core = FerrumEngineCore::bootstrap()?;
+    let core = Arc::new(FerrumEngineCore::bootstrap()?);
 
     // 2. Compute the runtime location path targeting the helper child binary worker
     let mut helper_binary_path = env!("CARGO_MANIFEST_DIR").parse::<PathBuf>().unwrap();
@@ -32,46 +91,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // 3. Launch the 3 production-isolated multi-process sandboxed worker structures natively
     core.launch_sandboxed_workers(helper_str_path)?;
 
-    // 4. Instantiate the native OS event loop block frame via winit
+    // 4. Instantiate the native OS event loop block frame via winit v0.30
     let event_loop = EventLoop::new()?;
-    let window = Arc::new(
-        WindowBuilder::new()
-            .with_title("Ferrumite Engine")
-            .with_inner_size(winit::dpi::LogicalSize::new(1280.0, 720.0))
-            .build(&event_loop)?,
-    );
-
-    // 5. Connect the active window handle into our cross-process Servo viewport bridge fabric
-    let window_bridge =
-        FerrumWindowBridge::new(core.host_manager().router().clone(), Arc::clone(&window));
-
-    println!("[Ecosystem Setup] Event Loop active. Awaiting OS context events...");
-
-    // 6. Direct execution flow control completely into the high-frequency thread matrix loop
     event_loop.set_control_flow(ControlFlow::Wait);
-    event_loop.run(move |event, elwt| {
-        match event {
-            Event::WindowEvent { window_id, event } if window_id == window.id() => {
-                match event {
-                    WindowEvent::Resized(physical_size) => {
-                        // Fire cross-process resizing packet events asynchronously into the Renderer process
-                        let bridge_ref = &window_bridge;
-                        tokio::runtime::Handle::current().block_on(async move {
-                            if let Err(e) = bridge_ref.dispatch_resize_event(physical_size.width, physical_size.height).await {
-                                eprintln!("[Viewport Error] Failed to stream frame resize vector downstream: {:?}", e);
-                            }
-                        });
-                    }
-                    WindowEvent::CloseRequested => {
-                        println!("[Ecosystem Shutdown] Intercepted termination sequence intercept. Dropping active process allocations...");
-                        elwt.exit();
-                    }
-                    _ => {}
-                }
-            }
-            _ => {}
-        }
-    })?;
+
+    let mut app = FerrumApp {
+        core,
+        window: None,
+        window_bridge: None,
+    };
+
+    println!("[Ecosystem Setup] Event Loop active. Transferring execution thread control...");
+    event_loop.run_app(&mut app)?;
 
     Ok(())
 }
