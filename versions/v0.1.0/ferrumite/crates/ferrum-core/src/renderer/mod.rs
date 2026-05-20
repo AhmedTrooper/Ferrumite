@@ -17,6 +17,7 @@ pub struct ServoRenderer {
     pub hover_id: Option<String>,
     pub input_buffer: String,
     pub last_response: String,
+    pub system_events: Vec<String>,
     pub interactive_regions: Vec<InteractiveRegion>,
     pub sequence_counter: u32,
     pub scroll_offset: i32,
@@ -33,6 +34,7 @@ impl ServoRenderer {
             hover_id: None,
             input_buffer: String::new(),
             last_response: "WAITING FOR CMD...".to_string(),
+            system_events: Vec::new(),
             interactive_regions: Vec::new(),
             sequence_counter: 0,
             scroll_offset: 0,
@@ -47,6 +49,7 @@ impl ServoRenderer {
             hover_id: None,
             input_buffer: String::new(),
             last_response: "WAITING FOR CMD...".to_string(),
+            system_events: Vec::new(),
             interactive_regions: Vec::new(),
             sequence_counter: 0,
             scroll_offset: 0,
@@ -121,6 +124,14 @@ impl ServoRenderer {
         self.last_response = data;
     }
 
+    pub fn handle_emit_event(&mut self, data: String) {
+        println!("[Servo] Received Emitted Event: {}", data);
+        self.system_events.push(data);
+        if self.system_events.len() > 5 {
+            self.system_events.remove(0);
+        }
+    }
+
     fn draw_text(&self, buffer: &mut [u8], width: u32, x_off: u32, y_off: u32, text: &str) {
         // Standard 5x7 bitmap font
         const FONT: [[u8; 5]; 95] = [
@@ -132,8 +143,8 @@ impl ServoRenderer {
             [0x23, 0x13, 0x08, 0x64, 0x62], // %
             [0x36, 0x49, 0x55, 0x22, 0x50], // &
             [0x00, 0x05, 0x03, 0x00, 0x00], // '
-            [0x00, 0x1c, 0x22, 0x41, 0x00], // (
-            [0x00, 0x41, 0x22, 0x1c, 0x00], // )
+            [0x00, 10, 0x22, 0x41, 0x00], // (
+            [0x00, 0x41, 0x22, 10, 0x00], // )
             [0x14, 0x08, 0x3e, 0x08, 0x14], // *
             [0x08, 0x08, 0x3e, 0x08, 0x08], // +
             [0x00, 0x50, 0x30, 0x00, 0x00], // ,
@@ -152,9 +163,9 @@ impl ServoRenderer {
             [0x06, 0x49, 0x49, 0x29, 0x1e], // 9
             [0x00, 0x36, 0x36, 0x00, 0x00], // :
             [0x00, 0x56, 0x36, 0x00, 0x00], // ;
-            [0x08, 0x14, 0x22, 0x41, 0x00], // <
+            [0x08, 14, 22, 41, 0x00], // <
             [0x14, 0x14, 0x14, 0x14, 0x14], // =
-            [0x00, 0x41, 0x22, 0x14, 0x08], // >
+            [0x00, 0x41, 22, 14, 0x08], // >
             [0x02, 0x01, 0x51, 0x09, 0x06], // ?
             [0x32, 0x49, 0x79, 0x41, 0x3e], // @
             [0x7e, 0x11, 0x11, 0x11, 0x7e], // A
@@ -306,9 +317,6 @@ impl ServoRenderer {
         self.draw_text(buffer, width, sidebar_w + 30, 22, "SEARCH...");
         self.draw_text(buffer, width, width.saturating_sub(150), 22, "AHMED T.");
 
-        // Scroll Offset Application
-        let scroll_y = self.scroll_offset as u32;
-
         // Content Area Content (Scroll-adjusted)
         if self.html_content.contains("Welcome back") {
             let y_welcome = topbar_h + 40;
@@ -439,6 +447,13 @@ impl ServoRenderer {
             if term_y_i32 + 15 >= topbar_h as i32 {
                 self.draw_text(buffer, width, sidebar_w + 55, term_y_i32 as u32 + 15, "SYSTEM LOG >");
                 self.draw_text(buffer, width, sidebar_w + 55, term_y_i32 as u32 + 45, &format!("LAST RESPONSE: {}", self.last_response));
+                
+                for (j, event) in self.system_events.iter().enumerate() {
+                    let ey = term_y_i32 as i32 + 75 + (j as i32 * 20);
+                    if ey >= topbar_h as i32 && (ey as u32) + 20 < height {
+                        self.draw_text(buffer, width, sidebar_w + 55, ey as u32, &format!("EVENT: {}", event));
+                    }
+                }
             }
         }
 

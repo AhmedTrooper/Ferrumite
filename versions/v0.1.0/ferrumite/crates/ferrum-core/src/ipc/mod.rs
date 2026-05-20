@@ -1,6 +1,4 @@
-// Inside /crates/ferrum-core/src/ipc/mod.rs
-
-use ferrum_ipc_protocol::messages::MessageHeader;
+use ferrum_ipc_protocol::messages::{MessageHeader, MessageType};
 use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -25,7 +23,7 @@ pub enum ProcessIdentity {
     PluginHost = 3,
 }
 
-pub type CommandHandler = Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send + Sync>;
+pub type CommandHandler = Box<dyn Fn(serde_json::Value) -> serde_json::Value + Send + Sync>;
 
 /// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
 pub struct FerrumIpcRouter {
@@ -50,7 +48,7 @@ impl FerrumIpcRouter {
     /// Registers a command handler for JS-to-Rust calls.
     pub async fn register_command<F>(&self, name: String, handler: F)
     where
-        F: Fn(Vec<u8>) -> Vec<u8> + Send + Sync + 'static,
+        F: Fn(serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
     {
         let mut handlers = self.handlers.lock().await;
         handlers.insert(name, Box::new(handler));
@@ -97,6 +95,24 @@ impl FerrumIpcRouter {
     /// Internal hook to pipe data from child receivers into the main MPSC loop.
     pub fn get_incoming_tx(&self) -> mpsc::UnboundedSender<(ProcessIdentity, Vec<u8>)> {
         self.incoming_tx.clone()
+    }
+
+    /// Broadcasts an asynchronous event to the UI (Renderer).
+    pub async fn emit_event(&self, name: String, payload: serde_json::Value) -> Result<(), IpcRouterError> {
+        let event_data = serde_json::json!({
+            "event": name,
+            "data": payload,
+        });
+        
+        let payload_bytes = serde_json::to_vec(&event_data).map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
+        
+        let header = MessageHeader::new(
+            MessageType::EmitEvent,
+            0, 0, 0,
+            payload_bytes.len() as u32
+        );
+
+        self.dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes).await
     }
 
     /// Processes incoming messages from the router's queue.

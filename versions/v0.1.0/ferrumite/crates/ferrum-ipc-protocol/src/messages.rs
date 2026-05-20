@@ -37,6 +37,13 @@ pub enum MessageType {
     LoadPlugin = 12,
     PluginCommand = 13,
     GpuCommand = 14,
+    EmitEvent = 15,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct CommandRequest {
+    pub name: String,
+    pub args: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

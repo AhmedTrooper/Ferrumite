@@ -65,6 +65,20 @@ impl FerrumEngineCore {
         let router = Arc::clone(&self.router);
         let shutdown = Arc::clone(&self.shutdown_notifier);
 
+        // Periodic Framework Heartbeat (Emitting events to UI)
+        let router_heartbeat = Arc::clone(&self.router);
+        tokio::spawn(async move {
+            let mut count = 0;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                count += 1;
+                let _ = router_heartbeat.emit_event(
+                    "heartbeat".to_string(),
+                    serde_json::json!({ "tick": count, "uptime": count * 2 })
+                ).await;
+            }
+        });
+
         tokio::select! {
             _ = shutdown.notified() => {
                 println!("[Main Process] Teardown intercept triggered. Purging node tracking queues...");
@@ -78,11 +92,12 @@ impl FerrumEngineCore {
                             
                             match header.msg_type {
                                 ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
-                                    if let Ok(cmd_name) = String::from_utf8(payload.to_vec()) {
+                                    if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
                                         let handlers = router.handlers.lock().await;
-                                        if let Some(handler) = handlers.get(&cmd_name) {
-                                            println!("[Main Process] Executing internal command handler for: {}", cmd_name);
-                                            let response_payload = handler(vec![]);
+                                        if let Some(handler) = handlers.get(&req.name) {
+                                            println!("[Main Process] Executing internal command handler for: {} with args: {:?}", req.name, req.args);
+                                            let response_val = handler(req.args);
+                                            let response_payload = serde_json::to_vec(&response_val).unwrap_or_default();
                                             
                                             let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse,
@@ -97,8 +112,7 @@ impl FerrumEngineCore {
                                                 &response_payload
                                             ).await;
                                         } else {
-                                            println!("[Main Process] Command '{}' not found in Main, delegating to PluginHost...", cmd_name);
-                                            // MATCH: UI -> Main -> PluginHost
+                                            println!("[Main Process] Command '{}' not found in Main, delegating to PluginHost...", req.name);
                                             let plugin_header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                 ferrum_ipc_protocol::messages::MessageType::PluginCommand,
                                                 header.sequence_id,
@@ -115,7 +129,6 @@ impl FerrumEngineCore {
                                     }
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse => {
-                                    // MATCH: PluginHost -> Main -> Renderer
                                     println!("[Main Process] Routing response from PluginHost back to Renderer...");
                                     let router_clone = Arc::clone(&router);
                                     let header_clone = header;

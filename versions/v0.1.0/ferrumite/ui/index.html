@@ -1,90 +1,344 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="h-full bg-slate-50/50">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <link rel="stylesheet" href="style.css">
-    <title>Ferrumite Dashboard</title>
+    <title>Premium Shadcn-Style Dashboard</title>
+    <!-- Tailwind CSS CDN -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Lucide Icons for Shadcn look -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    },
+                    colors: {
+                        border: 'hsl(214.3, 31.8%, 91.4%)',
+                        input: 'hsl(214.3, 31.8%, 91.4%)',
+                        ring: 'hsl(215, 20.2%, 65.1%)',
+                        background: 'hsl(0, 0%, 100%)',
+                        foreground: 'hsl(222.2, 84%, 4.9%)',
+                        primary: {
+                            DEFAULT: 'hsl(222.2, 47.4%, 11.2%)',
+                            foreground: 'hsl(210, 40%, 98%)',
+                        },
+                        secondary: {
+                            DEFAULT: 'hsl(210, 40%, 96.1%)',
+                            foreground: 'hsl(222.2, 47.4%, 11.2%)',
+                        },
+                        muted: {
+                            DEFAULT: 'hsl(210, 40%, 96.1%)',
+                            foreground: 'hsl(215.4, 16.3%, 46.9%)',
+                        },
+                        accent: {
+                            DEFAULT: 'hsl(210, 40%, 96.1%)',
+                            foreground: 'hsl(222.2, 47.4%, 11.2%)',
+                        },
+                    },
+                    borderRadius: {
+                        lg: '0.5rem',
+                        md: 'calc(0.5rem - 2px)',
+                        sm: 'calc(0.5rem - 4px)',
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
+
+        /* Custom scrollbar to match Shadcn minimal style */
+        ::-webkit-scrollbar {
+            width: 6px;
+            height: 6px;
+        }
+        ::-webkit-scrollbar-track {
+            background: transparent;
+        }
+        ::-webkit-scrollbar-thumb {
+            background: hsl(214.3, 31.8%, 85%);
+            border-radius: 10px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: hsl(214.3, 31.8%, 75%);
+        }
+    </style>
 </head>
-<body>
-    <div class="container">
-        <!-- Sidebar -->
-        <aside class="sidebar">
-            <div class="logo">Ferrumite</div>
-            <nav>
-                <ul>
-                    <li class="active">Dashboard</li>
-                    <li>Files</li>
-                    <li>Plugins</li>
-                    <li>Settings</li>
-                </ul>
+<body class="h-full font-sans antialiased text-foreground overflow-hidden flex bg-[#fbfbfc]">
+
+    <!-- SIDEBAR -->
+    <aside class="w-64 border-r border-border bg-white flex flex-col justify-between hidden md:flex">
+        <div class="px-6 py-5 flex flex-col h-full">
+            <!-- Logo -->
+            <div class="flex items-center gap-2 px-2 py-1 mb-6">
+                <div class="bg-primary text-primary-foreground p-1.5 rounded-md flex items-center justify-center">
+                    <i data-lucide="command" class="w-4 h-4"></i>
+                </div>
+                <span class="font-semibold text-sm tracking-tight">Acme Corp</span>
+            </div>
+
+            <!-- Navigation Links -->
+            <nav class="space-y-1 flex-1">
+                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md bg-secondary text-secondary-foreground transition-colors">
+                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard
+                </a>
+                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground transition-colors">
+                    <i data-lucide="file-text" class="w-4 h-4"></i> Forms & Inputs
+                </a>
+                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground transition-colors">
+                    <i data-lucide="credit-card" class="w-4 h-4"></i> Billing
+                </a>
+                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground transition-colors">
+                    <i data-lucide="settings" class="w-4 h-4"></i> Settings
+                </a>
             </nav>
-            <div class="footer">v0.1.0 Alpha</div>
-        </aside>
 
-        <!-- Main Content Area -->
-        <main class="main-content">
-            <header class="top-bar">
-                <div class="search-bar">
-                    <input type="text" placeholder="Search for plugins or files...">
+            <!-- User Footer -->
+            <div class="border-t border-border pt-4 flex items-center gap-3">
+                <div class="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center font-medium text-xs text-slate-700 overflow-hidden">
+                    JD
                 </div>
-                <div class="user-profile">
-                    <div class="avatar"></div>
-                    <span>Ahmed Trooper</span>
+                <div class="flex-1 min-w-0">
+                    <p class="text-xs font-medium truncate">John Doe</p>
+                    <p class="text-[11px] text-muted-foreground truncate">john@example.com</p>
                 </div>
-            </header>
+                <button class="text-muted-foreground hover:text-foreground">
+                    <i data-lucide="log-out" class="w-4 h-4"></i>
+                </button>
+            </div>
+        </div>
+    </aside>
 
-            <section class="content">
-                <div class="welcome-banner">
-                    <h1>Welcome back, Ahmed</h1>
-                    <p>The Ferrumite engine is running smoothly with Servo integration.</p>
+    <!-- MAIN CONTENT CONTAINER (Scrollable area) -->
+    <div class="flex-1 flex flex-col h-full overflow-hidden">
+
+        <!-- HEADER -->
+        <header class="h-14 border-b border-border bg-white flex items-center justify-between px-6 z-10">
+            <div class="flex items-center gap-4">
+                <button class="md:hidden text-muted-foreground hover:text-foreground">
+                    <i data-lucide="menu" class="w-5 h-5"></i>
+                </button>
+                <div class="relative max-w-sm hidden sm:block">
+                    <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"></i>
+                    <input type="search" placeholder="Search dashboard..." class="w-64 pl-9 pr-4 py-1.5 text-xs bg-white border border-input rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary transition-all">
+                </div>
+            </div>
+
+            <div class="flex items-center gap-3">
+                <button class="p-2 text-muted-foreground hover:text-foreground rounded-md hover:bg-secondary/50 relative">
+                    <i data-lucide="bell" class="w-4 h-4"></i>
+                    <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-red-500 rounded-full"></span>
+                </button>
+                <button class="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 shadow-sm transition-colors flex items-center gap-1.5">
+                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> New Project
+                </button>
+            </div>
+        </header>
+
+        <!-- DASHBOARD BODY (Independently Scrollable) -->
+        <main class="flex-1 overflow-y-auto p-6 space-y-6">
+
+            <!-- Page Title -->
+            <div>
+                <h1 class="text-2xl font-bold tracking-tight">Dashboard Overview</h1>
+                <p class="text-sm text-muted-foreground">Manage your workspace applications, configurations, and performance data.</p>
+            </div>
+
+            <!-- CARDS ROW -->
+            <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+                <!-- Card 1 -->
+                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
+                    <div class="flex items-center justify-between space-y-0 pb-2">
+                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Total Revenue</p>
+                        <i data-lucide="dollar-sign" class="w-4 h-4 text-muted-foreground"></i>
+                    </div>
+                    <div class="text-2xl font-bold">$45,231.89</div>
+                    <p class="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-0.5">
+                        <i data-lucide="arrow-up-right" class="w-3 h-3"></i> +20.1% from last month
+                    </p>
+                </div>
+                <!-- Card 2 -->
+                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
+                    <div class="flex items-center justify-between space-y-0 pb-2">
+                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Subscriptions</p>
+                        <i data-lucide="users" class="w-4 h-4 text-muted-foreground"></i>
+                    </div>
+                    <div class="text-2xl font-bold">+2350</div>
+                    <p class="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-0.5">
+                        <i data-lucide="arrow-up-right" class="w-3 h-3"></i> +180.1% from last month
+                    </p>
+                </div>
+                <!-- Card 3 -->
+                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
+                    <div class="flex items-center justify-between space-y-0 pb-2">
+                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Active Sessions</p>
+                        <i data-lucide="activity" class="w-4 h-4 text-muted-foreground"></i>
+                    </div>
+                    <div class="text-2xl font-bold">+12,234</div>
+                    <p class="text-[11px] text-amber-600 font-medium mt-1 flex items-center gap-0.5">
+                        <i data-lucide="arrow-up-right" class="w-3 h-3"></i> +19% from last hour
+                    </p>
+                </div>
+                <!-- Card 4 -->
+                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
+                    <div class="flex items-center justify-between space-y-0 pb-2">
+                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Active Alerts</p>
+                        <i data-lucide="alert-circle" class="w-4 h-4 text-muted-foreground"></i>
+                    </div>
+                    <div class="text-2xl font-bold">+4</div>
+                    <p class="text-[11px] text-muted-foreground font-medium mt-1">No critical updates</p>
+                </div>
+            </div>
+
+            <!-- TWO COLUMN SECTION: FORM & TABLE -->
+            <div class="grid gap-6 lg:grid-cols-7">
+
+                <!-- PREMIUM FORM (4 Columns) -->
+                <div class="bg-white rounded-xl border border-border shadow-sm lg:col-span-4 flex flex-col">
+                    <div class="p-6 border-b border-border">
+                        <h3 class="text-base font-semibold leading-none tracking-tight">Configuration Profile</h3>
+                        <p class="text-xs text-muted-foreground mt-1">Update your deployment settings and environment variables.</p>
+                    </div>
+
+                    <form class="p-6 space-y-4 flex-1">
+                        <!-- Standard Input Box -->
+                        <div class="space-y-1.5">
+                            <label class="text-xs font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-71" for="proj-name">
+                                Project Name
+                            </label>
+                            <input id="proj-name" type="text" placeholder="my-awesome-shadcn-app"
+                                class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950 transition-all placeholder:text-muted-foreground/60">
+                        </div>
+
+                        <!-- Dropdown Select Component -->
+                        <div class="space-y-1.5">
+                            <label class="text-xs font-medium leading-none" for="environment">Environment</label>
+                            <div class="relative">
+                                <select id="environment" class="w-full appearance-none px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950 transition-all">
+                                    <option>Production (us-east-1)</option>
+                                    <option>Staging (eu-central-1)</option>
+                                    <option>Development (local)</option>
+                                </select>
+                                <i data-lucide="chevron-down" class="w-4 h-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                            </div>
+                        </div>
+
+                        <!-- Two Column Inputs -->
+                        <div class="grid gap-4 grid-cols-2">
+                            <div class="space-y-1.5">
+                                <label class="text-xs font-medium leading-none" for="min-nodes">Min Nodes</label>
+                                <input id="min-nodes" type="number" value="2" class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950">
+                            </div>
+                            <div class="space-y-1.5">
+                                <label class="text-xs font-medium leading-none" for="max-nodes">Max Nodes</label>
+                                <input id="max-nodes" type="number" value="10" class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950">
+                            </div>
+                        </div>
+
+                        <!-- Textarea Component -->
+                        <div class="space-y-1.5">
+                            <label class="text-xs font-medium leading-none" for="desc">Description</label>
+                            <textarea id="desc" rows="3" placeholder="Optional meta descriptions for your server routing tables..."
+                                class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950 resize-none transition-all placeholder:text-muted-foreground/60"></textarea>
+                        </div>
+
+                        <!-- Shadcn Style Checkbox / Switch Element -->
+                        <div class="flex items-start space-x-3 space-y-0 rounded-md border border-border p-4 bg-slate-50/50">
+                            <input type="checkbox" id="security" class="mt-0.5 h-4 w-4 rounded border-input bg-background text-primary focus:ring-2 focus:ring-offset-2 focus:ring-slate-950">
+                            <div class="space-y-1 leading-none">
+                                <label for="security" class="text-xs font-medium cursor-pointer">Enable Enhanced Threat Protection</label>
+                                <p class="text-[11px] text-muted-foreground">Automatically blocks anomalous source IPs using internal telemetry models.</p>
+                            </div>
+                        </div>
+
+                        <!-- Form Buttons -->
+                        <div class="flex justify-end gap-2 pt-2">
+                            <button type="button" class="px-4 py-2 bg-secondary text-secondary-foreground text-xs font-medium rounded-md hover:bg-secondary/80 transition-colors">
+                                Cancel
+                            </button>
+                            <button type="submit" class="px-4 py-2 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors shadow-sm">
+                                Save changes
+                            </button>
+                        </div>
+                    </form>
                 </div>
 
-                <div class="interactive-form">
-                    <div class="field">
-                        <label>Command Name:</label>
-                        <input type="text" id="cmd-input" placeholder="Type command here...">
+                <!-- TABLE / LIST COMPONENT (3 Columns) -->
+                <div class="bg-white rounded-xl border border-border shadow-sm lg:col-span-3 flex flex-col">
+                    <div class="p-6 border-b border-border">
+                        <h3 class="text-base font-semibold leading-none tracking-tight">Recent Deployments</h3>
+                        <p class="text-xs text-muted-foreground mt-1">Live status of current active instances.</p>
                     </div>
-                    <div class="field">
-                        <label>Target Node:</label>
-                        <select id="node-select">
-                            <option value="renderer">Renderer</option>
-                            <option value="gpu">GPU Node</option>
-                            <option value="plugin">Plugin Host</option>
-                        </select>
+
+                    <div class="flex-1 overflow-x-auto">
+                        <table class="w-full text-sm text-left">
+                            <thead class="text-xs font-medium text-muted-foreground uppercase bg-slate-50/70 border-b border-border">
+                                <tr>
+                                    <th class="px-6 py-3 font-medium">Instance ID</th>
+                                    <th class="px-6 py-3 font-medium">Status</th>
+                                    <th class="px-6 py-3 font-medium text-right">CPU</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-border">
+                                <tr class="hover:bg-slate-50/50 transition-colors">
+                                    <td class="px-6 py-3.5 font-medium text-xs">i-0a887cf82c</td>
+                                    <td class="px-6 py-3.5">
+                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Active
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">12.4%</td>
+                                </tr>
+                                <tr class="hover:bg-slate-50/50 transition-colors">
+                                    <td class="px-6 py-3.5 font-medium text-xs">i-05e83bb0ea</td>
+                                    <td class="px-6 py-3.5">
+                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Active
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">8.1%</td>
+                                </tr>
+                                <tr class="hover:bg-slate-50/50 transition-colors">
+                                    <td class="px-6 py-3.5 font-medium text-xs">i-08cf119a02</td>
+                                    <td class="px-6 py-3.5">
+                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Provisioning
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">—</td>
+                                </tr>
+                                <tr class="hover:bg-slate-50/50 transition-colors">
+                                    <td class="px-6 py-3.5 font-medium text-xs">i-011fe81c20</td>
+                                    <td class="px-6 py-3.5">
+                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
+                                            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> Stopped
+                                        </span>
+                                    </td>
+                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">0.0%</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                    <div class="p-4 border-t border-border bg-slate-50/50 flex items-center justify-between text-xs text-muted-foreground">
+                        <span>Showing 4 of 24 nodes</span>
+                        <div class="flex gap-1">
+                            <button class="px-2.5 py-1 border border-border rounded bg-white hover:bg-secondary transition-colors disabled:opacity-50">Prev</button>
+                            <button class="px-2.5 py-1 border border-border rounded bg-white hover:bg-secondary transition-colors">Next</button>
+                        </div>
                     </div>
                 </div>
 
-                <div class="stats-grid">
-                    <div class="card blue">
-                        <h3>Process Status</h3>
-                        <p>3 Active Nodes</p>
-                    </div>
-                    <div class="card">
-                        <h3>Memory Usage</h3>
-                        <p>124MB Buffered</p>
-                    </div>
-                    <div class="card">
-                        <h3>Renderer</h3>
-                        <p>Servo/WebRender</p>
-                    </div>
-                    <!-- Extra cards for scrolling -->
-                    <div class="card"><h3>Plugin: FS</h3><p>Active</p></div>
-                    <div class="card"><h3>Plugin: Network</h3><p>Restricted</p></div>
-                    <div class="card"><h3>Plugin: Crypto</h3><p>Active</p></div>
-                    <div class="card"><h3>Thread Pool</h3><p>8 Workers</p></div>
-                    <div class="card"><h3>Shared Mem</h3><p>OS-Linked</p></div>
-                    <div class="card"><h3>Uptime</h3><p>00:45:12</p></div>
-                    <div class="card"><h3>Sandbox</h3><p>Namespace-Level</p></div>
-                    <div class="card"><h3>IPC Latency</h3><p>0.4ms</p></div>
-                    <div class="card"><h3>Frame Time</h3><p>16.6ms</p></div>
-                </div>
-
-                <div class="actions">
-                    <button id="call-rust">Invoke Rust Command</button>
-                </div>
-            </section>
+            </div>
         </main>
     </div>
+
+    <!-- Initialize Lucide Icons -->
+    <script>
+        lucide.createIcons();
+    </script>
 </body>
 </html>

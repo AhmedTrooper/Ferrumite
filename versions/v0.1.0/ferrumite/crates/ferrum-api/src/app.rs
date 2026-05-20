@@ -17,7 +17,7 @@ pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
     helper_binary_path: Option<PathBuf>,
     html_path: Option<PathBuf>,
-    commands: HashMap<String, Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send + Sync>>,
+    commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> serde_json::Value + Send + Sync>>,
 }
 
 impl AppBuilder {
@@ -47,7 +47,7 @@ impl AppBuilder {
 
     pub fn invoke_handler<F>(mut self, name: impl Into<String>, handler: F) -> Self
     where
-        F: Fn(Vec<u8>) -> Vec<u8> + Send + Sync + 'static,
+        F: Fn(serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
     {
         self.commands.insert(name.into(), Box::new(handler));
         self

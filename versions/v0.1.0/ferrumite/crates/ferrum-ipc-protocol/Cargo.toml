@@ -7,3 +7,4 @@ edition.workspace = true
 flatbuffers.workspace = true
 ipc-channel.workspace = true
 serde.workspace = true
+serde_json.workspace = true
