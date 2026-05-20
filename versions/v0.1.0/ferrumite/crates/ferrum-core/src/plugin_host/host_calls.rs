@@ -60,7 +60,7 @@ impl FerrumHostCallBinder {
 
                 // We verify privileges synchronously by creating a block context against the async executor
                 let is_authorized = tokio::runtime::Handle::current().block_on(async {
-                    data.enforcer.verify_action_privilege(header, required_capability_bit).await
+                    data.enforcer.verify_action_privilege(&header, required_capability_bit).await
                 });
 
                 if !is_authorized {

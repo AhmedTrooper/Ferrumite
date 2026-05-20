@@ -12,32 +12,34 @@ pub enum CodecError {
     AlignmentMismatch,
 }
 
-/// Transmute a raw byte slice straight into an immutable MessageHeader reference.
-/// This executes in zero CPU cycles with absolutely no heap allocations.
-#[inline]
-pub unsafe fn deserialize_header(bytes: &[u8]) -> Result<&MessageHeader, CodecError> {
+/// Extract a MessageHeader from a raw byte slice by copying into a new instance.
+/// This avoids alignment issues while maintaining high performance.
+pub fn deserialize_header(bytes: &[u8]) -> Result<MessageHeader, CodecError> {
     let header_size = std::mem::size_of::<MessageHeader>();
 
     if bytes.len() < header_size {
         return Err(CodecError::BufferTooSmall);
     }
 
-    let ptr = bytes.as_ptr();
-    if (ptr as usize) % std::mem::align_of::<MessageHeader>() != 0 {
-        return Err(CodecError::AlignmentMismatch);
-    }
+    // Safely copy the bytes into a new header instance to bypass alignment requirements
+    let mut header = std::mem::MaybeUninit::<MessageHeader>::uninit();
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            bytes.as_ptr(),
+            header.as_mut_ptr() as *mut u8,
+            header_size,
+        );
+        let h = header.assume_init();
 
-    // Edition 2024 Compliance: Raw pointer dereference MUST live inside explicit unsafe block
-    let header = unsafe { &*(ptr as *const MessageHeader) };
-
-    if !header.is_valid() {
-        if header.magic != MessageHeader::MAGIC {
-            return Err(CodecError::InvalidMagic);
+        if !h.is_valid() {
+            if h.magic != MessageHeader::MAGIC {
+                return Err(CodecError::InvalidMagic);
+            }
+            return Err(CodecError::InvalidVersion);
         }
-        return Err(CodecError::InvalidVersion);
-    }
 
-    Ok(header)
+        Ok(h)
+    }
 }
 
 /// Cast an immutable MessageHeader reference straight down into a raw byte slice

@@ -17,6 +17,9 @@ pub struct FerrumShm {
     size: usize,
 }
 
+unsafe impl Send for FerrumShm {}
+unsafe impl Sync for FerrumShm {}
+
 impl FerrumShm {
     /// Forces a brand-new shared memory segment allocation backed by an OS file descriptor token.
     pub fn create(os_handle_id: &str, size: usize) -> Result<Self, ShmemError> {

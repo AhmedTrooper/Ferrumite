@@ -89,14 +89,15 @@ impl WorkerPersona {
                     // Extract header and payload
                     let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
                     if raw_packet.len() >= header_size {
-                        let header_res = unsafe { ferrum_ipc_protocol::codec::deserialize_header(&raw_packet[..header_size]) };
+                        let header_res = ferrum_ipc_protocol::codec::deserialize_header(&raw_packet[..header_size]);
                         let payload = &raw_packet[header_size..];
 
                         match header_res {
                             Ok(header) => {
+                                println!("[Worker {:?}] Decoded header: type={:?}, payload_len={}", self, header.msg_type, header.payload_len);
                                 if header.msg_type == ferrum_ipc_protocol::messages::MessageType::InitializeRenderer {
                                     if let Ok(info) = bincode::deserialize::<ferrum_ipc_protocol::messages::ShmInfo>(payload) {
-                                        println!("[Worker Renderer] Attaching to SHM segment: {}", info.os_id);
+                                        println!("[Worker Renderer] Attaching to SHM segment: {} ({}x{})", info.os_id, info.width, info.height);
                                         if let Ok(s) = FerrumShm::attach(&info.os_id) {
                                             let s_arc = Arc::new(s);
                                             shm = Some(Arc::clone(&s_arc));
