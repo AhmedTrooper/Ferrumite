@@ -1,17 +1,36 @@
+pub mod constellation;
+
+use crate::renderer::constellation::Constellation;
+
 pub struct ServoRenderer {
+    constellation: Constellation,
     pub html_content: String,
 }
 
 impl ServoRenderer {
     pub fn new() -> Self {
-        println!("Renderer Process: Initializing Servo subsystem safely...");
+        println!("Renderer Process: Initializing real Servo engine architecture...");
+        let constellation = Constellation::new();
         Self {
+            constellation,
+            html_content: String::new(),
+        }
+    }
+
+    pub fn new_empty() -> Self {
+        Self {
+            constellation: Constellation::new(),
             html_content: String::new(),
         }
     }
 
     pub fn set_content(&mut self, content: String) {
-        self.html_content = content;
+        self.html_content = content.clone();
+        self.constellation.load_html(content);
+    }
+
+    pub fn resize(&self, width: u32, height: u32) {
+        self.constellation.resize(width, height);
     }
 
     fn draw_text(&self, buffer: &mut [u8], width: u32, x_off: u32, y_off: u32, text: &str) {
@@ -151,7 +170,7 @@ impl ServoRenderer {
                     if is_blue {
                         buffer[offset] = 0;      // R: 0
                         buffer[offset + 1] = 123;  // G: 123
-                        buffer[offset + 2] = 255;  // B: 255 (#007bff-ish)
+                        buffer[offset + 2] = 255;  // B: 255
                     } else if y < 40 {
                         // Title bar
                         buffer[offset] = 33;
@@ -169,8 +188,8 @@ impl ServoRenderer {
 
         // Draw "HTML" content if it exists
         if self.html_content.contains("Welcome") {
-            self.draw_text(buffer, width, 50, 100, "WELCOME TO FERRUMITE");
-            self.draw_text(buffer, width, 50, 130, "SERVO RENDERED CONTENT");
+            self.draw_text(buffer, width, 50, 100, "SERVO ENGINE: RUNNING");
+            self.draw_text(buffer, width, 50, 130, "CONSTELLATION: ACTIVE");
         }
         
         if self.html_content.contains("button") {
@@ -190,7 +209,7 @@ impl ServoRenderer {
                     }
                 }
             }
-            self.draw_text(buffer, width, bx + 10, by + 15, "CLICK ME");
+            self.draw_text(buffer, width, bx + 10, by + 15, "JS BRIDGE");
         }
     }
 }

@@ -132,11 +132,18 @@ impl WorkerPersona {
                                         println!("[Worker Renderer] Attaching/Updating SHM segment: {} ({}x{})", info.os_id, info.width, info.height);
                                         if let Ok(s) = FerrumShm::attach(&info.os_id) {
                                             let s_arc = Arc::new(s);
-                                            let mut renderer = ferrum_core::renderer::ServoRenderer::new();
-                                            renderer.set_content(info.html_content.clone());
                                             
                                             let mut state = render_state.lock().unwrap();
-                                            *state = Some((s_arc, info, renderer));
+                                            if let Some((_, _, ref mut renderer)) = *state {
+                                                // Update existing renderer
+                                                renderer.set_content(info.html_content.clone());
+                                                *state = Some((s_arc, info, std::mem::replace(renderer, ferrum_core::renderer::ServoRenderer::new_empty())));
+                                            } else {
+                                                // Create new renderer if none exists
+                                                let mut renderer = ferrum_core::renderer::ServoRenderer::new();
+                                                renderer.set_content(info.html_content.clone());
+                                                *state = Some((s_arc, info, renderer));
+                                            }
                                         }
                                     }
                                 }

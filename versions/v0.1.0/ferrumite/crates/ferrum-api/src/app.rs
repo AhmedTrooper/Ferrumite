@@ -188,11 +188,22 @@ impl ApplicationHandler for AppRunner {
                 let shm_id = format!("ferrum_shm_{}", std::process::id());
 
                 // Read HTML content if path is provided
-                let html_content = if let Some(ref path) = self.html_path {
+                let mut html_content = if let Some(ref path) = self.html_path {
                     std::fs::read_to_string(path).unwrap_or_else(|_| "<html><body><h1>File Not Found</h1></body></html>".to_string())
                 } else {
                     "<html><body><h1>Ferrumite Framework</h1></body></html>".to_string()
                 };
+
+                // Bundle CSS if it exists in the same directory
+                if let Some(ref path) = self.html_path {
+                    let mut css_path = path.clone();
+                    css_path.set_file_name("style.css");
+                    if let Ok(css) = std::fs::read_to_string(css_path) {
+                        html_content.push_str("<style>");
+                        html_content.push_str(&css);
+                        html_content.push_str("</style>");
+                    }
+                }
                 
                 if let Ok(shm) = FerrumShm::create(&shm_id, shm_size) {
                     let shm_arc = Arc::new(shm);
@@ -280,11 +291,22 @@ impl ApplicationHandler for AppRunner {
                     let shm_id = format!("ferrum_shm_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
 
                     // Read HTML content again or keep old one
-                    let html_content = if let Some(ref path) = self.html_path {
+                    let mut html_content = if let Some(ref path) = self.html_path {
                         std::fs::read_to_string(path).unwrap_or_else(|_| "<html><body><h1>File Not Found</h1></body></html>".to_string())
                     } else {
                         "<html><body><h1>Ferrumite Framework</h1></body></html>".to_string()
                     };
+
+                    // Bundle CSS if it exists in the same directory
+                    if let Some(ref path) = self.html_path {
+                        let mut css_path = path.clone();
+                        css_path.set_file_name("style.css");
+                        if let Ok(css) = std::fs::read_to_string(css_path) {
+                            html_content.push_str("<style>");
+                            html_content.push_str(&css);
+                            html_content.push_str("</style>");
+                        }
+                    }
 
                     if let Ok(shm) = FerrumShm::create(&shm_id, shm_size) {
                         let shm_arc = Arc::new(shm);
