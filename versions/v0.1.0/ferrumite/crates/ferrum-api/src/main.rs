@@ -12,7 +12,12 @@ async fn main() -> ferrum_api::error::Result<()> {
 
     let app = App::builder()
         .with_window(window)
-        // .helper_binary_path(path) is optional, builder auto-resolves for dev
+        .html_path("ui/index.html")
+        .invoke_handler("get_system_info", |_args| {
+            println!("[Main Process] Command 'get_system_info' called from JS bridge!");
+            // Return some mock system info
+            b"{\"os\": \"FerrumOS\", \"version\": \"0.1.0\"}".to_vec()
+        })
         .build().await?;
 
     println!("[Ecosystem Setup] Running application loop...");

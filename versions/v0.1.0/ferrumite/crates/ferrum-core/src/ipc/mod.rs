@@ -4,7 +4,7 @@ use ferrum_ipc_protocol::messages::MessageHeader;
 use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, mpsc};
 
 /// Error variants indicating connectivity or transmission drops inside the multi-process IPC mesh.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,7 +16,7 @@ pub enum IpcRouterError {
 }
 
 /// System-wide endpoint identities participating inside our 4-process framework architecture.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum ProcessIdentity {
     Main = 0,
@@ -25,17 +25,35 @@ pub enum ProcessIdentity {
     PluginHost = 3,
 }
 
+pub type CommandHandler = Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send + Sync>;
+
 /// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
 pub struct FerrumIpcRouter {
     senders: Arc<Mutex<HashMap<ProcessIdentity, IpcSender<Vec<u8>>>>>,
+    pub(crate) handlers: Arc<Mutex<HashMap<String, CommandHandler>>>,
+    incoming_tx: mpsc::UnboundedSender<(ProcessIdentity, Vec<u8>)>,
+    incoming_rx: Arc<Mutex<mpsc::UnboundedReceiver<(ProcessIdentity, Vec<u8>)>>>,
 }
 
 impl FerrumIpcRouter {
     /// Spawns a brand-new centralized IPC connection controller.
     pub fn new() -> Self {
+        let (tx, rx) = mpsc::unbounded_channel();
         Self {
             senders: Arc::new(Mutex::new(HashMap::new())),
+            handlers: Arc::new(Mutex::new(HashMap::new())),
+            incoming_tx: tx,
+            incoming_rx: Arc::new(Mutex::new(rx)),
         }
+    }
+
+    /// Registers a command handler for JS-to-Rust calls.
+    pub async fn register_command<F>(&self, name: String, handler: F)
+    where
+        F: Fn(Vec<u8>) -> Vec<u8> + Send + Sync + 'static,
+    {
+        let mut handlers = self.handlers.lock().await;
+        handlers.insert(name, Box::new(handler));
     }
 
     /// Safely logs a newly initialized child process connection into our synchronous communication matrix map.
@@ -50,8 +68,7 @@ impl FerrumIpcRouter {
         senders.remove(&identity);
     }
 
-    /// High-performance packet streaming bridge. Copies zero data buffers natively, transmuting bytes
-    /// into target socket descriptors instantly using the underlying OS kernel capabilities.
+    /// High-performance packet streaming bridge.
     pub async fn dispatch_packet(
         &self,
         target: ProcessIdentity,
@@ -64,15 +81,12 @@ impl FerrumIpcRouter {
             .get(&target)
             .ok_or(IpcRouterError::NodeNotRegistered)?;
 
-        // 1. Serialize our pre-aligned header structure into a raw byte array slice boundary
         let header_bytes = ferrum_ipc_protocol::codec::serialize_header(header);
 
-        // 2. Unify header block frames and payload bodies sequentially into a single contiguous transmission vector
         let mut serialized_packet = Vec::with_capacity(header_bytes.len() + payload.len());
         serialized_packet.extend_from_slice(header_bytes);
         serialized_packet.extend_from_slice(payload);
 
-        // 3. Fire the vector directly into our ipc-channel OS queue primitive loop
         sender
             .send(serialized_packet)
             .map_err(|_| IpcRouterError::TransmissionDropped)?;
@@ -80,7 +94,18 @@ impl FerrumIpcRouter {
         Ok(())
     }
 
-    /// Bootstraps a temporary, secure one-shot OS server token to pass down during child binary execution forks.
+    /// Internal hook to pipe data from child receivers into the main MPSC loop.
+    pub fn get_incoming_tx(&self) -> mpsc::UnboundedSender<(ProcessIdentity, Vec<u8>)> {
+        self.incoming_tx.clone()
+    }
+
+    /// Processes incoming messages from the router's queue.
+    pub async fn next_message(&self) -> Option<(ProcessIdentity, Vec<u8>)> {
+        let mut rx = self.incoming_rx.lock().await;
+        rx.recv().await
+    }
+
+    /// Bootstraps a temporary, secure one-shot OS server token.
     pub fn create_bootstrap_link() -> Result<(String, IpcOneShotServer<ferrum_ipc_protocol::messages::HandshakeMessage>), IpcRouterError> {
         let (server, server_name) = IpcOneShotServer::<ferrum_ipc_protocol::messages::HandshakeMessage>::new()
             .map_err(|_| IpcRouterError::ChannelCreationConnectionFailed)?;

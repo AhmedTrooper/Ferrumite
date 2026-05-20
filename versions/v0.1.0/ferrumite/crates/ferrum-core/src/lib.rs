@@ -3,6 +3,7 @@
 pub mod host;
 pub mod ipc;
 pub mod plugin_host;
+pub mod renderer;
 
 use crate::host::FerrumHostManager;
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
@@ -60,10 +61,42 @@ impl FerrumEngineCore {
     pub async fn run_loop(&self) {
         println!("[Main Process] High-frequency framework event matrix active.");
 
-        // We poll asynchronously against our exit guard notification handle
-        self.shutdown_notifier.notified().await;
+        let router = Arc::clone(&self.router);
+        let shutdown = Arc::clone(&self.shutdown_notifier);
 
-        println!("[Main Process] Teardown intercept triggered. Purging node tracking queues...");
+        tokio::select! {
+            _ = shutdown.notified() => {
+                println!("[Main Process] Teardown intercept triggered. Purging node tracking queues...");
+            }
+            _ = async {
+                while let Some((identity, packet)) = router.next_message().await {
+                    let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
+                    if packet.len() >= header_size {
+                        if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+                            let payload = &packet[header_size..];
+                            
+                            match header.msg_type {
+                                ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
+                                    if let Ok(cmd_name) = String::from_utf8(payload.to_vec()) {
+                                        let handlers = router.handlers.lock().await;
+                                        if let Some(handler) = handlers.get(&cmd_name) {
+                                            println!("[Main Process] Executing command handler for: {}", cmd_name);
+                                            let _response = handler(vec![]); // In future, pass arguments
+                                            // TODO: Send CommandResponse back to Renderer
+                                        } else {
+                                            eprintln!("[Main Process] No handler registered for command: {}", cmd_name);
+                                        }
+                                    }
+                                }
+                                _ => {
+                                    println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
+                                }
+                            }
+                        }
+                    }
+                }
+            } => {}
+        }
     }
 
     /// Triggers immediate engine termination, cleanly killing all tracking sandboxes.

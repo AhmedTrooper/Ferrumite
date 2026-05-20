@@ -6,7 +6,8 @@ use ipc_channel::ipc::IpcSender;
 /// The initial handshake message sent by a child process to register its communication channel.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HandshakeMessage {
-    pub sender: IpcSender<Vec<u8>>,
+    pub sender: IpcSender<Vec<u8>>, // Parent uses this to send to Child
+    pub reply_sender: IpcSender<IpcSender<Vec<u8>>>, // Child uses this to receive Parent's sender
 }
 
 /// Unique identifier mapping a dedicated plugin instance inside the 4th process.
@@ -28,6 +29,7 @@ pub enum MessageType {
     WatchdogPing = 4,
     WatchdogPong = 5,
     InitializeRenderer = 6,
+    ResizeRenderer = 7,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -36,6 +38,7 @@ pub struct ShmInfo {
     pub size: usize,
     pub width: u32,
     pub height: u32,
+    pub html_content: String,
 }
 
 /// The immutable header appended to every binary transport packet inside Ferrumite.

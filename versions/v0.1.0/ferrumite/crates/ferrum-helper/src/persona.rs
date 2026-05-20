@@ -33,15 +33,6 @@ impl WorkerPersona {
             }
         }
 
-        /*
-        // 2. Lock down the system call capability surface area via tight seccomp filters
-        unsafe {
-            if let Err(_) = linux::activate_seccomp_filter() {
-                eprintln!("[Sandbox Warning] Failed to apply strict seccomp system-call filter barrier.");
-            }
-        }
-        */
-
         Ok(())
     }
 
@@ -62,9 +53,13 @@ impl WorkerPersona {
         let (worker_tx, worker_rx): (IpcSender<Vec<u8>>, IpcReceiver<Vec<u8>>) = ipc_channel::ipc::channel()
             .map_err(|_| "Failed to allocate internal cross-process data channel pair")?;
 
+        let (reply_tx, reply_rx): (IpcSender<IpcSender<Vec<u8>>>, IpcReceiver<IpcSender<Vec<u8>>>) = ipc_channel::ipc::channel()
+            .map_err(|_| "Failed to allocate handshake reply channel")?;
+
         println!("[Worker {:?}] Channel pair created. Preparing handshake...", self);
         let handshake = ferrum_ipc_protocol::messages::HandshakeMessage {
             sender: worker_tx,
+            reply_sender: reply_tx,
         };
 
         println!("[Worker {:?}] Dispatching handshake...", self);
@@ -74,9 +69,47 @@ impl WorkerPersona {
                 "Failed to dispatch channel registration handle packet to parent"
             })?;
 
+        // 3. Wait for the parent to send its own sender back
+        println!("[Worker {:?}] Waiting for parent sender...", self);
+        let parent_tx = reply_rx.recv()
+            .map_err(|_| "Failed to receive parent sender during handshake")?;
+
         println!("[Worker {:?}] Handshake completed successfully. Monitoring incoming packet loop...", self);
 
-        let mut shm: Option<Arc<FerrumShm>> = None;
+        let parent_tx_main = parent_tx;
+        let render_state = Arc::new(std::sync::Mutex::new(None::<(Arc<FerrumShm>, ferrum_ipc_protocol::messages::ShmInfo, ferrum_core::renderer::ServoRenderer)>));
+        let render_state_clone = Arc::clone(&render_state);
+
+        // Start a single background rendering thread
+        std::thread::spawn(move || {
+            let mut frame = 0u64;
+            loop {
+                let state = render_state_clone.lock().unwrap();
+                if let Some((ref s, ref info, ref renderer)) = *state {
+                    unsafe {
+                        let data = s.as_mut_slice();
+                        renderer.render_frame(data, info.width, info.height);
+                    }
+
+                    // Simulate a JS call after 300 frames (~5 seconds)
+                    if frame == 300 {
+                        println!("[Worker Renderer] Simulating JS -> Rust call: 'get_system_info'");
+                        let cmd_name = "get_system_info".as_bytes();
+                        let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                            ferrum_ipc_protocol::messages::MessageType::InvokeCommand,
+                            0, 0, 0, cmd_name.len() as u32
+                        );
+                        let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                        packet.extend_from_slice(cmd_name);
+                        let _ = parent_tx_main.send(packet);
+                    }
+                }
+                drop(state);
+
+                frame += 1;
+                std::thread::sleep(std::time::Duration::from_millis(16)); // ~60fps
+            }
+        });
 
         // 4. Enter the infinite message polling event loop execution state
         loop {
@@ -94,38 +127,16 @@ impl WorkerPersona {
 
                         match header_res {
                             Ok(header) => {
-                                println!("[Worker {:?}] Decoded header: type={:?}, payload_len={}", self, header.msg_type, header.payload_len);
                                 if header.msg_type == ferrum_ipc_protocol::messages::MessageType::InitializeRenderer {
                                     if let Ok(info) = bincode::deserialize::<ferrum_ipc_protocol::messages::ShmInfo>(payload) {
-                                        println!("[Worker Renderer] Attaching to SHM segment: {} ({}x{})", info.os_id, info.width, info.height);
+                                        println!("[Worker Renderer] Attaching/Updating SHM segment: {} ({}x{})", info.os_id, info.width, info.height);
                                         if let Ok(s) = FerrumShm::attach(&info.os_id) {
                                             let s_arc = Arc::new(s);
-                                            shm = Some(Arc::clone(&s_arc));
-
-                                            // Start a background rendering "heartbeat" to fill the buffer
-                                            let s_clone = Arc::clone(&s_arc);
-                                            std::thread::spawn(move || {
-                                                let mut frame = 0u64;
-                                                loop {
-                                                    unsafe {
-                                                        let data = s_clone.as_mut_slice();
-                                                        for y in 0..info.height {
-                                                            for x in 0..info.width {
-                                                                let offset = (y * info.width + x) as usize * 4;
-                                                                if offset + 3 < data.len() {
-                                                                    // Draw a beautiful animated gradient
-                                                                    data[offset] = (x ^ (frame as u32 / 10)) as u8;     // R
-                                                                    data[offset + 1] = (y ^ (frame as u32 / 20)) as u8; // G
-                                                                    data[offset + 2] = (frame % 255) as u8;            // B
-                                                                    data[offset + 3] = 255;                             // A
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    frame += 1;
-                                                    std::thread::sleep(std::time::Duration::from_millis(16)); // ~60fps
-                                                }
-                                            });
+                                            let mut renderer = ferrum_core::renderer::ServoRenderer::new();
+                                            renderer.set_content(info.html_content.clone());
+                                            
+                                            let mut state = render_state.lock().unwrap();
+                                            *state = Some((s_arc, info, renderer));
                                         }
                                     }
                                 }
@@ -135,8 +146,6 @@ impl WorkerPersona {
                             }
                         }
                     }
-                    
-                    println!("[Worker {:?}] Received incoming packet from Main process (len: {} bytes)", self, raw_packet.len());
                 }
                 Err(_) => {
                     // The underlying channel dropped or the parent died -> Fail closed instantly to avoid running rogue or orphaned

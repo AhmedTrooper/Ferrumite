@@ -43,7 +43,7 @@ impl FerrumHostCallBinder {
                 let packet_bytes = &raw_wasm_memory_slice[start_offset..end_offset];
 
                 // 3. Deserialize packet layout structures instantaneously via our unsafe zero-copy codec bridge
-                let header = match unsafe { ferrum_ipc_protocol::codec::deserialize_header(packet_bytes) } {
+                let header = match ferrum_ipc_protocol::codec::deserialize_header(packet_bytes) {
                     Ok(h) => h,
                     Err(_) => return 0,
                 };

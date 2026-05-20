@@ -4,6 +4,7 @@ use ferrum_core::FerrumEngineCore;
 use ferrum_core::host::window::FerrumWindowBridge;
 use ferrum_shm::FerrumShm;
 use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, ShmInfo};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use winit::application::ApplicationHandler;
@@ -15,6 +16,8 @@ use softbuffer::{Context, Surface};
 pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
     helper_binary_path: Option<PathBuf>,
+    html_path: Option<PathBuf>,
+    commands: HashMap<String, Box<dyn Fn(Vec<u8>) -> Vec<u8> + Send + Sync>>,
 }
 
 impl AppBuilder {
@@ -22,6 +25,8 @@ impl AppBuilder {
         Self {
             window_builder: None,
             helper_binary_path: None,
+            html_path: None,
+            commands: HashMap::new(),
         }
     }
 
@@ -35,11 +40,29 @@ impl AppBuilder {
         self
     }
 
+    pub fn html_path(mut self, path: impl Into<PathBuf>) -> Self {
+        self.html_path = Some(path.into());
+        self
+    }
+
+    pub fn invoke_handler<F>(mut self, name: impl Into<String>, handler: F) -> Self
+    where
+        F: Fn(Vec<u8>) -> Vec<u8> + Send + Sync + 'static,
+    {
+        self.commands.insert(name.into(), Box::new(handler));
+        self
+    }
+
     pub async fn build(self) -> Result<App> {
         let core = Arc::new(
             FerrumEngineCore::bootstrap()
                 .map_err(|e| FerrumError::BootstrapError(e.to_string()))?,
         );
+
+        let router = core.router();
+        for (name, handler) in self.commands {
+            router.register_command(name, handler).await;
+        }
 
         let helper_path = match self.helper_binary_path {
             Some(p) => p,
@@ -80,6 +103,7 @@ impl AppBuilder {
             core,
             event_loop: Some(event_loop),
             window_builder: self.window_builder.unwrap_or_default(),
+            html_path: self.html_path,
         })
     }
 }
@@ -94,6 +118,7 @@ pub struct App {
     core: Arc<FerrumEngineCore>,
     event_loop: Option<EventLoop<()>>,
     window_builder: WindowBuilder,
+    html_path: Option<PathBuf>,
 }
 
 impl App {
@@ -105,6 +130,11 @@ impl App {
         let event_loop = self.event_loop.take().expect("Event loop already consumed");
         event_loop.set_control_flow(ControlFlow::Wait);
 
+        let core_clone = Arc::clone(&self.core);
+        tokio::spawn(async move {
+            core_clone.run_loop().await;
+        });
+
         let mut runner = AppRunner {
             core: self.core,
             window: None,
@@ -112,6 +142,7 @@ impl App {
             window_builder: self.window_builder,
             shm: None,
             sb_surface: None,
+            html_path: self.html_path,
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -126,6 +157,7 @@ struct AppRunner {
     window_builder: WindowBuilder,
     shm: Option<Arc<FerrumShm>>,
     sb_surface: Option<Surface<Arc<Window>, Arc<Window>>>,
+    html_path: Option<PathBuf>,
 }
 
 impl ApplicationHandler for AppRunner {
@@ -148,11 +180,19 @@ impl ApplicationHandler for AppRunner {
                     }
                 }
 
-                // Initialize Shared Memory for 1024x768 RGBA (4 bytes per pixel)
-                let width = 1024;
-                let height = 768;
-                let shm_size = width * height * 4;
+                // Initialize Shared Memory based on ACTUAL physical window size
+                let size = window_arc.inner_size();
+                let width = size.width;
+                let height = size.height;
+                let shm_size = (width * height * 4) as usize;
                 let shm_id = format!("ferrum_shm_{}", std::process::id());
+
+                // Read HTML content if path is provided
+                let html_content = if let Some(ref path) = self.html_path {
+                    std::fs::read_to_string(path).unwrap_or_else(|_| "<html><body><h1>File Not Found</h1></body></html>".to_string())
+                } else {
+                    "<html><body><h1>Ferrumite Framework</h1></body></html>".to_string()
+                };
                 
                 if let Ok(shm) = FerrumShm::create(&shm_id, shm_size) {
                     let shm_arc = Arc::new(shm);
@@ -164,6 +204,7 @@ impl ApplicationHandler for AppRunner {
                         size: shm_size,
                         width: width as u32,
                         height: height as u32,
+                        html_content,
                     };
 
                     let payload = bincode::serialize(&info).unwrap_or_default();
@@ -231,6 +272,50 @@ impl ApplicationHandler for AppRunner {
                 }
             }
             WindowEvent::Resized(physical_size) => {
+                let width = physical_size.width;
+                let height = physical_size.height;
+
+                if width > 0 && height > 0 {
+                    let shm_size = (width * height * 4) as usize;
+                    let shm_id = format!("ferrum_shm_{}_{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis());
+
+                    // Read HTML content again or keep old one
+                    let html_content = if let Some(ref path) = self.html_path {
+                        std::fs::read_to_string(path).unwrap_or_else(|_| "<html><body><h1>File Not Found</h1></body></html>".to_string())
+                    } else {
+                        "<html><body><h1>Ferrumite Framework</h1></body></html>".to_string()
+                    };
+
+                    if let Ok(shm) = FerrumShm::create(&shm_id, shm_size) {
+                        let shm_arc = Arc::new(shm);
+                        self.shm = Some(Arc::clone(&shm_arc));
+
+                        let info = ShmInfo {
+                            os_id: shm_id,
+                            size: shm_size,
+                            width: width as u32,
+                            height: height as u32,
+                            html_content,
+                        };
+
+                        let payload = bincode::serialize(&info).unwrap_or_default();
+                        let header = MessageHeader::new(
+                            MessageType::InitializeRenderer,
+                            0, 0, 0,
+                            payload.len() as u32,
+                        );
+
+                        let router = self.core.router();
+                        tokio::spawn(async move {
+                            let _ = router.dispatch_packet(
+                                ferrum_core::ipc::ProcessIdentity::Renderer,
+                                &header,
+                                &payload
+                            ).await;
+                        });
+                    }
+                }
+
                 if let Some(ref bridge) = self.window_bridge {
                     let bridge_clone = bridge.clone();
                     tokio::spawn(async move {

@@ -5,7 +5,6 @@ pub mod window;
 
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
-use ipc_channel::ipc::IpcSender;
 use std::process::{Child, Command};
 use std::sync::Arc;
 
@@ -76,18 +75,48 @@ impl FerrumHostManager {
 
         // 4. Block synchronously on the server socket until the child connects and passes its runtime transmission channel
         // We use spawn_blocking here because ipc-channel's accept() is a blocking OS call.
+        println!("[Main Process] Waiting for handshake from {:?}...", persona);
         let handshake = tokio::task::spawn_blocking(move || {
-            let (_, handshake) = server.accept().map_err(|_| HostManagerError::BootstrapLinkFailed)?;
+            let (_, handshake) = server.accept().map_err(|e| {
+                eprintln!("[Main Process] Error accepting handshake for {:?}: {:?}", persona, e);
+                HostManagerError::BootstrapLinkFailed
+            })?;
             Ok::<ferrum_ipc_protocol::messages::HandshakeMessage, HostManagerError>(handshake)
-        }).await.map_err(|_| HostManagerError::BootstrapLinkFailed)??;
+        }).await.map_err(|e| {
+            eprintln!("[Main Process] Panic/Join error during handshake for {:?}: {:?}", persona, e);
+            HostManagerError::BootstrapLinkFailed
+        })??;
 
         // 5. Extract the unmanaged OS file descriptor channel handle sent by the child
         let child_tx_channel = handshake.sender;
+        let reply_sender = handshake.reply_sender;
 
-        // 6. Securely execute the asynchronous router registration task
+        // 6. Create the parent receiver for this specific child node
+        let (parent_tx, parent_rx): (ipc_channel::ipc::IpcSender<Vec<u8>>, ipc_channel::ipc::IpcReceiver<Vec<u8>>) = 
+            ipc_channel::ipc::channel().map_err(|e| {
+                eprintln!("[Main Process] Error creating parent channel for {:?}: {:?}", persona, e);
+                HostManagerError::BootstrapLinkFailed
+            })?;
+
+        // 7. Send our parent sender back to the child so it can talk to us
+        reply_sender.send(parent_tx).map_err(|e| {
+            eprintln!("[Main Process] Error sending parent sender back to {:?}: {:?}", persona, e);
+            HostManagerError::BootstrapLinkFailed
+        })?;
+
+        // 8. Securely execute the asynchronous router registration task
         self.router.register_node(persona, child_tx_channel).await;
 
-        // 7. Log the active child handle to allow clean process termination scoping later
+        // 9. Spawn a background listener for this child's messages
+        let incoming_tx = self.router.get_incoming_tx();
+        tokio::task::spawn_blocking(move || {
+            while let Ok(packet) = parent_rx.recv() {
+                let _ = incoming_tx.send((persona, packet));
+            }
+            println!("[Main Process] Listener for {:?} terminated.", persona);
+        });
+
+        // 10. Log the active child handle to allow clean process termination scoping later
         let mut workers = self.active_workers.lock().unwrap();
         workers.push(child);
 

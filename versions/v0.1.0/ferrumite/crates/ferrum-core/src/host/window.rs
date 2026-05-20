@@ -29,7 +29,7 @@ impl FerrumWindowBridge {
     ) -> Result<(), crate::ipc::IpcRouterError> {
         // Construct the authentic header seamlessly using your native, pre-built layout constructor
         let header = MessageHeader::new(
-            MessageType::InvokeCommand, // Category tracker
+            MessageType::ResizeRenderer, // Specific resize tracker
             0,                          // Sequence identifier
             0,                          // Plugin identifier bound
             0,                          // Capability validation authorization bits
