@@ -81,8 +81,21 @@ impl FerrumEngineCore {
                                         let handlers = router.handlers.lock().await;
                                         if let Some(handler) = handlers.get(&cmd_name) {
                                             println!("[Main Process] Executing command handler for: {}", cmd_name);
-                                            let _response = handler(vec![]); // In future, pass arguments
-                                            // TODO: Send CommandResponse back to Renderer
+                                            let response_payload = handler(vec![]); // In future, pass arguments
+                                            
+                                            // Send the result back to the Renderer
+                                            let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                header.sequence_id, // Match the request ID
+                                                0, 0,
+                                                response_payload.len() as u32
+                                            );
+                                            
+                                            let _ = router.dispatch_packet(
+                                                ProcessIdentity::Renderer,
+                                                &response_header,
+                                                &response_payload
+                                            ).await;
                                         } else {
                                             eprintln!("[Main Process] No handler registered for command: {}", cmd_name);
                                         }

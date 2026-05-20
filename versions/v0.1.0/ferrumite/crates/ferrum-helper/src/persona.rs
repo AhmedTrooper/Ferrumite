@@ -158,10 +158,10 @@ impl WorkerPersona {
                                         
                                         let mut state = render_state.lock().unwrap();
                                         if let Some((_, _, ref mut renderer)) = *state {
-                                            if let Some(cmd_name) = renderer.handle_mouse_click(x, y) {
+                                            if let Some((cmd_name, seq_id)) = renderer.handle_mouse_click(x, y) {
                                                 let header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                     ferrum_ipc_protocol::messages::MessageType::InvokeCommand,
-                                                    0, 0, 0, cmd_name.len() as u32
+                                                    seq_id, 0, 0, cmd_name.len() as u32
                                                 );
                                                 let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
                                                 packet.extend_from_slice(cmd_name.as_bytes());
@@ -178,6 +178,12 @@ impl WorkerPersona {
                                         if let Some((_, _, ref mut renderer)) = *state {
                                             renderer.handle_keyboard_event(is_backspace, text);
                                         }
+                                    }
+                                } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::CommandResponse {
+                                    let text = String::from_utf8_lossy(payload).to_string();
+                                    let mut state = render_state.lock().unwrap();
+                                    if let Some((_, _, ref mut renderer)) = *state {
+                                        renderer.handle_response(text);
                                     }
                                 }
                             }

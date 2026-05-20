@@ -15,7 +15,9 @@ pub struct ServoRenderer {
     pub html_content: String,
     pub focus_id: Option<String>,
     pub input_buffer: String,
+    pub last_response: String,
     pub interactive_regions: Vec<InteractiveRegion>,
+    pub sequence_counter: u32,
 }
 
 impl ServoRenderer {
@@ -27,7 +29,9 @@ impl ServoRenderer {
             html_content: String::new(),
             focus_id: None,
             input_buffer: String::new(),
+            last_response: "WAITING FOR CMD...".to_string(),
             interactive_regions: Vec::new(),
+            sequence_counter: 0,
         }
     }
 
@@ -37,7 +41,9 @@ impl ServoRenderer {
             html_content: String::new(),
             focus_id: None,
             input_buffer: String::new(),
+            last_response: "WAITING FOR CMD...".to_string(),
             interactive_regions: Vec::new(),
+            sequence_counter: 0,
         }
     }
 
@@ -50,15 +56,16 @@ impl ServoRenderer {
         self.constellation.resize(width, height);
     }
 
-    pub fn handle_mouse_click(&mut self, x: u32, y: u32) -> Option<String> {
+    pub fn handle_mouse_click(&mut self, x: u32, y: u32) -> Option<(String, u32)> {
         for region in &self.interactive_regions {
             if x >= region.x && x <= region.x + region.w && y >= region.y && y <= region.y + region.h {
-                println!("[Framework] UI Interaction detected: triggering command '{}'", region.command);
-                return Some(region.command.clone());
+                self.sequence_counter += 1;
+                println!("[Framework] UI Interaction detected: triggering command '{}' (seq: {})", region.command, self.sequence_counter);
+                return Some((region.command.clone(), self.sequence_counter));
             }
         }
         
-        // Fallback to internal focus management (will be replaced by Servo's DOM tree)
+        // Fallback to internal focus management
         let topbar_h = 64;
         let form_y = topbar_h + 100;
         if y > form_y && y < form_y + 40 {
@@ -79,6 +86,11 @@ impl ServoRenderer {
             }
             println!("[Servo] Input Update: {}", self.input_buffer);
         }
+    }
+
+    pub fn handle_response(&mut self, data: String) {
+        println!("[Servo] Received Command Response: {}", data);
+        self.last_response = data;
     }
 
     fn draw_text(&self, buffer: &mut [u8], width: u32, x_off: u32, y_off: u32, text: &str) {
@@ -327,16 +339,40 @@ impl ServoRenderer {
             }
             // Card Text
             let label = match i {
-                0 => "STATUS",
-                1 => "MEMORY",
-                _ => "RENDER",
+                0 => "STATUS: OK",
+                1 => "MEMORY: 124MB",
+                _ => "SERVO: RUNNING",
             };
             self.draw_text(buffer, width, card_x + 10, card_y + 10, label);
+            
+            if i == 0 {
+                self.draw_text(buffer, width, card_x + 10, card_y + 40, "CONNECTED");
+            }
+        }
+
+        // Response Terminal Area
+        let term_y = card_y + card_h + 40;
+        let term_w = width.saturating_sub(sidebar_w + 80);
+        let term_h = height.saturating_sub(term_y + 40);
+        
+        if term_h > 50 {
+            for y in term_y..term_y + term_h {
+                for x in sidebar_w + 40..sidebar_w + 40 + term_w {
+                    let offset = (y * width + x) as usize * 4;
+                    if offset + 3 < buffer.len() {
+                        buffer[offset] = 10; // Very dark black
+                        buffer[offset + 1] = 10;
+                        buffer[offset + 2] = 10;
+                    }
+                }
+            }
+            self.draw_text(buffer, width, sidebar_w + 55, term_y + 15, "SYSTEM LOG >");
+            self.draw_text(buffer, width, sidebar_w + 55, term_y + 45, &format!("LAST RESPONSE: {}", self.last_response));
         }
 
         // Invoke Button
         let btn_x = sidebar_w + 40;
-        let btn_y = card_y + card_h + 40;
+        let btn_y = term_y + term_h.saturating_sub(60);
         if btn_y + 40 < height {
             // Register this region in the framework's hit-test map
             self.interactive_regions.push(InteractiveRegion {
