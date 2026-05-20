@@ -1,0 +1,8 @@
+[package]
+name = "ferrum-runtime"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+# Note: In production, this binds directly to servo's internal rust-mozjs version fork
+servo.workspace = true
