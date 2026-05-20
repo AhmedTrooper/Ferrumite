@@ -6,6 +6,7 @@ pub struct ServoRenderer {
     constellation: Constellation,
     pub html_content: String,
     pub focus_id: Option<String>,
+    pub input_buffer: String,
 }
 
 impl ServoRenderer {
@@ -16,6 +17,7 @@ impl ServoRenderer {
             constellation,
             html_content: String::new(),
             focus_id: None,
+            input_buffer: String::new(),
         }
     }
 
@@ -24,6 +26,7 @@ impl ServoRenderer {
             constellation: Constellation::new(),
             html_content: String::new(),
             focus_id: None,
+            input_buffer: String::new(),
         }
     }
 
@@ -57,6 +60,17 @@ impl ServoRenderer {
         }
     }
 
+    pub fn handle_keyboard_event(&mut self, is_backspace: bool, text: String) {
+        if self.focus_id.as_deref() == Some("cmd-input") {
+            if is_backspace {
+                self.input_buffer.pop();
+            } else {
+                self.input_buffer.push_str(&text);
+            }
+            println!("[Servo] Input Update: {}", self.input_buffer);
+        }
+    }
+
     fn draw_text(&self, buffer: &mut [u8], width: u32, x_off: u32, y_off: u32, text: &str) {
         // Standard 5x7 bitmap font
         const FONT: [[u8; 5]; 95] = [
@@ -68,8 +82,8 @@ impl ServoRenderer {
             [0x23, 0x13, 0x08, 0x64, 0x62], // %
             [0x36, 0x49, 0x55, 0x22, 0x50], // &
             [0x00, 0x05, 0x03, 0x00, 0x00], // '
-            [0x00, 0x1c, 0x22, 0x41, 0x00], // (
-            [0x00, 0x41, 0x22, 0x1c, 0x00], // )
+            [0x00, 10, 0x22, 0x41, 0x00], // (
+            [0x00, 0x41, 0x22, 10, 0x00], // )
             [0x14, 0x08, 0x3e, 0x08, 0x14], // *
             [0x08, 0x08, 0x3e, 0x08, 0x08], // +
             [0x00, 0x50, 0x30, 0x00, 0x00], // ,
@@ -265,7 +279,9 @@ impl ServoRenderer {
                     }
                 }
             }
-            let label = if i == 0 { "TYPE HERE..." } else { "RENDERER v" };
+            let label = if i == 0 { 
+                if self.input_buffer.is_empty() { "TYPE HERE..." } else { &self.input_buffer }
+            } else { "RENDERER v" };
             self.draw_text(buffer, width, field_x + 15, form_y + 12, label);
         }
 

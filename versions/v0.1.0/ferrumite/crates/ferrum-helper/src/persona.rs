@@ -160,6 +160,16 @@ impl WorkerPersona {
                                             renderer.handle_mouse_click(x, y);
                                         }
                                     }
+                                } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::KeyboardEvent {
+                                    if !payload.is_empty() {
+                                        let is_backspace = payload[0] == 1;
+                                        let text = String::from_utf8_lossy(&payload[1..]).to_string();
+                                        
+                                        let mut state = render_state.lock().unwrap();
+                                        if let Some((_, _, ref mut renderer)) = *state {
+                                            renderer.handle_keyboard_event(is_backspace, text);
+                                        }
+                                    }
                                 }
                             }
                             Err(e) => {

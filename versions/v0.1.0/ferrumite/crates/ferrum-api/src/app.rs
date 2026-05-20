@@ -382,6 +382,39 @@ impl ApplicationHandler for AppRunner {
                     });
                 }
             }
+            WindowEvent::KeyboardInput { event, .. } => {
+                if event.state == winit::event::ElementState::Pressed {
+                    let mut text = String::new();
+                    let mut is_backspace = false;
+
+                    if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
+                        is_backspace = true;
+                    } else if let Some(t) = event.text {
+                        text = t.to_string();
+                    }
+
+                    if !text.is_empty() || is_backspace {
+                        let router = self.core.router();
+                        let mut payload = Vec::new();
+                        payload.push(if is_backspace { 1 } else { 0 }); // Flag for backspace
+                        payload.extend_from_slice(text.as_bytes());
+
+                        let header = MessageHeader::new(
+                            MessageType::KeyboardEvent,
+                            0, 0, 0,
+                            payload.len() as u32,
+                        );
+
+                        tokio::spawn(async move {
+                            let _ = router.dispatch_packet(
+                                ferrum_core::ipc::ProcessIdentity::Renderer,
+                                &header,
+                                &payload
+                            ).await;
+                        });
+                    }
+                }
+            }
             WindowEvent::CloseRequested => {
                 self.core.trigger_shutdown();
                 event_loop.exit();
