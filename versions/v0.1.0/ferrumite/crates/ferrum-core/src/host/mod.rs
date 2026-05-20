@@ -8,12 +8,25 @@ use std::process::{Command, Child};
 use std::sync::Arc;
 
 /// Operational errors encountered during child process spawning and handle bootstrapping.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostManagerError {
     BinarySpawnFailed,
     BootstrapLinkFailed,
     NodeRegistrationFailed,
 }
+
+impl std::fmt::Display for HostManagerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            HostManagerError::BinarySpawnFailed => write!(f, "Failed to spawn child worker process binary target"),
+            HostManagerError::BootstrapLinkFailed => write!(f, "Failed to instantiate operating system bootstrap channel links"),
+            HostManagerError::NodeRegistrationFailed => write!(f, "Failed to log active node inside routing matrix map"),
+        }
+    }
+}
+
+// Implement the standard Error trait to support clean trait object conversions
+impl std::error::Error for HostManagerError {}
 
 /// The master multi-process lifecycle manager running natively inside the Main process loop.
 pub struct FerrumHostManager {
