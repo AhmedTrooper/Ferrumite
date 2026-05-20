@@ -185,6 +185,24 @@ impl WorkerPersona {
                                     if let Some((_, _, ref mut renderer)) = *state {
                                         renderer.handle_response(text);
                                     }
+                                } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::ScrollEvent {
+                                    if payload.len() >= 8 {
+                                        let dx = i32::from_ne_bytes(payload[0..4].try_into().unwrap());
+                                        let dy = i32::from_ne_bytes(payload[4..8].try_into().unwrap());
+                                        let mut state = render_state.lock().unwrap();
+                                        if let Some((_, _, ref mut renderer)) = *state {
+                                            renderer.handle_scroll(dx, dy);
+                                        }
+                                    }
+                                } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::HoverEvent {
+                                    if payload.len() >= 8 {
+                                        let x = u32::from_ne_bytes(payload[0..4].try_into().unwrap());
+                                        let y = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
+                                        let mut state = render_state.lock().unwrap();
+                                        if let Some((_, _, ref mut renderer)) = *state {
+                                            renderer.handle_hover(x, y);
+                                        }
+                                    }
                                 }
                             }
                             Err(e) => {

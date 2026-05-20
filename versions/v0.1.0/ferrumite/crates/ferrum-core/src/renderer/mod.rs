@@ -367,9 +367,12 @@ impl ServoRenderer {
         let card_start_y = (topbar_h + 200).saturating_sub(scroll_y);
         let card_w = 200;
         let card_h = 100;
-        for i in 0..3 {
-            let card_x = sidebar_w + 40 + (i * (card_w + 20));
-            let cy = card_start_y;
+        for i in 0..12 { // Draw 12 cards now
+            let row = i / 3;
+            let col = i % 3;
+            let card_x = sidebar_w + 40 + (col * (card_w + 20));
+            let cy = card_start_y + (row * (card_h + 20));
+            
             if cy + card_h < topbar_h || cy >= height { continue; }
 
             // Draw card background
@@ -393,7 +396,11 @@ impl ServoRenderer {
             let label = match i {
                 0 => "STATUS: OK",
                 1 => "MEMORY: 124MB",
-                _ => "SERVO: RUNNING",
+                2 => "SERVO: RUNNING",
+                3 => "PLUGIN: FS",
+                4 => "PLUGIN: NET",
+                5 => "PLUGIN: CRYPTO",
+                _ => "SYSTEM NODE",
             };
             if cy + 10 >= topbar_h {
                 self.draw_text(buffer, width, card_x + 10, cy + 10, label);
@@ -401,7 +408,7 @@ impl ServoRenderer {
         }
 
         // Response Terminal Area (Scroll-adjusted)
-        let term_y = (topbar_h + 340).saturating_sub(scroll_y);
+        let term_y = card_start_y + (4 * (card_h + 20)) + 20; // Position after all cards
         let term_w = width.saturating_sub(sidebar_w + 80);
         let term_h = 200;
         
@@ -425,7 +432,7 @@ impl ServoRenderer {
 
         // Invoke Button (Scroll-adjusted)
         let btn_x = sidebar_w + 40;
-        let btn_y = (topbar_h + 560).saturating_sub(scroll_y);
+        let btn_y = term_y + term_h + 20;
         if btn_y < height && btn_y + 40 > topbar_h {
             self.interactive_regions.push(InteractiveRegion {
                 x: btn_x, y: btn_y, w: 180, h: 40,
