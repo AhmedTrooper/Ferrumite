@@ -1,7 +1,7 @@
 // Inside /crates/ferrum-core/src/host/window.rs
 
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
-use ferrum_ipc_protocol::messages::MessageHeader;
+use ferrum_ipc_protocol::messages::{MessageHeader, MessageType};
 use std::sync::Arc;
 use winit::window::Window;
 
@@ -26,16 +26,14 @@ impl FerrumWindowBridge {
         width: u32,
         height: u32,
     ) -> Result<(), crate::ipc::IpcRouterError> {
-        // Construct standard pre-aligned packet header layouts matching your precise struct fields
-        let header = MessageHeader {
-            magic: *b"FERR",
-            msg_type: 101, // Use this for our Viewport Resize Command indicator
-            _reserved: 0,
-            sequence_id: 0,
-            plugin_id: 0,
-            token: 0,
-            payload_len: 8,
-        };
+        // Construct the authentic header seamlessly using your native, pre-built layout constructor
+        let header = MessageHeader::new(
+            MessageType::InvokeCommand, // Category tracker
+            0,                          // Sequence identifier
+            0,                          // Plugin identifier bound
+            0,                          // Capability validation authorization bits
+            8,                          // Exact footprint length of the u32 width + height payload
+        );
 
         let mut payload = Vec::with_capacity(8);
         payload.extend_from_slice(&width.to_ne_bytes());
