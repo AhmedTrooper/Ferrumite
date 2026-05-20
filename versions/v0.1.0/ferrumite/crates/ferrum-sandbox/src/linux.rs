@@ -5,7 +5,6 @@ use libc::{SYS_seccomp, c_int, syscall};
 
 // Explicit seccomp action constants mapping secure kernel filter limits
 const SECCOMP_SET_MODE_STRICT: c_int = 0;
-const SECCOMP_SET_MODE_FILTER: c_int = 1;
 
 /// Locks down the active OS thread context using aggressive Linux namespace isolation.
 /// Binds `CLONE_NEWNET` to instantly drop the entire network device visibility if requested.
