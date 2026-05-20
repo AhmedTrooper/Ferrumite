@@ -143,6 +143,7 @@ impl App {
             shm: None,
             sb_surface: None,
             html_path: self.html_path,
+            cursor_pos: (0.0, 0.0),
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -158,6 +159,7 @@ struct AppRunner {
     shm: Option<Arc<FerrumShm>>,
     sb_surface: Option<Surface<Arc<Window>, Arc<Window>>>,
     html_path: Option<PathBuf>,
+    cursor_pos: (f64, f64),
 }
 
 impl ApplicationHandler for AppRunner {
@@ -350,6 +352,33 @@ impl ApplicationHandler for AppRunner {
                         if let Err(e) = bridge_clone.dispatch_resize_event(physical_size.width, physical_size.height).await {
                             eprintln!("[Viewport Error] Failed streaming resize frames to Renderer process: {:?}", e);
                         }
+                    });
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor_pos = (position.x, position.y);
+            }
+            WindowEvent::MouseInput { state, button, .. } => {
+                if state == winit::event::ElementState::Pressed && button == winit::event::MouseButton::Left {
+                    let router = self.core.router();
+                    let (x, y) = self.cursor_pos;
+                    
+                    let mut payload = Vec::with_capacity(8);
+                    payload.extend_from_slice(&(x as u32).to_ne_bytes());
+                    payload.extend_from_slice(&(y as u32).to_ne_bytes());
+
+                    let header = MessageHeader::new(
+                        MessageType::MouseEvent,
+                        0, 0, 0,
+                        payload.len() as u32,
+                    );
+
+                    tokio::spawn(async move {
+                        let _ = router.dispatch_packet(
+                            ferrum_core::ipc::ProcessIdentity::Renderer,
+                            &header,
+                            &payload
+                        ).await;
                     });
                 }
             }

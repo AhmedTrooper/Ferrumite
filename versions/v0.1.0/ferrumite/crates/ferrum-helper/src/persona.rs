@@ -86,7 +86,7 @@ impl WorkerPersona {
             loop {
                 let state = render_state_clone.lock().unwrap();
                 if let Some((ref s, ref info, ref renderer)) = *state {
-                    // 1. Signal we are starting a write
+                    // Signal we are writing
                     s.set_state(ferrum_shm::ShmState::Writing);
 
                     unsafe {
@@ -94,7 +94,7 @@ impl WorkerPersona {
                         renderer.render_frame(data, info.width, info.height);
                     }
 
-                    // 2. Signal the frame is complete and ready for the Main process to display
+                    // Signal frame is ready
                     s.set_state(ferrum_shm::ShmState::ReadyToRead);
 
                     // Simulate a JS call after 300 frames (~5 seconds)
@@ -141,15 +141,23 @@ impl WorkerPersona {
                                             
                                             let mut state = render_state.lock().unwrap();
                                             if let Some((_, _, ref mut renderer)) = *state {
-                                                // Update existing renderer
                                                 renderer.set_content(info.html_content.clone());
                                                 *state = Some((s_arc, info, std::mem::replace(renderer, ferrum_core::renderer::ServoRenderer::new_empty())));
                                             } else {
-                                                // Create new renderer if none exists
                                                 let mut renderer = ferrum_core::renderer::ServoRenderer::new();
                                                 renderer.set_content(info.html_content.clone());
                                                 *state = Some((s_arc, info, renderer));
                                             }
+                                        }
+                                    }
+                                } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::MouseEvent {
+                                    if payload.len() >= 8 {
+                                        let x = u32::from_ne_bytes(payload[0..4].try_into().unwrap());
+                                        let y = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
+                                        
+                                        let mut state = render_state.lock().unwrap();
+                                        if let Some((_, _, ref mut renderer)) = *state {
+                                            renderer.handle_mouse_click(x, y);
                                         }
                                     }
                                 }

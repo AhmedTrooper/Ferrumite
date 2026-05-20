@@ -5,6 +5,7 @@ use crate::renderer::constellation::Constellation;
 pub struct ServoRenderer {
     constellation: Constellation,
     pub html_content: String,
+    pub focus_id: Option<String>,
 }
 
 impl ServoRenderer {
@@ -14,6 +15,7 @@ impl ServoRenderer {
         Self {
             constellation,
             html_content: String::new(),
+            focus_id: None,
         }
     }
 
@@ -21,6 +23,7 @@ impl ServoRenderer {
         Self {
             constellation: Constellation::new(),
             html_content: String::new(),
+            focus_id: None,
         }
     }
 
@@ -31,6 +34,27 @@ impl ServoRenderer {
 
     pub fn resize(&self, width: u32, height: u32) {
         self.constellation.resize(width, height);
+    }
+
+    pub fn handle_mouse_click(&mut self, x: u32, y: u32) {
+        // Dashboard Hit-Testing Logic
+        let sidebar_w = 240;
+        let topbar_h = 64;
+        let form_y = topbar_h + 100;
+        
+        // Check for Input Box (approximate location)
+        if x > sidebar_w + 40 && x < sidebar_w + 290 && y > form_y && y < form_y + 40 {
+            self.focus_id = Some("cmd-input".to_string());
+            println!("[Servo] Element Focused: <input id='cmd-input'>");
+        } 
+        // Check for Select (approximate location)
+        else if x > sidebar_w + 310 && x < sidebar_w + 560 && y > form_y && y < form_y + 40 {
+            self.focus_id = Some("node-select".to_string());
+            println!("[Servo] Element Focused: <select id='node-select'>");
+        }
+        else {
+            self.focus_id = None;
+        }
     }
 
     fn draw_text(&self, buffer: &mut [u8], width: u32, x_off: u32, y_off: u32, text: &str) {
@@ -205,8 +229,48 @@ impl ServoRenderer {
             self.draw_text(buffer, width, sidebar_w + 40, topbar_h + 70, "ENGINE RUNNING: SERVO ACTIVE");
         }
 
+        // Form Elements
+        let form_y = topbar_h + 100;
+        self.draw_text(buffer, width, sidebar_w + 40, form_y - 25, "COMMAND NAME");
+        self.draw_text(buffer, width, sidebar_w + 310, form_y - 25, "TARGET NODE");
+
+        for i in 0..2 {
+            let field_x = sidebar_w + 40 + (i * 270);
+            let is_focused = match (i, self.focus_id.as_deref()) {
+                (0, Some("cmd-input")) => true,
+                (1, Some("node-select")) => true,
+                _ => false,
+            };
+
+            for y in form_y..form_y + 40 {
+                for x in field_x..field_x + 250 {
+                    let offset = (y * width + x) as usize * 4;
+                    if offset + 3 < buffer.len() {
+                        if is_focused {
+                            // Highlight focused border
+                            if x == field_x || x == field_x + 249 || y == form_y || y == form_y + 39 {
+                                buffer[offset] = 0;
+                                buffer[offset + 1] = 123;
+                                buffer[offset + 2] = 255;
+                            } else {
+                                buffer[offset] = 24;
+                                buffer[offset + 1] = 26;
+                                buffer[offset + 2] = 31;
+                            }
+                        } else {
+                            buffer[offset] = 24;
+                            buffer[offset + 1] = 26;
+                            buffer[offset + 2] = 31;
+                        }
+                    }
+                }
+            }
+            let label = if i == 0 { "TYPE HERE..." } else { "RENDERER v" };
+            self.draw_text(buffer, width, field_x + 15, form_y + 12, label);
+        }
+
         // Cards (3-column grid simulation)
-        let card_y = topbar_h + 120;
+        let card_y = form_y + 80;
         let card_w = 200;
         let card_h = 100;
         for i in 0..3 {

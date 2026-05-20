@@ -30,6 +30,7 @@ pub enum MessageType {
     WatchdogPong = 5,
     InitializeRenderer = 6,
     ResizeRenderer = 7,
+    MouseEvent = 8,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

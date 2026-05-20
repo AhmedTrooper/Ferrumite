@@ -40,6 +40,21 @@
                     <p>The Ferrumite engine is running smoothly with Servo integration.</p>
                 </div>
 
+                <div class="interactive-form">
+                    <div class="field">
+                        <label>Command Name:</label>
+                        <input type="text" id="cmd-input" placeholder="Type command here...">
+                    </div>
+                    <div class="field">
+                        <label>Target Node:</label>
+                        <select id="node-select">
+                            <option value="renderer">Renderer</option>
+                            <option value="gpu">GPU Node</option>
+                            <option value="plugin">Plugin Host</option>
+                        </select>
+                    </div>
+                </div>
+
                 <div class="stats-grid">
                     <div class="card blue">
                         <h3>Process Status</h3>
