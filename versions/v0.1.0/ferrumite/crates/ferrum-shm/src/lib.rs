@@ -11,14 +11,14 @@ pub enum ShmState {
     ReadyToRead = 2,
 }
 
-/// A highly optimized, zero-copy Shared Memory ring buffer allocation allocation block.
+/// A highly optimized, zero-copy Shared Memory ring buffer allocation block.
 pub struct FerrumShm {
     shmem: Shmem,
     size: usize,
 }
 
 impl FerrumShm {
-    /// Forces a brand-new shared memory segment allocation backed by an OS file descriptor descriptor token.
+    /// Forces a brand-new shared memory segment allocation backed by an OS file descriptor token.
     pub fn create(os_handle_id: &str, size: usize) -> Result<Self, ShmemError> {
         // We add 1 explicit byte to the head of the allocation buffer to act as our atomic memory fence synchronization lock
         let total_size = size + 1;
@@ -55,8 +55,11 @@ impl FerrumShm {
     /// Safe mutable slicing hooks designed for the isolated consumer process execution boundaries.
     #[inline]
     pub unsafe fn as_mut_slice(&self) -> &mut [u8] {
-        let ptr = self.shmem.as_ptr().add(1);
-        std::slice::from_raw_parts_mut(ptr, self.size)
+        // Edition 2024 Compliance: Internal unsafe steps inside an unsafe fn must have explicit blocks
+        unsafe {
+            let ptr = self.shmem.as_ptr().add(1);
+            std::slice::from_raw_parts_mut(ptr, self.size)
+        }
     }
 
     /// Atomically changes the access ownership boundary marker tag context flags.
