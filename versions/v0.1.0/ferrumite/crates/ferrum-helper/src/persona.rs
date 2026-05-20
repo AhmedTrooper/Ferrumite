@@ -107,9 +107,8 @@ impl WorkerPersona {
         let render_state_clone = Arc::clone(&render_state);
 
         // Start a single background rendering thread
-        let p_tx_loop = parent_tx_main.clone();
+        let _p_tx_loop = parent_tx_main.clone();
         std::thread::spawn(move || {
-            let mut frame = 0u64;
             loop {
                 let mut state = render_state_clone.lock().unwrap();
                 if let Some((ref s, ref info, ref mut renderer)) = *state {
@@ -123,23 +122,9 @@ impl WorkerPersona {
 
                     // Signal frame is ready
                     s.set_state(ferrum_shm::ShmState::ReadyToRead);
-
-                    // Simulate a JS call after 300 frames (~5 seconds)
-                    if frame == 300 {
-                        println!("[Worker Renderer] Simulating JS -> Rust call: 'get_system_info'");
-                        let cmd_name = "get_system_info".as_bytes();
-                        let header = ferrum_ipc_protocol::messages::MessageHeader::new(
-                            ferrum_ipc_protocol::messages::MessageType::InvokeCommand,
-                            0, 0, 0, cmd_name.len() as u32
-                        );
-                        let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
-                        packet.extend_from_slice(cmd_name);
-                        let _ = p_tx_loop.send(packet);
-                    }
                 }
                 drop(state);
 
-                frame += 1;
                 std::thread::sleep(std::time::Duration::from_millis(16)); // ~60fps
             }
         });

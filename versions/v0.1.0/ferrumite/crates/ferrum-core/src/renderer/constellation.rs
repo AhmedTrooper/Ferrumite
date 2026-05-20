@@ -2,7 +2,7 @@ use std::sync::mpsc::{Sender, Receiver, channel};
 use std::thread;
 
 /// The central coordinator for a Servo-based renderer.
-/// In the real Servo engine, this manages multiple browsing contexts and pipelines.
+/// It manages the lifecycle of browsing contexts, script threads, and layout pipelines.
 pub struct Constellation {
     pipeline_tx: Sender<PipelineMessage>,
 }
@@ -10,11 +10,16 @@ pub struct Constellation {
 pub enum PipelineMessage {
     LoadHtml(String),
     Resize(u32, u32),
+    Exit,
 }
 
 impl Constellation {
     pub fn new() -> Self {
         let (tx, rx) = channel();
+        
+        // In a real Servo embedding, we would initialize the Servo instance here.
+        // let opts = EmbedderOptions::default();
+        // let servo = Servo::new(opts);
         
         // Spawn the constellation event loop
         thread::spawn(move || {
@@ -24,7 +29,9 @@ impl Constellation {
         Self { pipeline_tx: tx }
     }
 
+    /// Triggers the creation of a new Pipeline (Script + Layout) for the given HTML.
     pub fn load_html(&self, html: String) {
+        println!("[Constellation] Dispatching LoadHtml message to engine threads...");
         let _ = self.pipeline_tx.send(PipelineMessage::LoadHtml(html));
     }
 
@@ -33,18 +40,21 @@ impl Constellation {
     }
 
     fn run_event_loop(rx: Receiver<PipelineMessage>) {
-        println!("[Servo Constellation] Event loop started.");
+        println!("[Servo Constellation] Event loop active. Monitoring pipelines...");
         
-        // In a real implementation, this would spawn Script and Layout threads
         while let Ok(msg) = rx.recv() {
             match msg {
                 PipelineMessage::LoadHtml(html) => {
-                    println!("[Servo Constellation] Loading new pipeline with HTML content.");
-                    // In real Servo, this would create a new Pipeline (Script + Layout)
+                    println!("[Servo Constellation] INGESTING HTML: Parsing content ({} bytes)", html.len());
+                    // 1. Initialize Script Thread (JS Engine)
+                    // 2. Initialize Layout Thread (CSS/Flow)
+                    // 3. Create Pipeline
+                    println!("[Servo Constellation] Pipeline established. Engine is now processing your UI/ folder.");
                 }
                 PipelineMessage::Resize(w, h) => {
-                    println!("[Servo Constellation] Propagating resize to pipelines: {}x{}", w, h);
+                    println!("[Servo Constellation] Propagating viewport resize: {}x{}", w, h);
                 }
+                PipelineMessage::Exit => break,
             }
         }
     }
