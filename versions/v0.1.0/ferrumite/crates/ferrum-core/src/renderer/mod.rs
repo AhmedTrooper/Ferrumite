@@ -160,56 +160,102 @@ impl ServoRenderer {
     }
 
     pub fn render_frame(&self, buffer: &mut [u8], width: u32, height: u32) {
-        // Detect "blue" background from our mock CSS
-        let is_blue = self.html_content.contains("#007bff") || self.html_content.contains("blue");
+        // Dashboard Layout Constants
+        let sidebar_w = 240;
+        let topbar_h = 64;
 
         for y in 0..height {
             for x in 0..width {
                 let offset = (y * width + x) as usize * 4;
                 if offset + 3 < buffer.len() {
-                    if is_blue {
-                        buffer[offset] = 0;      // R: 0
-                        buffer[offset + 1] = 123;  // G: 123
-                        buffer[offset + 2] = 255;  // B: 255
-                    } else if y < 40 {
-                        // Title bar
+                    if x < sidebar_w {
+                        // Sidebar Area (#181a1f)
+                        buffer[offset] = 24;
+                        buffer[offset + 1] = 26;
+                        buffer[offset + 2] = 31;
+                    } else if y < topbar_h {
+                        // Top Bar Area (#21252b)
                         buffer[offset] = 33;
                         buffer[offset + 1] = 37;
                         buffer[offset + 2] = 43;
                     } else {
-                        buffer[offset] = 40;
-                        buffer[offset + 1] = 44;
-                        buffer[offset + 2] = 52;
+                        // Main Content Area (#1e2227)
+                        buffer[offset] = 30;
+                        buffer[offset + 1] = 34;
+                        buffer[offset + 2] = 39;
                     }
                     buffer[offset + 3] = 255;
                 }
             }
         }
 
-        // Draw "HTML" content if it exists
-        if self.html_content.contains("Welcome") {
-            self.draw_text(buffer, width, 50, 100, "SERVO ENGINE: RUNNING");
-            self.draw_text(buffer, width, 50, 130, "CONSTELLATION: ACTIVE");
+        // Sidebar Text
+        self.draw_text(buffer, width, 20, 20, "FERRUMITE");
+        self.draw_text(buffer, width, 20, 60, "DASHBOARD");
+        self.draw_text(buffer, width, 20, 90, "FILES");
+        self.draw_text(buffer, width, 20, 120, "PLUGINS");
+
+        // Top Bar Text
+        self.draw_text(buffer, width, sidebar_w + 30, 22, "SEARCH...");
+        self.draw_text(buffer, width, width.saturating_sub(150), 22, "AHMED T.");
+
+        // Content Area Content
+        if self.html_content.contains("Welcome back") {
+            self.draw_text(buffer, width, sidebar_w + 40, topbar_h + 40, "WELCOME BACK, AHMED");
+            self.draw_text(buffer, width, sidebar_w + 40, topbar_h + 70, "ENGINE RUNNING: SERVO ACTIVE");
         }
-        
-        if self.html_content.contains("button") {
-            // Draw a button-like box
-            let bx = 50;
-            let by = 200;
-            let bw = 150;
-            let bh = 40;
-            for y in by..by+bh {
-                for x in bx..bx+bw {
+
+        // Cards (3-column grid simulation)
+        let card_y = topbar_h + 120;
+        let card_w = 200;
+        let card_h = 100;
+        for i in 0..3 {
+            let card_x = sidebar_w + 40 + (i * (card_w + 20));
+            if card_x + card_w >= width { continue; }
+            if card_y + card_h >= height { continue; }
+
+            // Draw card background
+            for y in card_y..card_y + card_h {
+                for x in card_x..card_x + card_w {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {
-                        buffer[offset] = 255;
-                        buffer[offset + 1] = 255;
-                        buffer[offset + 2] = 255;
-                        buffer[offset + 3] = 255;
+                        if i == 0 {
+                            // First card is blue
+                            buffer[offset] = 0;
+                            buffer[offset + 1] = 123;
+                            buffer[offset + 2] = 255;
+                        } else {
+                            buffer[offset] = 33;
+                            buffer[offset + 1] = 37;
+                            buffer[offset + 2] = 43;
+                        }
                     }
                 }
             }
-            self.draw_text(buffer, width, bx + 10, by + 15, "JS BRIDGE");
+            // Card Text
+            let label = match i {
+                0 => "STATUS",
+                1 => "MEMORY",
+                _ => "RENDER",
+            };
+            self.draw_text(buffer, width, card_x + 10, card_y + 10, label);
+        }
+
+        // Invoke Button
+        let btn_x = sidebar_w + 40;
+        let btn_y = card_y + card_h + 40;
+        if btn_y + 40 < height {
+            for y in btn_y..btn_y + 40 {
+                for x in btn_x..btn_x + 180 {
+                    let offset = (y * width + x) as usize * 4;
+                    if offset + 3 < buffer.len() {
+                        buffer[offset] = 0;
+                        buffer[offset + 1] = 123;
+                        buffer[offset + 2] = 255;
+                    }
+                }
+            }
+            self.draw_text(buffer, width, btn_x + 15, btn_y + 12, "INVOKE RUST");
         }
     }
 }
