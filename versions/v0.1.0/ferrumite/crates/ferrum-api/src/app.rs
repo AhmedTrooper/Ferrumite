@@ -127,11 +127,16 @@ impl ApplicationHandler for AppRunner {
             let attrs = self.window_builder.build_attributes();
 
             if let Ok(w) = event_loop.create_window(attrs) {
+                w.set_visible(true);
+                w.focus_window();
+                w.request_redraw();
+
                 let window_arc = Arc::new(w);
                 let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
                 
                 self.window = Some(window_arc);
                 self.window_bridge = Some(bridge);
+                println!("[UI Engine] Window successfully mapped and requested for presentation.");
             }
         }
     }
@@ -143,6 +148,10 @@ impl ApplicationHandler for AppRunner {
         event: WindowEvent,
     ) {
         match event {
+            WindowEvent::RedrawRequested => {
+                // In a real app, this is where we would swap the buffers from the Renderer process.
+                // For now, we just acknowledge the OS event to keep the window mapped.
+            }
             WindowEvent::Resized(physical_size) => {
                 if let Some(ref bridge) = self.window_bridge {
                     let bridge_clone = bridge.clone();
