@@ -6,6 +6,7 @@ use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
 use std::process::{Command, Child};
 use std::sync::Arc;
+use ipc_channel::ipc::IpcSender;
 
 /// Operational errors encountered during child process spawning and handle bootstrapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,6 @@ impl std::fmt::Display for HostManagerError {
     }
 }
 
-// Implement the standard Error trait to support clean trait object conversions
 impl std::error::Error for HostManagerError {}
 
 /// The master multi-process lifecycle manager running natively inside the Main process loop.
@@ -52,7 +52,7 @@ impl FerrumHostManager {
         persona: ProcessIdentity,
     ) -> Result<(), HostManagerError> {
         // 1. Establish the one-shot OS server bootstrap descriptor link
-        let (bootstrap_name, _server) = FerrumIpcRouter::create_bootstrap_link()
+        let (bootstrap_name, server) = FerrumIpcRouter::create_bootstrap_link()
             .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
 
         // 2. Map the structural ProcessIdentity to its matching CLI execution argument token
@@ -70,7 +70,19 @@ impl FerrumHostManager {
             .spawn()
             .map_err(|_| HostManagerError::BinarySpawnFailed)?;
 
-        // 4. Log the active child handle to allow clean process termination scoping later
+        // 4. Block synchronously on the server socket until the child connects and passes its runtime transmission channel
+        let (_, raw_handshake_bytes) = server.accept()
+            .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
+
+        // 5. Deserialize the unmanaged OS file descriptor channel handle sent by the child
+        let child_tx_channel: IpcSender<Vec<u8>> = bincode::deserialize(&raw_handshake_bytes)
+            .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
+
+        // 6. Register the active channel handle into our central communication router mesh matrix
+        self.router.register_node_route(persona, child_tx_channel)
+            .map_err(|_| HostManagerError::NodeRegistrationFailed)?;
+
+        // 7. Log the active child handle to allow clean process termination scoping later
         let mut workers = self.active_workers.lock().unwrap();
         workers.push(child);
 
