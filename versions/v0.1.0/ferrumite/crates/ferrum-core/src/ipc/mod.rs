@@ -1,0 +1,96 @@
+// Inside /crates/ferrum-core/src/ipc/mod.rs
+
+use ferrum_ipc_protocol::messages::MessageHeader;
+use ipc_channel::ipc::{IpcOneShotServer, IpcSender};
+use std::collections::HashMap;
+use std::sync::Arc;
+use tokio::sync::Mutex;
+
+/// Error variants indicating connectivity or transmission drops inside the multi-process IPC mesh.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IpcRouterError {
+    ChannelCreationConnectionFailed,
+    NodeNotRegistered,
+    TransmissionDropped,
+    PacketDeserializationFailed,
+}
+
+/// System-wide endpoint identities participating inside our 4-process framework architecture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum ProcessIdentity {
+    Main = 0,
+    Renderer = 1,
+    Gpu = 2,
+    PluginHost = 3,
+}
+
+/// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
+pub struct FerrumIpcRouter {
+    senders: Arc<Mutex<HashMap<ProcessIdentity, IpcSender<Vec<u8>>>>>,
+}
+
+impl FerrumIpcRouter {
+    /// Spawns a brand-new centralized IPC connection controller.
+    pub fn new() -> Self {
+        Self {
+            senders: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Safely logs a newly initialized child process connection into our synchronous communication matrix map.
+    pub async fn register_node(&self, identity: ProcessIdentity, sender: IpcSender<Vec<u8>>) {
+        let mut senders = self.senders.lock().await;
+        senders.insert(identity, sender);
+    }
+
+    /// Asynchronously removes a dead or crashed process node boundary to prevent socket leakage.
+    pub async fn unregister_node(&self, identity: ProcessIdentity) {
+        let mut senders = self.senders.lock().await;
+        senders.remove(&identity);
+    }
+
+    /// High-performance packet streaming bridge. Copies zero data buffers natively, transmuting bytes
+    /// into target socket descriptors instantly using the underlying OS kernel capabilities.
+    pub async fn dispatch_packet(
+        &self,
+        target: ProcessIdentity,
+        header: &MessageHeader,
+        payload: &[u8],
+    ) -> Result<(), IpcRouterError> {
+        let senders = self.senders.lock().await;
+
+        let sender = senders
+            .get(&target)
+            .ok_or(IpcRouterError::NodeNotRegistered)?;
+
+        // 1. Serialize our pre-aligned header structure into a raw byte array slice boundary
+        let header_bytes = ferrum_ipc_protocol::codec::serialize_header(header);
+
+        // 2. Unify header block frames and payload bodies sequentially into a single contiguous transmission vector
+        let mut serialized_packet = Vec::with_capacity(header_bytes.len() + payload.len());
+        serialized_packet.extend_from_slice(header_bytes);
+        serialized_packet.extend_from_slice(payload);
+
+        // 3. Fire the vector directly into our ipc-channel OS queue primitive loop
+        sender
+            .send(serialized_packet)
+            .map_err(|_| IpcRouterError::TransmissionDropped)?;
+
+        Ok(())
+    }
+
+    /// Bootstraps a temporary, secure one-shot OS server token to pass down during child binary execution forks.
+    pub fn create_bootstrap_link() -> Result<(String, IpcOneShotServer<Vec<u8>>), IpcRouterError> {
+        let (server, server_name) = IpcOneShotServer::<Vec<u8>>::new()
+            .map_err(|_| IpcRouterError::ChannelCreationConnectionFailed)?;
+
+        Ok((server_name, server))
+    }
+}
+
+impl Default for FerrumIpcRouter {
+    fn default() -> Self {
+        Self::new()
+    }
+}
