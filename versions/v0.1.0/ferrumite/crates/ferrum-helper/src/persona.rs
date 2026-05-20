@@ -76,6 +76,32 @@ impl WorkerPersona {
 
         println!("[Worker {:?}] Handshake completed successfully. Monitoring incoming packet loop...", self);
 
+        // Branch based on persona for specialized execution loops
+        if *self == WorkerPersona::PluginHost {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|_| "Failed to start Plugin Runtime")?;
+
+            return rt.block_on(async {
+                let router = Arc::new(ferrum_core::ipc::FerrumIpcRouter::new());
+                router.register_node(ferrum_core::ipc::ProcessIdentity::Main, parent_tx.clone()).await;
+                
+                let incoming_tx = router.get_incoming_tx();
+                std::thread::spawn(move || {
+                    while let Ok(packet) = worker_rx.recv() {
+                        let _ = incoming_tx.send((ferrum_core::ipc::ProcessIdentity::Main, packet));
+                    }
+                });
+
+                if *self == WorkerPersona::PluginHost {
+                    ferrum_core::plugin_host::run_plugin_host_loop(router).await.map_err(|_| "Plugin Host Loop Failed")
+                } else {
+                    ferrum_core::gpu::run_gpu_loop(router).await.map_err(|_| "Gpu Loop Failed")
+                }
+            });
+        }
+
         let parent_tx_main = parent_tx;
         let render_state = Arc::new(std::sync::Mutex::new(None::<(Arc<FerrumShm>, ferrum_ipc_protocol::messages::ShmInfo, ferrum_core::renderer::ServoRenderer)>));
         let render_state_clone = Arc::clone(&render_state);

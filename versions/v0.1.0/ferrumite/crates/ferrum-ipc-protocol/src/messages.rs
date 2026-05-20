@@ -34,6 +34,9 @@ pub enum MessageType {
     KeyboardEvent = 9,
     ScrollEvent = 10,
     HoverEvent = 11,
+    LoadPlugin = 12,
+    PluginCommand = 13,
+    GpuCommand = 14,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

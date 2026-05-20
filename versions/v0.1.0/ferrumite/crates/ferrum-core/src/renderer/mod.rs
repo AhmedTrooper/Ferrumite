@@ -80,7 +80,11 @@ impl ServoRenderer {
     pub fn handle_mouse_click(&mut self, x: u32, y: u32) -> Option<(String, u32)> {
         for region in &self.interactive_regions {
             // Account for scroll in hit-testing for main content area
-            let ry = if region.x >= 240 { region.y.saturating_sub(self.scroll_offset as u32) } else { region.y };
+            let ry = if region.x >= 240 { 
+                (region.y as i32 - self.scroll_offset).max(0) as u32 
+            } else { 
+                region.y 
+            };
             
             if x >= region.x && x <= region.x + region.w && y >= ry && y <= ry + region.h {
                 self.sequence_counter += 1;
@@ -91,7 +95,7 @@ impl ServoRenderer {
         
         // Fallback to internal focus management
         let topbar_h = 64u32;
-        let form_y = (topbar_h + 100).saturating_sub(self.scroll_offset as u32);
+        let form_y = ((topbar_h + 100) as i32 - self.scroll_offset).max(0) as u32;
         if y > form_y && y < form_y + 40 {
             if x > 280 && x < 530 { self.focus_id = Some("cmd-input".to_string()); }
             else if x > 550 && x < 800 { self.focus_id = Some("node-select".to_string()); }
@@ -128,8 +132,8 @@ impl ServoRenderer {
             [0x23, 0x13, 0x08, 0x64, 0x62], // %
             [0x36, 0x49, 0x55, 0x22, 0x50], // &
             [0x00, 0x05, 0x03, 0x00, 0x00], // '
-            [0x00, 10, 0x22, 0x41, 0x00], // (
-            [0x00, 0x41, 0x22, 10, 0x00], // )
+            [0x00, 0x1c, 0x22, 0x41, 0x00], // (
+            [0x00, 0x41, 0x22, 0x1c, 0x00], // )
             [0x14, 0x08, 0x3e, 0x08, 0x14], // *
             [0x08, 0x08, 0x3e, 0x08, 0x08], // +
             [0x00, 0x50, 0x30, 0x00, 0x00], // ,
@@ -308,21 +312,24 @@ impl ServoRenderer {
         // Content Area Content (Scroll-adjusted)
         if self.html_content.contains("Welcome back") {
             let y_welcome = topbar_h + 40;
-            if y_welcome >= scroll_y {
-                self.draw_text(buffer, width, sidebar_w + 40, y_welcome - scroll_y, "WELCOME BACK, AHMED");
+            if y_welcome as i32 >= self.scroll_offset {
+                self.draw_text(buffer, width, sidebar_w + 40, (y_welcome as i32 - self.scroll_offset) as u32, "WELCOME BACK, AHMED");
             }
             
             let y_status = topbar_h + 70;
-            if y_status >= scroll_y {
-                self.draw_text(buffer, width, sidebar_w + 40, y_status - scroll_y, "ENGINE RUNNING: SERVO ACTIVE");
+            if y_status as i32 >= self.scroll_offset {
+                self.draw_text(buffer, width, sidebar_w + 40, (y_status as i32 - self.scroll_offset) as u32, "ENGINE RUNNING: SERVO ACTIVE");
             }
         }
 
         // Form Elements (Scroll-adjusted)
-        let form_y = (topbar_h + 100).saturating_sub(scroll_y);
-        if form_y < height {
-            self.draw_text(buffer, width, sidebar_w + 40, form_y.saturating_sub(25), "COMMAND NAME");
-            self.draw_text(buffer, width, sidebar_w + 310, form_y.saturating_sub(25), "TARGET NODE");
+        let form_base_y = topbar_h + 100;
+        let form_y_i32 = form_base_y as i32 - self.scroll_offset;
+        
+        if form_y_i32 + 40 > topbar_h as i32 && (form_y_i32 as u32) < height {
+            let form_y = form_y_i32.max(topbar_h as i32) as u32;
+            self.draw_text(buffer, width, sidebar_w + 40, (form_base_y as i32 - self.scroll_offset).max(0) as u32 - 25, "COMMAND NAME");
+            self.draw_text(buffer, width, sidebar_w + 310, (form_base_y as i32 - self.scroll_offset).max(0) as u32 - 25, "TARGET NODE");
 
             for i in 0..2 {
                 let field_x = sidebar_w + 40 + (i * 270);
@@ -338,7 +345,6 @@ impl ServoRenderer {
                         let offset = (y * width + x) as usize * 4;
                         if offset + 3 < buffer.len() {
                             if is_focused {
-                                // Highlight focused border
                                 if x == field_x || x == field_x + 249 || y == form_y || y == form_y + 39 {
                                     buffer[offset] = 0;
                                     buffer[offset + 1] = 123;
@@ -364,20 +370,22 @@ impl ServoRenderer {
         }
 
         // Cards (3-column grid simulation, Scroll-adjusted)
-        let card_start_y = (topbar_h + 200).saturating_sub(scroll_y);
+        let card_start_base_y = topbar_h + 200;
         let card_w = 200;
         let card_h = 100;
-        for i in 0..12 { // Draw 12 cards now
+        for i in 0..12 {
             let row = i / 3;
             let col = i % 3;
             let card_x = sidebar_w + 40 + (col * (card_w + 20));
-            let cy = card_start_y + (row * (card_h + 20));
+            let cy_i32 = (card_start_base_y + (row * (card_h + 20))) as i32 - self.scroll_offset;
             
-            if cy + card_h < topbar_h || cy >= height { continue; }
+            if cy_i32 + (card_h as i32) < topbar_h as i32 || cy_i32 >= height as i32 { continue; }
 
-            // Draw card background
-            for y in cy..cy + card_h {
-                if y < topbar_h || y >= height { continue; }
+            let cy = cy_i32.max(topbar_h as i32) as u32;
+            let ch = (cy_i32 + card_h as i32 - cy as i32).max(0) as u32;
+
+            for y in cy..cy + ch {
+                if y >= height { break; }
                 for x in card_x..card_x + card_w {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {
@@ -402,19 +410,23 @@ impl ServoRenderer {
                 5 => "PLUGIN: CRYPTO",
                 _ => "SYSTEM NODE",
             };
-            if cy + 10 >= topbar_h {
-                self.draw_text(buffer, width, card_x + 10, cy + 10, label);
+            if cy_i32 + 10 >= topbar_h as i32 {
+                self.draw_text(buffer, width, card_x + 10, cy_i32 as u32 + 10, label);
             }
         }
 
         // Response Terminal Area (Scroll-adjusted)
-        let term_y = card_start_y + (4 * (card_h + 20)) + 20; // Position after all cards
+        let term_base_y = card_start_base_y + (4 * (card_h + 20)) + 20;
+        let term_y_i32 = term_base_y as i32 - self.scroll_offset;
         let term_w = width.saturating_sub(sidebar_w + 80);
         let term_h = 200;
         
-        if term_y < height && term_y + term_h > topbar_h {
-            for y in term_y..term_y + term_h {
-                if y < topbar_h || y >= height { continue; }
+        if term_y_i32 + (term_h as i32) > topbar_h as i32 && term_y_i32 < height as i32 {
+            let ty = term_y_i32.max(topbar_h as i32) as u32;
+            let th = (term_y_i32 + term_h as i32 - ty as i32).max(0) as u32;
+
+            for y in ty..ty + th {
+                if y >= height { break; }
                 for x in sidebar_w + 40..sidebar_w + 40 + term_w {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {
@@ -424,23 +436,26 @@ impl ServoRenderer {
                     }
                 }
             }
-            if term_y + 15 >= topbar_h {
-                self.draw_text(buffer, width, sidebar_w + 55, term_y + 15, "SYSTEM LOG >");
-                self.draw_text(buffer, width, sidebar_w + 55, term_y + 45, &format!("LAST RESPONSE: {}", self.last_response));
+            if term_y_i32 + 15 >= topbar_h as i32 {
+                self.draw_text(buffer, width, sidebar_w + 55, term_y_i32 as u32 + 15, "SYSTEM LOG >");
+                self.draw_text(buffer, width, sidebar_w + 55, term_y_i32 as u32 + 45, &format!("LAST RESPONSE: {}", self.last_response));
             }
         }
 
         // Invoke Button (Scroll-adjusted)
         let btn_x = sidebar_w + 40;
-        let btn_y = term_y + term_h + 20;
-        if btn_y < height && btn_y + 40 > topbar_h {
+        let btn_y_i32 = (term_base_y + term_h + 20) as i32 - self.scroll_offset;
+        if btn_y_i32 + 40 > topbar_h as i32 && btn_y_i32 < height as i32 {
+            let by = btn_y_i32.max(topbar_h as i32) as u32;
+            let bh = (btn_y_i32 + 40 - by as i32).max(0) as u32;
+
             self.interactive_regions.push(InteractiveRegion {
-                x: btn_x, y: btn_y, w: 180, h: 40,
+                x: btn_x, y: btn_y_i32.max(0) as u32, w: 180, h: 40,
                 command: "get_system_info".to_string(),
             });
 
-            for y in btn_y..btn_y + 40 {
-                if y < topbar_h || y >= height { continue; }
+            for y in by..by + bh {
+                if y >= height { break; }
                 for x in btn_x..btn_x + 180 {
                     let offset = (y * width + x) as usize * 4;
                     if offset + 3 < buffer.len() {
@@ -450,7 +465,7 @@ impl ServoRenderer {
                     }
                 }
             }
-            self.draw_text(buffer, width, btn_x + 15, btn_y + 12, "INVOKE RUST");
+            self.draw_text(buffer, width, btn_x + 15, btn_y_i32 as u32 + 12, "INVOKE RUST");
         }
     }
 }

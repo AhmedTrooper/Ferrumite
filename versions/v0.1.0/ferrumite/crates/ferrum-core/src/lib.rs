@@ -4,6 +4,7 @@ pub mod host;
 pub mod ipc;
 pub mod plugin_host;
 pub mod renderer;
+pub mod gpu;
 
 use crate::host::FerrumHostManager;
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
@@ -80,13 +81,12 @@ impl FerrumEngineCore {
                                     if let Ok(cmd_name) = String::from_utf8(payload.to_vec()) {
                                         let handlers = router.handlers.lock().await;
                                         if let Some(handler) = handlers.get(&cmd_name) {
-                                            println!("[Main Process] Executing command handler for: {}", cmd_name);
-                                            let response_payload = handler(vec![]); // In future, pass arguments
+                                            println!("[Main Process] Executing internal command handler for: {}", cmd_name);
+                                            let response_payload = handler(vec![]);
                                             
-                                            // Send the result back to the Renderer
                                             let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse,
-                                                header.sequence_id, // Match the request ID
+                                                header.sequence_id,
                                                 0, 0,
                                                 response_payload.len() as u32
                                             );
@@ -97,9 +97,36 @@ impl FerrumEngineCore {
                                                 &response_payload
                                             ).await;
                                         } else {
-                                            eprintln!("[Main Process] No handler registered for command: {}", cmd_name);
+                                            println!("[Main Process] Command '{}' not found in Main, delegating to PluginHost...", cmd_name);
+                                            // MATCH: UI -> Main -> PluginHost
+                                            let plugin_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::PluginCommand,
+                                                header.sequence_id,
+                                                0, 0,
+                                                payload.len() as u32
+                                            );
+
+                                            let _ = router.dispatch_packet(
+                                                ProcessIdentity::PluginHost,
+                                                &plugin_header,
+                                                payload
+                                            ).await;
                                         }
                                     }
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::CommandResponse => {
+                                    // MATCH: PluginHost -> Main -> Renderer
+                                    println!("[Main Process] Routing response from PluginHost back to Renderer...");
+                                    let router_clone = Arc::clone(&router);
+                                    let header_clone = header;
+                                    let payload_vec = payload.to_vec();
+                                    tokio::spawn(async move {
+                                        let _ = router_clone.dispatch_packet(
+                                            ProcessIdentity::Renderer,
+                                            &header_clone,
+                                            &payload_vec
+                                        ).await;
+                                    });
                                 }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);

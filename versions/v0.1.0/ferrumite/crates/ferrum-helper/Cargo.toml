@@ -10,3 +10,4 @@ ferrum-shm = { path = "../ferrum-shm" }
 ferrum-core = { path = "../ferrum-core" }
 ipc-channel = "0.18.0"
 bincode = "1.3.3"
+tokio = { version = "1.43.0", features = ["full"] }

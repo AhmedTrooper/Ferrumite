@@ -13,11 +13,8 @@ async fn main() -> ferrum_api::error::Result<()> {
     let app = App::builder()
         .with_window(window)
         .html_path("ui/index.html")
-        .invoke_handler("get_system_info", |_args| {
-            println!("[Main Process] Command 'get_system_info' called from JS bridge!");
-            // Return some mock system info
-            b"{\"os\": \"FerrumOS\", \"version\": \"0.1.0\"}".to_vec()
-        })
+        // NOTE: We no longer register "get_system_info" here. 
+        // The framework will automatically delegate it to the PluginHost process.
         .build().await?;
 
     println!("[Ecosystem Setup] Running application loop...");
