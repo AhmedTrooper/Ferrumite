@@ -21,12 +21,14 @@ pub enum MessageType {
 }
 
 /// The immutable header appended to every binary transport packet inside Ferrumite.
+/// We use explicit C representation to maintain exact multi-process network byte ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(C, packed)]
+#[repr(C)]
 pub struct MessageHeader {
     pub magic: [u8; 4],        // Always b"FRMT"
     pub version: u16,          // Protocol schema version tracker
     pub msg_type: MessageType, // Packet identification category
+    pub _reserved: u8,         // Explicit padding byte to keep 32/64-bit bounds aligned perfectly
     pub sequence_id: u32,      // Monotonically increasing request identifier
     pub plugin_id: u64,        // Targeted plugin subsystem identifier
     pub token: u64,            // Capability validation authorization bits
@@ -49,6 +51,7 @@ impl MessageHeader {
             magic: Self::MAGIC,
             version: Self::CURRENT_VERSION,
             msg_type,
+            _reserved: 0,
             sequence_id,
             plugin_id,
             token,
@@ -56,7 +59,6 @@ impl MessageHeader {
         }
     }
 
-    /// Direct validation pass executing in near-zero CPU cycles.
     #[inline]
     pub fn is_valid(&self) -> bool {
         self.magic == Self::MAGIC && self.version == Self::CURRENT_VERSION
