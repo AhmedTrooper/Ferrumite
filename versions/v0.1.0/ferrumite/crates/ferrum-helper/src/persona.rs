@@ -3,7 +3,34 @@
 use ferrum_sandbox::{SandboxConfig, linux};
 use ferrum_shm::FerrumShm;
 use ipc_channel::ipc::{IpcSender, IpcReceiver};
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+enum RenderCommand {
+    Initialize {
+        shm: Arc<FerrumShm>,
+        info: ferrum_ipc_protocol::messages::ShmInfo,
+    },
+    MouseEvent {
+        x: u32,
+        y: u32,
+    },
+    HoverEvent {
+        x: u32,
+        y: u32,
+    },
+    ScrollEvent {
+        dx: i32,
+        dy: i32,
+    },
+    KeyboardEvent {
+        is_backspace: bool,
+        text: String,
+    },
+    CommandResponse {
+        text: String,
+    },
+}
 
 /// High-level engine personas that our unified worker binary can transform into.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -17,7 +44,11 @@ impl WorkerPersona {
     /// Dispatches the appropriate platform-native kernel sandbox configuration based on the persona rules.
     pub unsafe fn apply_sandboxing_profile(&self) -> Result<(), &'static str> {
         let config = match self {
-            WorkerPersona::Renderer => SandboxConfig::production_default(),
+            WorkerPersona::Renderer => SandboxConfig {
+                deny_network: false,
+                isolate_pid: true,
+                restrict_filesystem: false,
+            },
             WorkerPersona::Gpu => SandboxConfig {
                 deny_network: true,
                 isolate_pid: true,
@@ -102,30 +133,83 @@ impl WorkerPersona {
             });
         }
 
-        let parent_tx_main = parent_tx;
-        let render_state = Arc::new(std::sync::Mutex::new(None::<(Arc<FerrumShm>, ferrum_ipc_protocol::messages::ShmInfo, ferrum_core::renderer::ServoRenderer)>));
-        let render_state_clone = Arc::clone(&render_state);
+        let (render_tx, render_rx) = mpsc::channel::<RenderCommand>();
 
         // Start a single background rendering thread
-        let _p_tx_loop = parent_tx_main.clone();
         std::thread::spawn(move || {
+            let mut renderer: Option<ferrum_core::renderer::ServoRenderer> = None;
+            let mut shm: Option<Arc<FerrumShm>> = None;
+            let mut size: (u32, u32) = (0, 0);
+
             loop {
-                let mut state = render_state_clone.lock().unwrap();
-                if let Some((ref s, ref info, ref mut renderer)) = *state {
-                    // Signal we are writing
-                    s.set_state(ferrum_shm::ShmState::Writing);
+                while let Ok(cmd) = render_rx.try_recv() {
+                    match cmd {
+                        RenderCommand::Initialize { shm: new_shm, info } => {
+                            println!(
+                                "[Worker Renderer] Attaching/Updating SHM segment: {} ({}x{})",
+                                info.os_id, info.width, info.height
+                            );
+                            size = (info.width, info.height);
+                            shm = Some(new_shm);
 
-                    unsafe {
-                        let data = s.as_mut_slice();
-                        renderer.render_frame(data, info.width, info.height);
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.resize(info.width, info.height);
+                                existing.set_content(info.html_content);
+                            } else {
+                                match ferrum_core::renderer::ServoRenderer::new(
+                                    info.width,
+                                    info.height,
+                                    info.html_content,
+                                ) {
+                                    Ok(new_renderer) => {
+                                        renderer = Some(new_renderer);
+                                    }
+                                    Err(err) => {
+                                        eprintln!("[Worker Renderer] Servo init failed: {err}");
+                                    }
+                                }
+                            }
+                        }
+                        RenderCommand::MouseEvent { x, y } => {
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.handle_mouse_click(x, y);
+                            }
+                        }
+                        RenderCommand::HoverEvent { x, y } => {
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.handle_hover(x, y);
+                            }
+                        }
+                        RenderCommand::ScrollEvent { dx, dy } => {
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.handle_scroll(dx, dy);
+                            }
+                        }
+                        RenderCommand::KeyboardEvent { is_backspace, text } => {
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.handle_keyboard_event(is_backspace, text);
+                            }
+                        }
+                        RenderCommand::CommandResponse { text } => {
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.handle_response(text);
+                            }
+                        }
                     }
-
-                    // Signal frame is ready
-                    s.set_state(ferrum_shm::ShmState::ReadyToRead);
                 }
-                drop(state);
 
-                std::thread::sleep(std::time::Duration::from_millis(16)); // ~60fps
+                if let (Some(ref shm), Some(ref mut renderer)) = (shm.as_ref(), renderer.as_mut()) {
+                    if size.0 > 0 && size.1 > 0 {
+                        shm.set_state(ferrum_shm::ShmState::Writing);
+                        unsafe {
+                            let data = shm.as_mut_slice();
+                            renderer.render_frame(data, size.0, size.1);
+                        }
+                        shm.set_state(ferrum_shm::ShmState::ReadyToRead);
+                    }
+                }
+
+                std::thread::sleep(Duration::from_millis(16)); // ~60fps
             }
         });
 
@@ -147,72 +231,44 @@ impl WorkerPersona {
                             Ok(header) => {
                                 if header.msg_type == ferrum_ipc_protocol::messages::MessageType::InitializeRenderer {
                                     if let Ok(info) = bincode::deserialize::<ferrum_ipc_protocol::messages::ShmInfo>(payload) {
-                                        println!("[Worker Renderer] Attaching/Updating SHM segment: {} ({}x{})", info.os_id, info.width, info.height);
                                         if let Ok(s) = FerrumShm::attach(&info.os_id) {
-                                            let s_arc = Arc::new(s);
-                                            
-                                            let mut state = render_state.lock().unwrap();
-                                            if let Some((_, _, ref mut renderer)) = *state {
-                                                renderer.set_content(info.html_content.clone());
-                                                *state = Some((s_arc, info, std::mem::replace(renderer, ferrum_core::renderer::ServoRenderer::new_empty())));
-                                            } else {
-                                                let mut renderer = ferrum_core::renderer::ServoRenderer::new();
-                                                renderer.set_content(info.html_content.clone());
-                                                *state = Some((s_arc, info, renderer));
-                                            }
+                                            let _ = render_tx.send(RenderCommand::Initialize {
+                                                shm: Arc::new(s),
+                                                info,
+                                            });
                                         }
                                     }
                                 } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::MouseEvent {
                                     if payload.len() >= 8 {
                                         let x = u32::from_ne_bytes(payload[0..4].try_into().unwrap());
                                         let y = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
-                                        
-                                        let mut state = render_state.lock().unwrap();
-                                        if let Some((_, _, ref mut renderer)) = *state {
-                                            if let Some((cmd_name, seq_id)) = renderer.handle_mouse_click(x, y) {
-                                                let header = ferrum_ipc_protocol::messages::MessageHeader::new(
-                                                    ferrum_ipc_protocol::messages::MessageType::InvokeCommand,
-                                                    seq_id, 0, 0, cmd_name.len() as u32
-                                                );
-                                                let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
-                                                packet.extend_from_slice(cmd_name.as_bytes());
-                                                let _ = parent_tx_main.send(packet);
-                                            }
-                                        }
+
+                                        let _ = render_tx.send(RenderCommand::MouseEvent { x, y });
                                     }
                                 } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::KeyboardEvent {
                                     if !payload.is_empty() {
                                         let is_backspace = payload[0] == 1;
                                         let text = String::from_utf8_lossy(&payload[1..]).to_string();
-                                        
-                                        let mut state = render_state.lock().unwrap();
-                                        if let Some((_, _, ref mut renderer)) = *state {
-                                            renderer.handle_keyboard_event(is_backspace, text);
-                                        }
+
+                                        let _ = render_tx.send(RenderCommand::KeyboardEvent {
+                                            is_backspace,
+                                            text,
+                                        });
                                     }
                                 } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::CommandResponse {
                                     let text = String::from_utf8_lossy(payload).to_string();
-                                    let mut state = render_state.lock().unwrap();
-                                    if let Some((_, _, ref mut renderer)) = *state {
-                                        renderer.handle_response(text);
-                                    }
+                                    let _ = render_tx.send(RenderCommand::CommandResponse { text });
                                 } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::ScrollEvent {
                                     if payload.len() >= 8 {
                                         let dx = i32::from_ne_bytes(payload[0..4].try_into().unwrap());
                                         let dy = i32::from_ne_bytes(payload[4..8].try_into().unwrap());
-                                        let mut state = render_state.lock().unwrap();
-                                        if let Some((_, _, ref mut renderer)) = *state {
-                                            renderer.handle_scroll(dx, dy);
-                                        }
+                                        let _ = render_tx.send(RenderCommand::ScrollEvent { dx, dy });
                                     }
                                 } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::HoverEvent {
                                     if payload.len() >= 8 {
                                         let x = u32::from_ne_bytes(payload[0..4].try_into().unwrap());
                                         let y = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
-                                        let mut state = render_state.lock().unwrap();
-                                        if let Some((_, _, ref mut renderer)) = *state {
-                                            renderer.handle_hover(x, y);
-                                        }
+                                        let _ = render_tx.send(RenderCommand::HoverEvent { x, y });
                                     }
                                 }
                             }
