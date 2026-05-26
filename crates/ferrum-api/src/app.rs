@@ -16,7 +16,7 @@ use servo::{
     MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
     Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
     WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
-    RenderingContext,
+    RenderingContext, ConsoleLogLevel,
 };
 use euclid::Scale;
 use url::Url;
@@ -33,6 +33,10 @@ impl WebViewDelegate for FerrumWebViewDelegate {
     fn notify_new_frame_ready(&self, _: WebView) {
         self.frame_ready.store(true, Ordering::Release);
         self.window.request_redraw();
+    }
+
+    fn show_console_message(&self, _: WebView, level: ConsoleLogLevel, message: String) {
+        println!("[WebView Console] [{:?}] {}", level, message);
     }
 }
 
