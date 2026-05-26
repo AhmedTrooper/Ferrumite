@@ -1,10 +1,9 @@
 pub mod host_calls;
 
-use crate::plugin_host::host_calls::{FerrumHostCallBinder, WasmPluginStoreData};
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
 use ferrum_ipc_protocol::messages::{MessageHeader, MessageType};
 use std::sync::Arc;
-use wasmtime::{Config, Engine, Linker, Module, Store};
+use wasmtime::{Config, Engine};
 
 pub async fn run_plugin_host_loop(router: Arc<FerrumIpcRouter>) -> Result<(), Box<dyn std::error::Error>> {
     println!("Plugin Process: Initializing Wasmtime execution engine...");
@@ -12,7 +11,7 @@ pub async fn run_plugin_host_loop(router: Arc<FerrumIpcRouter>) -> Result<(), Bo
     // 1. Setup Wasmtime Engine
     let mut config = Config::new();
     config.async_support(true);
-    let engine = Engine::new(&config)?;
+    let _engine = Engine::new(&config)?;
     
     // 2. Main Event Loop
     while let Some((_identity, packet)) = router.next_message().await {

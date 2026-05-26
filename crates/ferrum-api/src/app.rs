@@ -405,6 +405,11 @@ impl ApplicationHandler for AppRunner {
                     webview.notify_input_event(InputEvent::Keyboard(keyboard_event));
                 }
             }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(ref webview) = self.webview {
+                    webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                }
+            }
             WindowEvent::CloseRequested => {
                 self.core.trigger_shutdown();
                 event_loop.exit();
