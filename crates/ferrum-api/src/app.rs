@@ -346,10 +346,20 @@ impl ApplicationHandler for AppRunner {
 
                 rendering_context.make_current().expect("Failed to make rendering context current");
 
+                let mut preferences = servo::Preferences::default();
+                preferences.layout_grid_enabled = true;
+                preferences.layout_columns_enabled = true;
+                preferences.layout_writing_mode_enabled = true;
+                preferences.layout_container_queries_enabled = true;
+                preferences.layout_css_attr_enabled = true;
+                preferences.dom_visual_viewport_enabled = true;
+                preferences.dom_adoptedstylesheet_enabled = true;
+
                 let waker = RenderWaker(self.event_loop_proxy.clone());
                 
                 let servo = ServoBuilder::default()
                     .event_loop_waker(Box::new(waker))
+                    .preferences(preferences)
                     .build();
                 servo.setup_logging();
 
@@ -379,6 +389,15 @@ impl ApplicationHandler for AppRunner {
                         } \
                     };"
                 )));
+
+                // Preload and inject modern baseline CSS styles natively from Rust
+                let baseline_css = "/* Native Preloaded Baseline CSS Styles */\n\
+                                     .card, .grid-item { min-height: 0; min-width: 0; }".to_string();
+                let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
+                    baseline_css,
+                    Url::parse("about:ferrum-default-style").unwrap(),
+                ));
+                user_content_manager.add_stylesheet(user_stylesheet);
 
                 let webview = WebViewBuilder::new(&servo, rendering_context.clone())
                     .url(url)

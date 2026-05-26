@@ -1,5 +1,6 @@
 pub mod constellation;
 
+
 use dpi::PhysicalSize;
 use euclid::Scale;
 use servo::{
@@ -7,7 +8,7 @@ use servo::{
     Key, KeyState, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
     MouseMoveEvent, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
     WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
-    SoftwareRenderingContext,
+    SoftwareRenderingContext, Preferences,
 };
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -51,9 +52,19 @@ impl ServoRenderer {
             .make_current()
             .map_err(|e| format!("Failed to make rendering context current: {e:?}"))?;
 
+        let mut preferences = Preferences::default();
+        preferences.layout_grid_enabled = true;
+        preferences.layout_columns_enabled = true;
+        preferences.layout_writing_mode_enabled = true;
+        preferences.layout_container_queries_enabled = true;
+        preferences.layout_css_attr_enabled = true;
+        preferences.dom_visual_viewport_enabled = true;
+        preferences.dom_adoptedstylesheet_enabled = true;
+
         let waker = RenderWaker::default();
         let servo = ServoBuilder::default()
             .event_loop_waker(Box::new(waker.clone()))
+            .preferences(preferences)
             .build();
         servo.setup_logging();
 
