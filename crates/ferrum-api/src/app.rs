@@ -256,7 +256,6 @@ impl ApplicationHandler for AppRunner {
                 webview.show();
 
                 let size = window_arc.inner_size();
-                rendering_context.resize(size);
                 webview.resize(size);
                 servo.spin_event_loop();
 
@@ -301,7 +300,6 @@ impl ApplicationHandler for AppRunner {
             WindowEvent::Resized(physical_size) => {
                 if let (Some(webview), Some(context)) = (&self.webview, &self.rendering_context) {
                     let _ = context.make_current();
-                    context.resize(physical_size);
                     
                     // MUST clear the flag BEFORE calling webview.resize to avoid race conditions!
                     // If resize() finishes instantly on a background thread, we'd overwrite its 'true' with 'false' and wait 50ms unnecessarily.
