@@ -54,6 +54,18 @@ impl FerrumIpcRouter {
         handlers.insert(name, Box::new(handler));
     }
 
+    /// Checks if a command with the specified name is registered.
+    pub async fn has_command(&self, name: &str) -> bool {
+        let handlers = self.handlers.lock().await;
+        handlers.contains_key(name)
+    }
+
+    /// Invokes a registered command handler.
+    pub async fn invoke_command(&self, name: &str, args: serde_json::Value) -> Option<serde_json::Value> {
+        let handlers = self.handlers.lock().await;
+        handlers.get(name).map(|handler| handler(args))
+    }
+
     /// Safely logs a newly initialized child process connection into our synchronous communication matrix map.
     pub async fn register_node(&self, identity: ProcessIdentity, sender: IpcSender<Vec<u8>>) {
         let mut senders = self.senders.lock().await;

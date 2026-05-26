@@ -24,9 +24,17 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+static CALLBACKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, String>>> = std::sync::OnceLock::new();
+static NEXT_SEQUENCE_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
+
+fn get_callbacks() -> &'static std::sync::Mutex<std::collections::HashMap<u32, String>> {
+    CALLBACKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 struct FerrumWebViewDelegate {
     window: Arc<Window>,
     frame_ready: Arc<AtomicBool>,
+    core: Arc<ferrum_core::FerrumEngineCore>,
 }
 
 impl WebViewDelegate for FerrumWebViewDelegate {
@@ -36,7 +44,67 @@ impl WebViewDelegate for FerrumWebViewDelegate {
     }
 
     fn show_console_message(&self, _: WebView, level: ConsoleLogLevel, message: String) {
-        println!("[WebView Console] [{:?}] {}", level, message);
+        if message.starts_with("__ferrum_invoke:") {
+            let json_str = &message["__ferrum_invoke:".len()..];
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                if let (Some(id), Some(cmd), Some(args)) = (
+                    val.get("id").and_then(|v| v.as_str()),
+                    val.get("cmd").and_then(|v| v.as_str()),
+                    val.get("args"),
+                ) {
+                    let id = id.to_string();
+                    let cmd = cmd.to_string();
+                    let args = args.clone();
+                    let router = self.core.router();
+                    
+                    let seq_id = NEXT_SEQUENCE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    get_callbacks().lock().unwrap().insert(seq_id, id.clone());
+                    
+                    tokio::spawn(async move {
+                        // 1. Check local command handlers
+                        if router.has_command(&cmd).await {
+                            println!("[WebView Invoke] Executing local command: {}", cmd);
+                            if let Some(response_val) = router.invoke_command(&cmd, args).await {
+                                let response_str = serde_json::to_string(&response_val).unwrap_or_else(|_| "null".to_string());
+                                
+                                // Remove callback from map since we respond instantly
+                                get_callbacks().lock().unwrap().remove(&seq_id);
+                                
+                                let callback_script = format!(
+                                    "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                        window.__ferrum_callbacks['{}'].resolve({}); \
+                                        delete window.__ferrum_callbacks['{}']; \
+                                    }}",
+                                    id, id, response_str, id
+                                );
+                                ferrum_core::ipc::push_js_script(callback_script);
+                            }
+                        } else {
+                            // 2. Delegate to PluginHost
+                            println!("[WebView Invoke] Delegating command '{}' to PluginHost", cmd);
+                            let req = ferrum_ipc_protocol::messages::CommandRequest {
+                                name: cmd,
+                                args,
+                            };
+                            let payload = serde_json::to_vec(&req).unwrap_or_default();
+                            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                ferrum_ipc_protocol::messages::MessageType::PluginCommand,
+                                seq_id,
+                                0, 0,
+                                payload.len() as u32
+                            );
+                            let _ = router.dispatch_packet(
+                                ferrum_core::ipc::ProcessIdentity::PluginHost,
+                                &header,
+                                &payload
+                            ).await;
+                        }
+                    });
+                }
+            }
+        } else {
+            println!("[WebView Console] [{:?}] {}", level, message);
+        }
     }
 }
 
@@ -171,8 +239,49 @@ impl App {
         event_loop.set_control_flow(ControlFlow::Wait);
 
         let core_clone = Arc::clone(&self.core);
+        let router = core_clone.router();
+        
+        // Create an IPC channel for the Renderer (WebView)
+        let (tx, rx) = ipc_channel::ipc::channel::<Vec<u8>>().unwrap();
+        
+        // Register the Renderer node with the central router
+        let router_clone = Arc::clone(&router);
         tokio::spawn(async move {
+            router_clone.register_node(ferrum_core::ipc::ProcessIdentity::Renderer, tx).await;
             core_clone.run_loop().await;
+        });
+
+        // Spawn a task to listen for packets sent to the Renderer
+        tokio::spawn(async move {
+            while let Ok(packet) = rx.recv() {
+                let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
+                if packet.len() >= header_size {
+                    if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+                        let payload = &packet[header_size..];
+                        if header.msg_type == ferrum_ipc_protocol::messages::MessageType::CommandResponse {
+                            let response_str = String::from_utf8_lossy(payload).to_string();
+                            let response_json = if serde_json::from_str::<serde_json::Value>(&response_str).is_ok() {
+                                response_str
+                            } else {
+                                serde_json::to_string(&response_str).unwrap_or_else(|_| "null".to_string())
+                            };
+                            
+                            // Lookup the original callback ID
+                            let callback_id = get_callbacks().lock().unwrap().remove(&header.sequence_id);
+                            if let Some(cb_id) = callback_id {
+                                let callback_script = format!(
+                                    "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                        window.__ferrum_callbacks['{}'].resolve({}); \
+                                        delete window.__ferrum_callbacks['{}']; \
+                                    }}",
+                                    cb_id, cb_id, response_json, cb_id
+                                );
+                                ferrum_core::ipc::push_js_script(callback_script);
+                            }
+                        }
+                    }
+                }
+            }
         });
 
         let proxy = event_loop.create_proxy();
@@ -253,6 +362,7 @@ impl ApplicationHandler for AppRunner {
                 let delegate = Rc::new(FerrumWebViewDelegate {
                     window: Arc::clone(&window_arc),
                     frame_ready: Arc::clone(&self.frame_ready),
+                    core: Arc::clone(&self.core),
                 });
 
                 let webview = WebViewBuilder::new(&servo, rendering_context.clone())

@@ -2096,6 +2096,7 @@ dependencies = [
  "ferrum-core",
  "ferrum-ipc-protocol",
  "ferrum-shm",
+ "ipc-channel 0.18.3",
  "raw-window-handle",
  "serde_json",
  "servo",

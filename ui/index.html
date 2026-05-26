@@ -313,6 +313,18 @@
         </div>
 
         <script>
+            // Tauri-like asynchronous invoke bridge
+            window.ferrum = {
+                invoke: function(cmd, args) {
+                    return new Promise((resolve, reject) => {
+                        const callbackId = "cb_" + Math.random().toString(36).substring(2, 11);
+                        window.__ferrum_callbacks = window.__ferrum_callbacks || {};
+                        window.__ferrum_callbacks[callbackId] = { resolve, reject };
+                        console.log("__ferrum_invoke:" + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} }));
+                    });
+                }
+            };
+
             setInterval(() => {
                 console.log(`Html logs : ${new Date().toDateString()}`);
             }, 5000);
