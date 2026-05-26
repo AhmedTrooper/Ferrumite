@@ -1,344 +1,425 @@
-<!DOCTYPE html>
-<html lang="en" class="h-full bg-slate-50/50">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Premium Shadcn-Style Dashboard</title>
-    <!-- Tailwind CSS CDN -->
-    <script src="https://cdn.tailwindcss.com"></script>
-    <!-- Lucide Icons for Shadcn look -->
-    <script src="https://unpkg.com/lucide@latest"></script>
-
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter', 'sans-serif'],
-                    },
-                    colors: {
-                        border: 'hsl(214.3, 31.8%, 91.4%)',
-                        input: 'hsl(214.3, 31.8%, 91.4%)',
-                        ring: 'hsl(215, 20.2%, 65.1%)',
-                        background: 'hsl(0, 0%, 100%)',
-                        foreground: 'hsl(222.2, 84%, 4.9%)',
-                        primary: {
-                            DEFAULT: 'hsl(222.2, 47.4%, 11.2%)',
-                            foreground: 'hsl(210, 40%, 98%)',
-                        },
-                        secondary: {
-                            DEFAULT: 'hsl(210, 40%, 96.1%)',
-                            foreground: 'hsl(222.2, 47.4%, 11.2%)',
-                        },
-                        muted: {
-                            DEFAULT: 'hsl(210, 40%, 96.1%)',
-                            foreground: 'hsl(215.4, 16.3%, 46.9%)',
-                        },
-                        accent: {
-                            DEFAULT: 'hsl(210, 40%, 96.1%)',
-                            foreground: 'hsl(222.2, 47.4%, 11.2%)',
-                        },
-                    },
-                    borderRadius: {
-                        lg: '0.5rem',
-                        md: 'calc(0.5rem - 2px)',
-                        sm: 'calc(0.5rem - 4px)',
-                    }
-                }
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+        <title>Heavy 3D UI - Particle Network</title>
+        <style>
+            body {
+                margin: 0;
+                overflow: hidden;
+                background-color: #050505;
+                font-family: "Segoe UI", system-ui, sans-serif;
+                color: #fff;
             }
-        }
-    </script>
-    <style>
-        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap');
 
-        /* Custom scrollbar to match Shadcn minimal style */
-        ::-webkit-scrollbar {
-            width: 6px;
-            height: 6px;
-        }
-        ::-webkit-scrollbar-track {
-            background: transparent;
-        }
-        ::-webkit-scrollbar-thumb {
-            background: hsl(214.3, 31.8%, 85%);
-            border-radius: 10px;
-        }
-        ::-webkit-scrollbar-thumb:hover {
-            background: hsl(214.3, 31.8%, 75%);
-        }
-    </style>
-</head>
-<body class="h-full font-sans antialiased text-foreground overflow-hidden flex bg-[#fbfbfc]">
+            #canvas-container {
+                width: 100vw;
+                height: 100vh;
+                display: block;
+            }
 
-    <!-- SIDEBAR -->
-    <aside class="w-64 border-r border-border bg-white flex flex-col justify-between hidden md:flex">
-        <div class="px-6 py-5 flex flex-col h-full">
-            <!-- Logo -->
-            <div class="flex items-center gap-2 px-2 py-1 mb-6">
-                <div class="bg-primary text-primary-foreground p-1.5 rounded-md flex items-center justify-center">
-                    <i data-lucide="command" class="w-4 h-4"></i>
-                </div>
-                <span class="font-semibold text-sm tracking-tight">Acme Corp</span>
+            /* Floating UI Panel */
+            #ui-panel {
+                position: absolute;
+                top: 20px;
+                left: 20px;
+                background: rgba(15, 23, 42, 0.85);
+                backdrop-filter: blur(10px);
+                padding: 20px;
+                border-radius: 12px;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                width: 300px;
+                box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+                pointer-events: auto;
+            }
+
+            h2 {
+                margin: 0 0 15px 0;
+                font-size: 1.2rem;
+                color: #4361ee;
+                letter-spacing: 1px;
+                text-transform: uppercase;
+            }
+
+            .control-group {
+                margin-bottom: 15px;
+            }
+
+            label {
+                display: flex;
+                justify-content: space-between;
+                font-size: 0.85rem;
+                margin-bottom: 5px;
+                color: #cbd5e1;
+            }
+
+            input[type="range"] {
+                width: 100%;
+                cursor: pointer;
+                accent-color: #4361ee;
+            }
+
+            input[type="checkbox"] {
+                cursor: pointer;
+                accent-color: #4361ee;
+            }
+
+            .checkbox-group {
+                display: flex;
+                align-items: center;
+                gap: 10px;
+                margin-top: 10px;
+            }
+
+            .checkbox-group label {
+                margin: 0;
+            }
+        </style>
+    </head>
+    <body>
+        <script>
+            // Polyfill for Servo engine which might not support pointer capture yet
+            if (!HTMLElement.prototype.setPointerCapture) {
+                HTMLElement.prototype.setPointerCapture = function(id) {};
+                HTMLElement.prototype.releasePointerCapture = function(id) {};
+            }
+        </script>
+        <div id="ui-panel">
+            <h2>Network Controls</h2>
+
+            <div class="control-group">
+                <label
+                    ><span>Particle Count</span>
+                    <span id="count-val">800</span></label
+                >
+                <input
+                    type="range"
+                    id="particle-count"
+                    min="100"
+                    max="1500"
+                    step="50"
+                    value="800"
+                />
             </div>
 
-            <!-- Navigation Links -->
-            <nav class="space-y-1 flex-1">
-                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md bg-secondary text-secondary-foreground transition-colors">
-                    <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard
-                </a>
-                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground transition-colors">
-                    <i data-lucide="file-text" class="w-4 h-4"></i> Forms & Inputs
-                </a>
-                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground transition-colors">
-                    <i data-lucide="credit-card" class="w-4 h-4"></i> Billing
-                </a>
-                <a href="#" class="flex items-center gap-3 px-3 py-2 text-sm font-medium rounded-md text-muted-foreground hover:bg-secondary/50 hover:text-secondary-foreground transition-colors">
-                    <i data-lucide="settings" class="w-4 h-4"></i> Settings
-                </a>
-            </nav>
+            <div class="control-group">
+                <label
+                    ><span>Connection Distance</span>
+                    <span id="dist-val">150</span></label
+                >
+                <input
+                    type="range"
+                    id="connection-dist"
+                    min="50"
+                    max="300"
+                    step="10"
+                    value="150"
+                />
+            </div>
 
-            <!-- User Footer -->
-            <div class="border-t border-border pt-4 flex items-center gap-3">
-                <div class="w-8 h-8 rounded-full bg-slate-200 flex items-center justify-center font-medium text-xs text-slate-700 overflow-hidden">
-                    JD
-                </div>
-                <div class="flex-1 min-w-0">
-                    <p class="text-xs font-medium truncate">John Doe</p>
-                    <p class="text-[11px] text-muted-foreground truncate">john@example.com</p>
-                </div>
-                <button class="text-muted-foreground hover:text-foreground">
-                    <i data-lucide="log-out" class="w-4 h-4"></i>
-                </button>
+            <div class="control-group">
+                <label
+                    ><span>Rotation Speed</span>
+                    <span id="speed-val">0.002</span></label
+                >
+                <input
+                    type="range"
+                    id="rotation-speed"
+                    min="0"
+                    max="0.01"
+                    step="0.001"
+                    value="0.002"
+                />
+            </div>
+
+            <div class="checkbox-group">
+                <input type="checkbox" id="central-gravity" />
+                <label for="central-gravity">Central Gravity Pull</label>
             </div>
         </div>
-    </aside>
 
-    <!-- MAIN CONTENT CONTAINER (Scrollable area) -->
-    <div class="flex-1 flex flex-col h-full overflow-hidden">
+        <div id="canvas-container"></div>
 
-        <!-- HEADER -->
-        <header class="h-14 border-b border-border bg-white flex items-center justify-between px-6 z-10">
-            <div class="flex items-center gap-4">
-                <button class="md:hidden text-muted-foreground hover:text-foreground">
-                    <i data-lucide="menu" class="w-5 h-5"></i>
-                </button>
-                <div class="relative max-w-sm hidden sm:block">
-                    <i data-lucide="search" class="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground"></i>
-                    <input type="search" placeholder="Search dashboard..." class="w-64 pl-9 pr-4 py-1.5 text-xs bg-white border border-input rounded-md focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary transition-all">
-                </div>
-            </div>
+        <script type="importmap">
+            {
+                "imports": {
+                    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+                }
+            }
+        </script>
 
-            <div class="flex items-center gap-3">
-                <button class="p-2 text-muted-foreground hover:text-foreground rounded-md hover:bg-secondary/50 relative">
-                    <i data-lucide="bell" class="w-4 h-4"></i>
-                    <span class="absolute top-1.5 right-1.5 w-1.5 h-1.5 bg-red-500 rounded-full"></span>
-                </button>
-                <button class="px-3 py-1.5 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 shadow-sm transition-colors flex items-center gap-1.5">
-                    <i data-lucide="plus" class="w-3.5 h-3.5"></i> New Project
-                </button>
-            </div>
-        </header>
+        <script type="module">
+            import * as THREE from "three";
+            import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 
-        <!-- DASHBOARD BODY (Independently Scrollable) -->
-        <main class="flex-1 overflow-y-auto p-6 space-y-6">
+            // --- Configuration ---
+            const config = {
+                maxParticles: 1500, // Max array allocation
+                particleCount: 800, // Current active particles
+                maxDistance: 150,
+                rotationSpeed: 0.002,
+                gravity: false,
+                areaSize: 800,
+            };
 
-            <!-- Page Title -->
-            <div>
-                <h1 class="text-2xl font-bold tracking-tight">Dashboard Overview</h1>
-                <p class="text-sm text-muted-foreground">Manage your workspace applications, configurations, and performance data.</p>
-            </div>
+            // --- Setup Scene ---
+            const container = document.getElementById("canvas-container");
+            const scene = new THREE.Scene();
+            scene.fog = new THREE.FogExp2(0x050505, 0.001);
 
-            <!-- CARDS ROW -->
-            <div class="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-                <!-- Card 1 -->
-                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
-                    <div class="flex items-center justify-between space-y-0 pb-2">
-                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Total Revenue</p>
-                        <i data-lucide="dollar-sign" class="w-4 h-4 text-muted-foreground"></i>
-                    </div>
-                    <div class="text-2xl font-bold">$45,231.89</div>
-                    <p class="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-0.5">
-                        <i data-lucide="arrow-up-right" class="w-3 h-3"></i> +20.1% from last month
-                    </p>
-                </div>
-                <!-- Card 2 -->
-                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
-                    <div class="flex items-center justify-between space-y-0 pb-2">
-                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Subscriptions</p>
-                        <i data-lucide="users" class="w-4 h-4 text-muted-foreground"></i>
-                    </div>
-                    <div class="text-2xl font-bold">+2350</div>
-                    <p class="text-[11px] text-emerald-600 font-medium mt-1 flex items-center gap-0.5">
-                        <i data-lucide="arrow-up-right" class="w-3 h-3"></i> +180.1% from last month
-                    </p>
-                </div>
-                <!-- Card 3 -->
-                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
-                    <div class="flex items-center justify-between space-y-0 pb-2">
-                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Active Sessions</p>
-                        <i data-lucide="activity" class="w-4 h-4 text-muted-foreground"></i>
-                    </div>
-                    <div class="text-2xl font-bold">+12,234</div>
-                    <p class="text-[11px] text-amber-600 font-medium mt-1 flex items-center gap-0.5">
-                        <i data-lucide="arrow-up-right" class="w-3 h-3"></i> +19% from last hour
-                    </p>
-                </div>
-                <!-- Card 4 -->
-                <div class="bg-white p-6 rounded-xl border border-border shadow-sm">
-                    <div class="flex items-center justify-between space-y-0 pb-2">
-                        <p class="text-xs font-medium tracking-tight text-muted-foreground">Active Alerts</p>
-                        <i data-lucide="alert-circle" class="w-4 h-4 text-muted-foreground"></i>
-                    </div>
-                    <div class="text-2xl font-bold">+4</div>
-                    <p class="text-[11px] text-muted-foreground font-medium mt-1">No critical updates</p>
-                </div>
-            </div>
+            const camera = new THREE.PerspectiveCamera(
+                45,
+                window.innerWidth / window.innerHeight,
+                1,
+                4000,
+            );
+            camera.position.z = 1500;
 
-            <!-- TWO COLUMN SECTION: FORM & TABLE -->
-            <div class="grid gap-6 lg:grid-cols-7">
+            const renderer = new THREE.WebGLRenderer({
+                antialias: true,
+                alpha: true,
+            });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            container.appendChild(renderer.domElement);
 
-                <!-- PREMIUM FORM (4 Columns) -->
-                <div class="bg-white rounded-xl border border-border shadow-sm lg:col-span-4 flex flex-col">
-                    <div class="p-6 border-b border-border">
-                        <h3 class="text-base font-semibold leading-none tracking-tight">Configuration Profile</h3>
-                        <p class="text-xs text-muted-foreground mt-1">Update your deployment settings and environment variables.</p>
-                    </div>
+            const controls = new OrbitControls(camera, renderer.domElement);
+            controls.enableDamping = true;
+            controls.dampingFactor = 0.05;
+            controls.minDistance = 500;
+            controls.maxDistance = 3000;
 
-                    <form class="p-6 space-y-4 flex-1">
-                        <!-- Standard Input Box -->
-                        <div class="space-y-1.5">
-                            <label class="text-xs font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-71" for="proj-name">
-                                Project Name
-                            </label>
-                            <input id="proj-name" type="text" placeholder="my-awesome-shadcn-app"
-                                class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950 transition-all placeholder:text-muted-foreground/60">
-                        </div>
+            // --- Particle & Line Data Structures ---
+            const group = new THREE.Group();
+            scene.add(group);
 
-                        <!-- Dropdown Select Component -->
-                        <div class="space-y-1.5">
-                            <label class="text-xs font-medium leading-none" for="environment">Environment</label>
-                            <div class="relative">
-                                <select id="environment" class="w-full appearance-none px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950 transition-all">
-                                    <option>Production (us-east-1)</option>
-                                    <option>Staging (eu-central-1)</option>
-                                    <option>Development (local)</option>
-                                </select>
-                                <i data-lucide="chevron-down" class="w-4 h-4 text-muted-foreground absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-                            </div>
-                        </div>
+            const segments = config.maxParticles * config.maxParticles;
+            const positions = new Float32Array(config.maxParticles * 3);
+            const colors = new Float32Array(config.maxParticles * 3);
+            const particleData = []; // Stores velocities
 
-                        <!-- Two Column Inputs -->
-                        <div class="grid gap-4 grid-cols-2">
-                            <div class="space-y-1.5">
-                                <label class="text-xs font-medium leading-none" for="min-nodes">Min Nodes</label>
-                                <input id="min-nodes" type="number" value="2" class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950">
-                            </div>
-                            <div class="space-y-1.5">
-                                <label class="text-xs font-medium leading-none" for="max-nodes">Max Nodes</label>
-                                <input id="max-nodes" type="number" value="10" class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950">
-                            </div>
-                        </div>
+            // Initialize Particles
+            for (let i = 0; i < config.maxParticles; i++) {
+                const x = Math.random() * config.areaSize - config.areaSize / 2;
+                const y = Math.random() * config.areaSize - config.areaSize / 2;
+                const z = Math.random() * config.areaSize - config.areaSize / 2;
 
-                        <!-- Textarea Component -->
-                        <div class="space-y-1.5">
-                            <label class="text-xs font-medium leading-none" for="desc">Description</label>
-                            <textarea id="desc" rows="3" placeholder="Optional meta descriptions for your server routing tables..."
-                                class="w-full px-3 py-2 text-sm bg-white border border-input rounded-md focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-slate-950 resize-none transition-all placeholder:text-muted-foreground/60"></textarea>
-                        </div>
+                positions[i * 3] = x;
+                positions[i * 3 + 1] = y;
+                positions[i * 3 + 2] = z;
 
-                        <!-- Shadcn Style Checkbox / Switch Element -->
-                        <div class="flex items-start space-x-3 space-y-0 rounded-md border border-border p-4 bg-slate-50/50">
-                            <input type="checkbox" id="security" class="mt-0.5 h-4 w-4 rounded border-input bg-background text-primary focus:ring-2 focus:ring-offset-2 focus:ring-slate-950">
-                            <div class="space-y-1 leading-none">
-                                <label for="security" class="text-xs font-medium cursor-pointer">Enable Enhanced Threat Protection</label>
-                                <p class="text-[11px] text-muted-foreground">Automatically blocks anomalous source IPs using internal telemetry models.</p>
-                            </div>
-                        </div>
+                // Base color: slight blue/purple tint
+                colors[i * 3] = 0.2 + Math.random() * 0.2; // R
+                colors[i * 3 + 1] = 0.4 + Math.random() * 0.4; // G
+                colors[i * 3 + 2] = 0.8 + Math.random() * 0.2; // B
 
-                        <!-- Form Buttons -->
-                        <div class="flex justify-end gap-2 pt-2">
-                            <button type="button" class="px-4 py-2 bg-secondary text-secondary-foreground text-xs font-medium rounded-md hover:bg-secondary/80 transition-colors">
-                                Cancel
-                            </button>
-                            <button type="submit" class="px-4 py-2 bg-primary text-primary-foreground text-xs font-medium rounded-md hover:bg-primary/90 transition-colors shadow-sm">
-                                Save changes
-                            </button>
-                        </div>
-                    </form>
-                </div>
+                particleData.push({
+                    velocity: new THREE.Vector3(
+                        -1 + Math.random() * 2,
+                        -1 + Math.random() * 2,
+                        -1 + Math.random() * 2,
+                    ),
+                    numConnections: 0,
+                });
+            }
 
-                <!-- TABLE / LIST COMPONENT (3 Columns) -->
-                <div class="bg-white rounded-xl border border-border shadow-sm lg:col-span-3 flex flex-col">
-                    <div class="p-6 border-b border-border">
-                        <h3 class="text-base font-semibold leading-none tracking-tight">Recent Deployments</h3>
-                        <p class="text-xs text-muted-foreground mt-1">Live status of current active instances.</p>
-                    </div>
+            // Create Nodes (Points)
+            const pMaterial = new THREE.PointsMaterial({
+                size: 4,
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                sizeAttenuation: true,
+            });
 
-                    <div class="flex-1 overflow-x-auto">
-                        <table class="w-full text-sm text-left">
-                            <thead class="text-xs font-medium text-muted-foreground uppercase bg-slate-50/70 border-b border-border">
-                                <tr>
-                                    <th class="px-6 py-3 font-medium">Instance ID</th>
-                                    <th class="px-6 py-3 font-medium">Status</th>
-                                    <th class="px-6 py-3 font-medium text-right">CPU</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-border">
-                                <tr class="hover:bg-slate-50/50 transition-colors">
-                                    <td class="px-6 py-3.5 font-medium text-xs">i-0a887cf82c</td>
-                                    <td class="px-6 py-3.5">
-                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Active
-                                        </span>
-                                    </td>
-                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">12.4%</td>
-                                </tr>
-                                <tr class="hover:bg-slate-50/50 transition-colors">
-                                    <td class="px-6 py-3.5 font-medium text-xs">i-05e83bb0ea</td>
-                                    <td class="px-6 py-3.5">
-                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
-                                            <span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span> Active
-                                        </span>
-                                    </td>
-                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">8.1%</td>
-                                </tr>
-                                <tr class="hover:bg-slate-50/50 transition-colors">
-                                    <td class="px-6 py-3.5 font-medium text-xs">i-08cf119a02</td>
-                                    <td class="px-6 py-3.5">
-                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-50 text-amber-700 border border-amber-200">
-                                            <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span> Provisioning
-                                        </span>
-                                    </td>
-                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">—</td>
-                                </tr>
-                                <tr class="hover:bg-slate-50/50 transition-colors">
-                                    <td class="px-6 py-3.5 font-medium text-xs">i-011fe81c20</td>
-                                    <td class="px-6 py-3.5">
-                                        <span class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-700 border border-slate-200">
-                                            <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span> Stopped
-                                        </span>
-                                    </td>
-                                    <td class="px-6 py-3.5 text-right text-xs text-muted-foreground">0.0%</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                    <div class="p-4 border-t border-border bg-slate-50/50 flex items-center justify-between text-xs text-muted-foreground">
-                        <span>Showing 4 of 24 nodes</span>
-                        <div class="flex gap-1">
-                            <button class="px-2.5 py-1 border border-border rounded bg-white hover:bg-secondary transition-colors disabled:opacity-50">Prev</button>
-                            <button class="px-2.5 py-1 border border-border rounded bg-white hover:bg-secondary transition-colors">Next</button>
-                        </div>
-                    </div>
-                </div>
+            const pGeometry = new THREE.BufferGeometry();
+            pGeometry.setAttribute(
+                "position",
+                new THREE.BufferAttribute(positions, 3).setUsage(
+                    THREE.DynamicDrawUsage,
+                ),
+            );
+            pGeometry.setAttribute(
+                "color",
+                new THREE.BufferAttribute(colors, 3),
+            );
 
-            </div>
-        </main>
-    </div>
+            const pointCloud = new THREE.Points(pGeometry, pMaterial);
+            group.add(pointCloud);
 
-    <!-- Initialize Lucide Icons -->
-    <script>
-        lucide.createIcons();
-    </script>
-</body>
+            // Create Connections (Lines)
+            const linePositions = new Float32Array(segments * 3);
+            const lineColors = new Float32Array(segments * 3);
+
+            const lGeometry = new THREE.BufferGeometry();
+            lGeometry.setAttribute(
+                "position",
+                new THREE.BufferAttribute(linePositions, 3).setUsage(
+                    THREE.DynamicDrawUsage,
+                ),
+            );
+            lGeometry.setAttribute(
+                "color",
+                new THREE.BufferAttribute(lineColors, 3).setUsage(
+                    THREE.DynamicDrawUsage,
+                ),
+            );
+
+            const lMaterial = new THREE.LineBasicMaterial({
+                vertexColors: true,
+                blending: THREE.AdditiveBlending,
+                transparent: true,
+                opacity: 0.4,
+            });
+
+            const linesMesh = new THREE.LineSegments(lGeometry, lMaterial);
+            group.add(linesMesh);
+
+            // --- UI Event Listeners ---
+            document
+                .getElementById("particle-count")
+                .addEventListener("input", (e) => {
+                    config.particleCount = parseInt(e.target.value);
+                    document.getElementById("count-val").innerText =
+                        config.particleCount;
+                    pGeometry.setDrawRange(0, config.particleCount);
+                });
+
+            document
+                .getElementById("connection-dist")
+                .addEventListener("input", (e) => {
+                    config.maxDistance = parseInt(e.target.value);
+                    document.getElementById("dist-val").innerText =
+                        config.maxDistance;
+                });
+
+            document
+                .getElementById("rotation-speed")
+                .addEventListener("input", (e) => {
+                    config.rotationSpeed = parseFloat(e.target.value);
+                    document.getElementById("speed-val").innerText =
+                        config.rotationSpeed.toFixed(3);
+                });
+
+            document
+                .getElementById("central-gravity")
+                .addEventListener("change", (e) => {
+                    config.gravity = e.target.checked;
+                });
+
+            window.addEventListener("resize", () => {
+                camera.aspect = window.innerWidth / window.innerHeight;
+                camera.updateProjectionMatrix();
+                renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // --- Animation Loop ---
+            function animate() {
+                requestAnimationFrame(animate);
+
+                let vertexpos = 0;
+                let colorpos = 0;
+                let numConnected = 0;
+
+                // Reset connections count
+                for (let i = 0; i < config.particleCount; i++) {
+                    particleData[i].numConnections = 0;
+                }
+
+                // Update Particle Positions
+                for (let i = 0; i < config.particleCount; i++) {
+                    const particle = particleData[i];
+
+                    // Position references
+                    const i3 = i * 3;
+                    let px = positions[i3];
+                    let py = positions[i3 + 1];
+                    let pz = positions[i3 + 2];
+
+                    // Apply Gravity
+                    if (config.gravity) {
+                        particle.velocity.x -= px * 0.0001;
+                        particle.velocity.y -= py * 0.0001;
+                        particle.velocity.z -= pz * 0.0001;
+                    }
+
+                    // Apply Velocity
+                    px += particle.velocity.x;
+                    py += particle.velocity.y;
+                    pz += particle.velocity.z;
+
+                    // Bounce off boundaries (if no gravity)
+                    if (!config.gravity) {
+                        const halfArea = config.areaSize / 2;
+                        if (px < -halfArea || px > halfArea)
+                            particle.velocity.x = -particle.velocity.x;
+                        if (py < -halfArea || py > halfArea)
+                            particle.velocity.y = -particle.velocity.y;
+                        if (pz < -halfArea || pz > halfArea)
+                            particle.velocity.z = -particle.velocity.z;
+                    }
+
+                    // Write back positions
+                    positions[i3] = px;
+                    positions[i3 + 1] = py;
+                    positions[i3 + 2] = pz;
+
+                    // Check Distances to Draw Lines
+                    for (let j = i + 1; j < config.particleCount; j++) {
+                        const j3 = j * 3;
+                        const dx = px - positions[j3];
+                        const dy = py - positions[j3 + 1];
+                        const dz = pz - positions[j3 + 2];
+                        const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
+
+                        if (dist < config.maxDistance) {
+                            particleData[i].numConnections++;
+                            particleData[j].numConnections++;
+
+                            // Line Opacity calculation based on distance
+                            const alpha = 1.0 - dist / config.maxDistance;
+
+                            // Point A
+                            linePositions[vertexpos++] = px;
+                            linePositions[vertexpos++] = py;
+                            linePositions[vertexpos++] = pz;
+
+                            lineColors[colorpos++] = alpha * colors[i3];
+                            lineColors[colorpos++] = alpha * colors[i3 + 1];
+                            lineColors[colorpos++] = alpha * colors[i3 + 2];
+
+                            // Point B
+                            linePositions[vertexpos++] = positions[j3];
+                            linePositions[vertexpos++] = positions[j3 + 1];
+                            linePositions[vertexpos++] = positions[j3 + 2];
+
+                            lineColors[colorpos++] = alpha * colors[j3];
+                            lineColors[colorpos++] = alpha * colors[j3 + 1];
+                            lineColors[colorpos++] = alpha * colors[j3 + 2];
+
+                            numConnected++;
+                        }
+                    }
+                }
+
+                // Update Geometries
+                linesMesh.geometry.setDrawRange(0, numConnected * 2);
+                linesMesh.geometry.attributes.position.needsUpdate = true;
+                linesMesh.geometry.attributes.color.needsUpdate = true;
+                pointCloud.geometry.attributes.position.needsUpdate = true;
+
+                // Rotate Entire Group
+                group.rotation.y += config.rotationSpeed;
+                group.rotation.x += config.rotationSpeed * 0.5;
+
+                controls.update();
+                renderer.render(scene, camera);
+            }
+
+            // Start Loop
+            animate();
+        </script>
+    </body>
 </html>

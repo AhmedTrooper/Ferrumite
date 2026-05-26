@@ -7,6 +7,9 @@ edition.workspace = true
 ferrum-core = { path = "../ferrum-core" }
 raw-window-handle.workspace = true
 winit.workspace = true
+servo.workspace = true
+url.workspace = true
+euclid.workspace = true
 tokio = { version = "1.43.0", features = ["full"] }
 thiserror = "2.0.18"
 softbuffer = "0.4.8"

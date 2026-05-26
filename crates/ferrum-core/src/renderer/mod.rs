@@ -153,8 +153,13 @@ impl ServoRenderer {
     pub fn render_frame(&mut self, buffer: &mut [u8], width: u32, height: u32) {
         self.servo.spin_event_loop();
 
+        let is_resized = width != self.size.width || height != self.size.height;
+        if is_resized {
+            self.resize(width, height);
+        }
+
         let should_render =
-            self.delegate.take_frame_ready() || self.webview.clone().animating();
+            is_resized || self.delegate.take_frame_ready() || self.webview.clone().animating();
         if !should_render {
             return;
         }

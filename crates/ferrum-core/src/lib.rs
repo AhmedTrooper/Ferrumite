@@ -41,19 +41,13 @@ impl FerrumEngineCore {
         &self,
         helper_binary_path: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // 1. Fire up the isolated Renderer node context
-        self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer).await?;
-
-        // 2. Fire up the isolated hardware acceleration GPU node context
-        self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu).await?;
-
-        // 3. Fire up the isolated WebAssembly runtime Plugin Host context
+        // We no longer spawn the Renderer and GPU workers separately because we render directly on-screen using Servo's native GPU context in the Main process.
+        
+        // Fire up the isolated WebAssembly runtime Plugin Host context
         self.host_manager
             .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginHost).await?;
 
-        println!("[Main Process] All 3 isolated child sandboxes initialized and tracking cleanly.");
+        println!("[Main Process] Isolated Wasm Plugin Host sandbox initialized and tracking cleanly.");
         Ok(())
     }
 

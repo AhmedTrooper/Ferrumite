@@ -30,6 +30,10 @@ enum RenderCommand {
     CommandResponse {
         text: String,
     },
+    ResizeEvent {
+        width: u32,
+        height: u32,
+    },
 }
 
 /// High-level engine personas that our unified worker binary can transform into.
@@ -195,6 +199,12 @@ impl WorkerPersona {
                                 existing.handle_response(text);
                             }
                         }
+                        RenderCommand::ResizeEvent { width, height } => {
+                            size = (width, height);
+                            if let Some(existing) = renderer.as_mut() {
+                                existing.resize(width, height);
+                            }
+                        }
                     }
                 }
 
@@ -269,6 +279,12 @@ impl WorkerPersona {
                                         let x = u32::from_ne_bytes(payload[0..4].try_into().unwrap());
                                         let y = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
                                         let _ = render_tx.send(RenderCommand::HoverEvent { x, y });
+                                    }
+                                } else if header.msg_type == ferrum_ipc_protocol::messages::MessageType::ResizeRenderer {
+                                    if payload.len() >= 8 {
+                                        let width = u32::from_ne_bytes(payload[0..4].try_into().unwrap());
+                                        let height = u32::from_ne_bytes(payload[4..8].try_into().unwrap());
+                                        let _ = render_tx.send(RenderCommand::ResizeEvent { width, height });
                                     }
                                 }
                             }
