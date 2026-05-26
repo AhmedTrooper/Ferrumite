@@ -13,8 +13,25 @@ async fn main() -> ferrum_api::error::Result<()> {
     let app = App::builder()
         .with_window(window)
         .html_path("ui/index.html")
-        // NOTE: We no longer register "get_system_info" here. 
-        // The framework will automatically delegate it to the PluginHost process.
+        // Register our two-way test command
+        .invoke_handler("process_array", |args| {
+            println!("[Rust Command] Received array to process: {:?}", args);
+            if let Some(arr) = args.as_array() {
+                let mut new_arr = Vec::new();
+                for val in arr {
+                    if let Some(num) = val.as_f64() {
+                        new_arr.push(serde_json::json!(num * 2.0));
+                    } else if let Some(s) = val.as_str() {
+                        new_arr.push(serde_json::json!(format!("Rust processed: {}", s)));
+                    } else {
+                        new_arr.push(val.clone());
+                    }
+                }
+                serde_json::json!(new_arr)
+            } else {
+                serde_json::json!([])
+            }
+        })
         .build().await?;
 
     println!("[Ecosystem Setup] Running application loop...");

@@ -16,7 +16,7 @@ use servo::{
     MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
     Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
     WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
-    RenderingContext, ConsoleLogLevel,
+    RenderingContext, ConsoleLogLevel, UserContentManager, UserScript,
 };
 use euclid::Scale;
 use url::Url;
@@ -365,10 +365,26 @@ impl ApplicationHandler for AppRunner {
                     core: Arc::clone(&self.core),
                 });
 
+                // Preload and inject the window.ferrum.invoke API client bindings natively from Rust
+                let user_content_manager = Rc::new(UserContentManager::new(&servo));
+                user_content_manager.add_script(Rc::new(UserScript::from(
+                    "window.ferrum = { \
+                        invoke: function(cmd, args) { \
+                            return new Promise((resolve, reject) => { \
+                                const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11); \
+                                window.__ferrum_callbacks = window.__ferrum_callbacks || {}; \
+                                window.__ferrum_callbacks[callbackId] = { resolve, reject }; \
+                                console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} })); \
+                            }); \
+                        } \
+                    };"
+                )));
+
                 let webview = WebViewBuilder::new(&servo, rendering_context.clone())
                     .url(url)
                     .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
                     .delegate(delegate)
+                    .user_content_manager(user_content_manager)
                     .build();
 
                 webview.show();

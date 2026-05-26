@@ -313,18 +313,6 @@
         </div>
 
         <script>
-            // Tauri-like asynchronous invoke bridge
-            window.ferrum = {
-                invoke: function(cmd, args) {
-                    return new Promise((resolve, reject) => {
-                        const callbackId = "cb_" + Math.random().toString(36).substring(2, 11);
-                        window.__ferrum_callbacks = window.__ferrum_callbacks || {};
-                        window.__ferrum_callbacks[callbackId] = { resolve, reject };
-                        console.log("__ferrum_invoke:" + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} }));
-                    });
-                }
-            };
-
             setInterval(() => {
                 console.log(`Html logs : ${new Date().toDateString()}`);
             }, 5000);
@@ -336,6 +324,20 @@
                     document.getElementById('engine-ticks').innerText = `Heartbeat: ${data.tick} ticks`;
                 }
             });
+
+            // Test our two-way Tauri-like command invoke bridge!
+            setTimeout(() => {
+                const testArray = [1, 2, "hello", 4.5, "ferrumite"];
+                console.log("[JS Test] Invoking 'process_array' with: " + JSON.stringify(testArray));
+                
+                window.ferrum.invoke("process_array", testArray)
+                    .then(response => {
+                        console.log("[JS Test] Success! Received response from Rust: " + JSON.stringify(response));
+                    })
+                    .catch(err => {
+                        console.error("[JS Test] Error calling command: ", err);
+                    });
+            }, 3000);
         </script>
     </body>
 </html>
