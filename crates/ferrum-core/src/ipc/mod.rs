@@ -112,7 +112,17 @@ impl FerrumIpcRouter {
             payload_bytes.len() as u32
         );
 
-        self.dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes).await
+        let _ = self.dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes).await;
+
+        // Also compile a JavaScript evaluation string and push it to the queue
+        let script = format!(
+            "window.dispatchEvent(new CustomEvent('ferrum-event', {{ detail: {{ event: '{}', data: {} }} }}));",
+            name,
+            payload.to_string()
+        );
+        push_js_script(script);
+
+        Ok(())
     }
 
     /// Processes incoming messages from the router's queue.
@@ -133,5 +143,36 @@ impl FerrumIpcRouter {
 impl Default for FerrumIpcRouter {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+static JS_QUEUE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<String>>> = std::sync::OnceLock::new();
+static WAKE_CALLBACK: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync + 'static>>> = std::sync::Mutex::new(None);
+
+pub fn push_js_script(script: String) {
+    JS_QUEUE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+        .lock()
+        .unwrap()
+        .push_back(script);
+    wake_event_loop();
+}
+
+pub fn pop_js_script() -> Option<String> {
+    JS_QUEUE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+        .lock()
+        .unwrap()
+        .pop_front()
+}
+
+pub fn register_wake_callback<F>(callback: F)
+where
+    F: Fn() + Send + Sync + 'static,
+{
+    *WAKE_CALLBACK.lock().unwrap() = Some(Box::new(callback));
+}
+
+pub fn wake_event_loop() {
+    if let Some(ref cb) = *WAKE_CALLBACK.lock().unwrap() {
+        cb();
     }
 }

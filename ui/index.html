@@ -258,7 +258,8 @@
                         </div>
                         <div class="card">
                             <h3>Server Status</h3>
-                            <p>All systems operating normally.</p>
+                            <p id="engine-uptime">All systems operating normally.</p>
+                            <p id="engine-ticks" style="color: var(--text-light); font-size: 0.85rem; margin-top: 5px;">Heartbeat: 0 ticks</p>
                         </div>
                     </div>
                 </section>
@@ -315,6 +316,14 @@
             setInterval(() => {
                 console.log(`Html logs : ${new Date().toDateString()}`);
             }, 5000);
+
+            window.addEventListener('ferrum-event', (e) => {
+                const { event, data } = e.detail;
+                if (event === 'heartbeat') {
+                    document.getElementById('engine-uptime').innerText = `Engine Uptime: ${data.uptime}s`;
+                    document.getElementById('engine-ticks').innerText = `Heartbeat: ${data.tick} ticks`;
+                }
+            });
         </script>
     </body>
 </html>

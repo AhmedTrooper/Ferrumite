@@ -176,6 +176,10 @@ impl App {
         });
 
         let proxy = event_loop.create_proxy();
+        let proxy_clone = proxy.clone();
+        ferrum_core::ipc::register_wake_callback(move || {
+            let _ = proxy_clone.send_event(());
+        });
 
         let mut runner = AppRunner {
             core: self.core,
@@ -276,6 +280,11 @@ impl ApplicationHandler for AppRunner {
     fn user_event(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop, _event: ()) {
         if let Some(ref servo) = self.servo {
             servo.spin_event_loop();
+        }
+        if let Some(ref webview) = self.webview {
+            while let Some(script) = ferrum_core::ipc::pop_js_script() {
+                webview.evaluate_javascript(script, |_| {});
+            }
         }
     }
 
