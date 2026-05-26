@@ -302,9 +302,11 @@ impl ApplicationHandler for AppRunner {
                 if let (Some(webview), Some(context)) = (&self.webview, &self.rendering_context) {
                     let _ = context.make_current();
                     context.resize(physical_size);
-                    webview.resize(physical_size);
                     
+                    // MUST clear the flag BEFORE calling webview.resize to avoid race conditions!
+                    // If resize() finishes instantly on a background thread, we'd overwrite its 'true' with 'false' and wait 50ms unnecessarily.
                     self.frame_ready.store(false, Ordering::Release);
+                    webview.resize(physical_size);
                     
                     if let Some(ref servo) = self.servo {
                         servo.spin_event_loop();
@@ -361,6 +363,15 @@ impl ApplicationHandler for AppRunner {
             WindowEvent::MouseInput { state, button, .. } => {
                 if let Some(ref webview) = self.webview {
                     let point = DevicePoint::new(self.cursor_pos.0 as f32, self.cursor_pos.1 as f32);
+                    
+                    if state == winit::event::ElementState::Pressed {
+                        if let Some(ref window) = self.window {
+                            let size = window.inner_size();
+                            println!("[DEBUG MOUSE] Native Window Click -> Pos: (X: {}, Y: {}) | Window Size: (W: {}, H: {})", 
+                                self.cursor_pos.0, self.cursor_pos.1, size.width, size.height);
+                        }
+                    }
+
                     let device_point: WebViewPoint = point.into();
                     let button_action = match state {
                         winit::event::ElementState::Pressed => MouseButtonAction::Down,
