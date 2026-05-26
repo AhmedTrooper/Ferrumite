@@ -21,7 +21,16 @@
     "Ctrl+W": "Close"
   },
   "permissions": {
-    "allow_fs": ["$APP_DATA/*"],
-    "allow_network": ["https://*"]
+    "rules": [
+      {
+        "identifier": "fs:read",
+        "allow": ["$APP_DATA/*", "/tmp/ferrumite"],
+        "deny": [{"path": "$APP_DATA/secret.key"}]
+      },
+      {
+        "identifier": "network:fetch",
+        "allow": ["https://*.github.com", {"url": "https://api.ferrumite.dev", "methods": ["GET", "POST"]}]
+      }
+    ]
   }
 }

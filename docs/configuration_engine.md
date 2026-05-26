@@ -35,8 +35,17 @@ Create a `ferrum.config.json` file in the root directory of your project. If thi
     "Ctrl+Shift+T": "custom-action-string"
   },
   "permissions": {
-    "allow_fs": ["$APP_DATA/*", "/tmp/ferrumite"],
-    "allow_network": ["https://*.github.com"]
+    "rules": [
+      {
+        "identifier": "fs:read",
+        "allow": ["$APP_DATA/*", "/tmp/ferrumite"],
+        "deny": [{"path": "$APP_DATA/secret.key"}]
+      },
+      {
+        "identifier": "network:fetch",
+        "allow": ["https://*.github.com", {"url": "https://api.ferrumite.dev", "methods": ["GET", "POST"]}]
+      }
+    ]
   }
 }
 ```
@@ -75,7 +84,12 @@ Maps keyboard combinations to core `ShortcutAction` behaviors. All parsed shortc
 *   `Close`: Gracefully terminates processes and sandboxes.
 *   `Any custom string`: Dispatches a custom tag back to your app event listener.
 
-### 3. `permissions` Capability Access Lists
-Secures worker plugins by declaring allowed boundary access lists inside the sandboxed WASI Plugin Host:
-*   `allow_fs`: Restricts filesystem access. Variables like `$APP_DATA` expand dynamically to OS directories.
-*   `allow_network`: Restricts HTTP request headers to specified wildcards.
+### 3. `permissions` Object-Based Capability Access Lists
+Secures worker plugins by declaring structured, object-based/buffer-ready rules (fully aligned with Tauri v2 capability architectures). 
+
+Each rule contains:
+*   `identifier` (String): Unique permission identifier (e.g. `fs:read`, `network:fetch`).
+*   `allow` (Array): A list of allowed target boundaries. Elements can be:
+    *   **Simple Strings**: Standard wildcard rules (e.g., `"$APP_DATA/*"`, `"https://*.github.com"`).
+    *   **Detailed Objects**: Key-value constraint dictionaries containing precise paths, HTTP method restrictions, or specific ports (e.g., `{"url": "https://api.ferrumite.dev", "methods": ["GET", "POST"]}`).
+*   `deny` (Array): A list of explicitly blocked boundaries, overriding any overlapping `allow` rules for granular safety controls (e.g., blocking `"$APP_DATA/secret.key"` while allowing everything else in `$APP_DATA`).

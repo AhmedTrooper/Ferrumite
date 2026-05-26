@@ -21,10 +21,26 @@ pub struct WindowConfig {
     pub fullscreen: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(untagged)]
+pub enum PermissionScope {
+    Simple(String),
+    Detailed(HashMap<String, serde_json::Value>),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PermissionRule {
+    pub identifier: String,
+    #[serde(default)]
+    pub allow: Vec<PermissionScope>,
+    #[serde(default)]
+    pub deny: Vec<PermissionScope>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PermissionsConfig {
-    pub allow_fs: Vec<String>,
-    pub allow_network: Vec<String>,
+    #[serde(default)]
+    pub rules: Vec<PermissionRule>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -64,8 +80,7 @@ impl Default for WindowConfig {
 impl Default for PermissionsConfig {
     fn default() -> Self {
         Self {
-            allow_fs: Vec::new(),
-            allow_network: Vec::new(),
+            rules: Vec::new(),
         }
     }
 }
@@ -152,8 +167,13 @@ mod tests {
                 "F5": "Reload"
             },
             "permissions": {
-                "allow_fs": ["/tmp"],
-                "allow_network": []
+                "rules": [
+                    {
+                        "identifier": "fs:read",
+                        "allow": ["/tmp/*"],
+                        "deny": [{"path": "/tmp/secret.key"}]
+                    }
+                ]
             }
         }"#;
 
@@ -169,7 +189,21 @@ mod tests {
         assert!(config.window.transparent);
         assert!(config.window.fullscreen);
         assert_eq!(config.shortcuts.get("F5").unwrap(), "Reload");
-        assert_eq!(config.permissions.allow_fs[0], "/tmp");
+        assert_eq!(config.permissions.rules[0].identifier, "fs:read");
+        
+        let first_allow = &config.permissions.rules[0].allow[0];
+        match first_allow {
+            PermissionScope::Simple(path) => assert_eq!(path, "/tmp/*"),
+            _ => panic!("Expected simple string"),
+        }
+
+        let first_deny = &config.permissions.rules[0].deny[0];
+        match first_deny {
+            PermissionScope::Detailed(map) => {
+                assert_eq!(map.get("path").unwrap().as_str().unwrap(), "/tmp/secret.key");
+            }
+            _ => panic!("Expected detailed object"),
+        }
     }
 }
 
