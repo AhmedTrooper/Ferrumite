@@ -18,6 +18,7 @@ pub struct FerrumEngineCore {
     enforcer: Arc<CentralizedCapabilityEnforcer>,
     host_manager: FerrumHostManager,
     shutdown_notifier: Arc<Notify>,
+    config: Arc<crate::host::config::FerrumConfig>,
 }
 
 impl FerrumEngineCore {
@@ -27,12 +28,14 @@ impl FerrumEngineCore {
         let enforcer = Arc::new(CentralizedCapabilityEnforcer::new());
         let host_manager = FerrumHostManager::new(Arc::clone(&router), Arc::clone(&enforcer));
         let shutdown_notifier = Arc::new(Notify::new());
+        let config = Arc::new(crate::host::config::FerrumConfig::load());
 
         Ok(Self {
             router,
             enforcer,
             host_manager,
             shutdown_notifier,
+            config,
         })
     }
 
@@ -168,5 +171,11 @@ impl FerrumEngineCore {
     #[inline]
     pub fn enforcer(&self) -> &CentralizedCapabilityEnforcer {
         &self.enforcer
+    }
+
+    /// Exposes a shared atomic handle instance of the centralized application configuration.
+    #[inline]
+    pub fn config(&self) -> Arc<crate::host::config::FerrumConfig> {
+        Arc::clone(&self.config)
     }
 }

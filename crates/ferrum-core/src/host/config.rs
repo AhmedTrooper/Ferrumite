@@ -1,0 +1,175 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use std::fs;
+use std::path::Path;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowConfig {
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
+    pub resizable: bool,
+    pub visible: bool,
+    pub decorations: bool,
+    pub transparent: bool,
+    pub fullscreen: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PermissionsConfig {
+    pub allow_fs: Vec<String>,
+    pub allow_network: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FerrumConfig {
+    pub app: AppConfig,
+    pub window: WindowConfig,
+    pub shortcuts: HashMap<String, String>,
+    pub permissions: PermissionsConfig,
+    #[serde(skip)]
+    pub loaded_from_disk: bool,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            name: "Ferrumite App".to_string(),
+            version: "0.1.0".to_string(),
+        }
+    }
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            title: "Ferrumite App".to_string(),
+            width: 800.0,
+            height: 600.0,
+            resizable: true,
+            visible: true,
+            decorations: true,
+            transparent: false,
+            fullscreen: false,
+        }
+    }
+}
+
+impl Default for PermissionsConfig {
+    fn default() -> Self {
+        Self {
+            allow_fs: Vec::new(),
+            allow_network: Vec::new(),
+        }
+    }
+}
+
+impl Default for FerrumConfig {
+    fn default() -> Self {
+        let mut shortcuts = HashMap::new();
+        shortcuts.insert("F5".to_string(), "Reload".to_string());
+        shortcuts.insert("Ctrl+R".to_string(), "Reload".to_string());
+        shortcuts.insert("F11".to_string(), "ToggleFullscreen".to_string());
+        shortcuts.insert("Escape".to_string(), "ExitFullscreen".to_string());
+
+        Self {
+            app: AppConfig::default(),
+            window: WindowConfig::default(),
+            shortcuts,
+            permissions: PermissionsConfig::default(),
+            loaded_from_disk: false,
+        }
+    }
+}
+
+impl FerrumConfig {
+    pub fn load() -> Self {
+        let config_path = Path::new("ferrum.config.json");
+        if !config_path.exists() {
+            println!("[Config] ferrum.config.json not found, using default configuration.");
+            return Self::default();
+        }
+
+        match fs::read_to_string(config_path) {
+            Ok(content) => match serde_json::from_str::<Self>(&content) {
+                Ok(mut config) => {
+                    println!("[Config] Loaded successfully from ferrum.config.json.");
+                    config.loaded_from_disk = true;
+                    config
+                }
+                Err(err) => {
+                    eprintln!("[Config] Error parsing ferrum.config.json: {:?}. Using defaults.", err);
+                    Self::default()
+                }
+            },
+            Err(err) => {
+                eprintln!("[Config] Error reading ferrum.config.json: {:?}. Using defaults.", err);
+                Self::default()
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_default_config() {
+        let config = FerrumConfig::default();
+        assert_eq!(config.app.name, "Ferrumite App");
+        assert_eq!(config.window.title, "Ferrumite App");
+        assert_eq!(config.window.width, 800.0);
+        assert!(config.window.resizable);
+        assert!(config.window.visible);
+        assert!(!config.loaded_from_disk);
+    }
+
+    #[test]
+    fn test_json_parsing() {
+        let json_data = r#"{
+            "app": {
+                "name": "Custom App",
+                "version": "1.2.3"
+            },
+            "window": {
+                "title": "Custom Window",
+                "width": 1280.0,
+                "height": 720.0,
+                "resizable": false,
+                "visible": false,
+                "decorations": false,
+                "transparent": true,
+                "fullscreen": true
+            },
+            "shortcuts": {
+                "F5": "Reload"
+            },
+            "permissions": {
+                "allow_fs": ["/tmp"],
+                "allow_network": []
+            }
+        }"#;
+
+        let config: FerrumConfig = serde_json::from_str(json_data).unwrap();
+        assert_eq!(config.app.name, "Custom App");
+        assert_eq!(config.app.version, "1.2.3");
+        assert_eq!(config.window.title, "Custom Window");
+        assert_eq!(config.window.width, 1280.0);
+        assert_eq!(config.window.height, 720.0);
+        assert!(!config.window.resizable);
+        assert!(!config.window.visible);
+        assert!(!config.window.decorations);
+        assert!(config.window.transparent);
+        assert!(config.window.fullscreen);
+        assert_eq!(config.shortcuts.get("F5").unwrap(), "Reload");
+        assert_eq!(config.permissions.allow_fs[0], "/tmp");
+    }
+}
+

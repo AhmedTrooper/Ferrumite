@@ -41,6 +41,13 @@ impl WebViewDelegate for FerrumWebViewDelegate {
     fn notify_new_frame_ready(&self, _: WebView) {
         self.frame_ready.store(true, Ordering::Release);
         self.window.request_redraw();
+
+        // Automatically reveal the window on first frame to prevent white-flash stutters
+        if !self.window.is_visible().unwrap_or(true) {
+            self.window.set_visible(true);
+            self.window.focus_window();
+            println!("[UI Engine] First frame ready. Automatically revealing window to prevent white flash.");
+        }
     }
 
     fn show_console_message(&self, _: WebView, level: ConsoleLogLevel, message: String) {
@@ -188,6 +195,19 @@ impl AppBuilder {
                 .map_err(|e| FerrumError::BootstrapError(e.to_string()))?,
         );
 
+        let config = core.config();
+        let mut shortcut_manager = self.shortcut_manager;
+        for (pattern, action_str) in &config.shortcuts {
+            let action = match action_str.as_str() {
+                "Reload" => crate::shortcut::ShortcutAction::Reload,
+                "ToggleFullscreen" => crate::shortcut::ShortcutAction::ToggleFullscreen,
+                "ExitFullscreen" => crate::shortcut::ShortcutAction::ExitFullscreen,
+                "Close" => crate::shortcut::ShortcutAction::Close,
+                custom => crate::shortcut::ShortcutAction::Custom(custom.to_string()),
+            };
+            let _ = shortcut_manager.register(pattern, action);
+        }
+
         let router = core.router();
         for (name, handler) in self.commands {
             router.register_command(name, handler).await;
@@ -234,7 +254,7 @@ impl AppBuilder {
             window_builder: self.window_builder.unwrap_or_default(),
             html_path: self.html_path,
             preloaded_css: self.preloaded_css,
-            shortcut_manager: self.shortcut_manager,
+            shortcut_manager,
         })
     }
 }
@@ -357,11 +377,38 @@ struct AppRunner {
 impl ApplicationHandler for AppRunner {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if self.window.is_none() {
-            let attrs = self.window_builder.build_attributes();
+            let config = self.core.config();
+            
+            // Start with attributes constructed programmatically via WindowBuilder
+            let mut attrs = self.window_builder.build_attributes();
+            
+            // If the configuration file was successfully loaded from disk, override the builder attributes
+            if config.loaded_from_disk {
+                attrs = attrs
+                    .with_title(&config.window.title)
+                    .with_inner_size(winit::dpi::LogicalSize::new(config.window.width, config.window.height))
+                    .with_resizable(config.window.resizable)
+                    .with_visible(config.window.visible)
+                    .with_decorations(config.window.decorations)
+                    .with_transparent(config.window.transparent);
+                
+                if config.window.fullscreen {
+                    attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                }
+            } else {
+                // If using fallback defaults, overlay the base frame defaults (decorations, visibility)
+                attrs = attrs
+                    .with_visible(config.window.visible)
+                    .with_decorations(config.window.decorations)
+                    .with_transparent(config.window.transparent);
+            }
 
             if let Ok(w) = event_loop.create_window(attrs) {
-                w.set_visible(true);
-                w.focus_window();
+                // If config visible is true, show window instantly. Otherwise show on first frame.
+                if config.window.visible {
+                    w.set_visible(true);
+                    w.focus_window();
+                }
                 w.request_redraw();
 
                 let window_arc = Arc::new(w);

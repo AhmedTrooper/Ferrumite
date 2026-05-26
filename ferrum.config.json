@@ -1,0 +1,27 @@
+{
+  "app": {
+    "name": "Ferrumite Demo App",
+    "version": "1.0.0"
+  },
+  "window": {
+    "title": "Ferrumite Desktop",
+    "width": 1024,
+    "height": 768,
+    "resizable": true,
+    "visible": false,
+    "decorations": true,
+    "transparent": false,
+    "fullscreen": false
+  },
+  "shortcuts": {
+    "F5": "Reload",
+    "Ctrl+R": "Reload",
+    "F11": "ToggleFullscreen",
+    "Escape": "ExitFullscreen",
+    "Ctrl+W": "Close"
+  },
+  "permissions": {
+    "allow_fs": ["$APP_DATA/*"],
+    "allow_network": ["https://*"]
+  }
+}

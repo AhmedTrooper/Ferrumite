@@ -2,6 +2,8 @@
 
 pub mod enforcer;
 pub mod window;
+pub mod config;
+
 
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
