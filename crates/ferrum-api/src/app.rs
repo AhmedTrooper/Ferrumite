@@ -126,6 +126,7 @@ pub struct AppBuilder {
     helper_binary_path: Option<PathBuf>,
     html_path: Option<PathBuf>,
     commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> serde_json::Value + Send + Sync>>,
+    preloaded_css: Vec<String>,
 }
 
 impl AppBuilder {
@@ -135,6 +136,7 @@ impl AppBuilder {
             helper_binary_path: None,
             html_path: None,
             commands: HashMap::new(),
+            preloaded_css: Vec::new(),
         }
     }
 
@@ -150,6 +152,11 @@ impl AppBuilder {
 
     pub fn html_path(mut self, path: impl Into<PathBuf>) -> Self {
         self.html_path = Some(path.into());
+        self
+    }
+
+    pub fn preload_css(mut self, css: impl Into<String>) -> Self {
+        self.preloaded_css.push(css.into());
         self
     }
 
@@ -212,6 +219,7 @@ impl AppBuilder {
             event_loop: Some(event_loop),
             window_builder: self.window_builder.unwrap_or_default(),
             html_path: self.html_path,
+            preloaded_css: self.preloaded_css,
         })
     }
 }
@@ -227,6 +235,7 @@ pub struct App {
     event_loop: Option<EventLoop<()>>,
     window_builder: WindowBuilder,
     html_path: Option<PathBuf>,
+    preloaded_css: Vec<String>,
 }
 
 impl App {
@@ -302,6 +311,7 @@ impl App {
             cursor_pos: (0.0, 0.0),
             event_loop_proxy: proxy,
             frame_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            preloaded_css: self.preloaded_css,
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -321,6 +331,7 @@ struct AppRunner {
     cursor_pos: (f64, f64),
     event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
     frame_ready: Arc<AtomicBool>,
+    preloaded_css: Vec<String>,
 }
 
 impl ApplicationHandler for AppRunner {
@@ -398,6 +409,15 @@ impl ApplicationHandler for AppRunner {
                     Url::parse("about:ferrum-default-style").unwrap(),
                 ));
                 user_content_manager.add_stylesheet(user_stylesheet);
+
+                // Inject user-defined preloaded CSS
+                for (idx, css_string) in self.preloaded_css.iter().enumerate() {
+                    let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
+                        css_string.clone(),
+                        Url::parse(&format!("about:ferrum-user-style-{}", idx)).unwrap(),
+                    ));
+                    user_content_manager.add_stylesheet(user_stylesheet);
+                }
 
                 let webview = WebViewBuilder::new(&servo, rendering_context.clone())
                     .url(url)
