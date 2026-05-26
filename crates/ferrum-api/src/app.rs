@@ -127,17 +127,31 @@ pub struct AppBuilder {
     html_path: Option<PathBuf>,
     commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> serde_json::Value + Send + Sync>>,
     preloaded_css: Vec<String>,
+    shortcut_manager: crate::shortcut::ShortcutManager,
 }
 
 impl AppBuilder {
     pub fn new() -> Self {
+        let mut shortcut_manager = crate::shortcut::ShortcutManager::new();
+        // Register default shortcuts
+        let _ = shortcut_manager.register("F5", crate::shortcut::ShortcutAction::Reload);
+        let _ = shortcut_manager.register("Ctrl+R", crate::shortcut::ShortcutAction::Reload);
+        let _ = shortcut_manager.register("F11", crate::shortcut::ShortcutAction::ToggleFullscreen);
+        let _ = shortcut_manager.register("Escape", crate::shortcut::ShortcutAction::ExitFullscreen);
+
         Self {
             window_builder: None,
             helper_binary_path: None,
             html_path: None,
             commands: HashMap::new(),
             preloaded_css: Vec::new(),
+            shortcut_manager,
         }
+    }
+
+    pub fn register_shortcut(mut self, pattern: &str, action: crate::shortcut::ShortcutAction) -> Self {
+        let _ = self.shortcut_manager.register(pattern, action);
+        self
     }
 
     pub fn with_window(mut self, window_builder: WindowBuilder) -> Self {
@@ -220,6 +234,7 @@ impl AppBuilder {
             window_builder: self.window_builder.unwrap_or_default(),
             html_path: self.html_path,
             preloaded_css: self.preloaded_css,
+            shortcut_manager: self.shortcut_manager,
         })
     }
 }
@@ -236,6 +251,7 @@ pub struct App {
     window_builder: WindowBuilder,
     html_path: Option<PathBuf>,
     preloaded_css: Vec<String>,
+    shortcut_manager: crate::shortcut::ShortcutManager,
 }
 
 impl App {
@@ -312,6 +328,8 @@ impl App {
             event_loop_proxy: proxy,
             frame_ready: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             preloaded_css: self.preloaded_css,
+            shortcut_manager: self.shortcut_manager,
+            modifiers: winit::keyboard::ModifiersState::default(),
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -332,6 +350,8 @@ struct AppRunner {
     event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
     frame_ready: Arc<AtomicBool>,
     preloaded_css: Vec<String>,
+    shortcut_manager: crate::shortcut::ShortcutManager,
+    modifiers: winit::keyboard::ModifiersState,
 }
 
 impl ApplicationHandler for AppRunner {
@@ -464,6 +484,9 @@ impl ApplicationHandler for AppRunner {
         }
 
         match event {
+            WindowEvent::ModifiersChanged(modifiers) => {
+                self.modifiers = modifiers.state();
+            }
             WindowEvent::RedrawRequested => {
                 if let (Some(webview), Some(context)) = (&self.webview, &self.rendering_context) {
                     let _ = context.make_current();
@@ -567,34 +590,43 @@ impl ApplicationHandler for AppRunner {
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(ref webview) = self.webview {
                     if event.state == winit::event::ElementState::Pressed {
-                        match event.logical_key {
-                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::F5) => {
-                                println!("[App] Developer reload requested.");
-                                webview.reload();
-                                return;
-                            }
-                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::F11) => {
-                                if let Some(ref window) = self.window {
-                                    if window.fullscreen().is_some() {
-                                        window.set_fullscreen(None);
-                                        println!("[App] Exited fullscreen.");
-                                    } else {
-                                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
-                                        println!("[App] Entered fullscreen.");
+                        if let Some(action) = self.shortcut_manager.get_action(&event.logical_key, &self.modifiers) {
+                            match action {
+                                crate::shortcut::ShortcutAction::Reload => {
+                                    println!("[App] Shortcut: Developer reload requested.");
+                                    webview.reload();
+                                    return;
+                                }
+                                crate::shortcut::ShortcutAction::ToggleFullscreen => {
+                                    if let Some(ref window) = self.window {
+                                        if window.fullscreen().is_some() {
+                                            window.set_fullscreen(None);
+                                            println!("[App] Shortcut: Exited fullscreen.");
+                                        } else {
+                                            window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                            println!("[App] Shortcut: Entered fullscreen.");
+                                        }
+                                    }
+                                    return;
+                                }
+                                crate::shortcut::ShortcutAction::ExitFullscreen => {
+                                    if let Some(ref window) = self.window {
+                                        if window.fullscreen().is_some() {
+                                            window.set_fullscreen(None);
+                                            println!("[App] Shortcut: Exited fullscreen.");
+                                            return;
+                                        }
                                     }
                                 }
-                                return;
-                            }
-                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
-                                if let Some(ref window) = self.window {
-                                    if window.fullscreen().is_some() {
-                                        window.set_fullscreen(None);
-                                        println!("[App] Exited fullscreen.");
-                                    }
+                                crate::shortcut::ShortcutAction::Close => {
+                                    self.core.trigger_shutdown();
+                                    event_loop.exit();
+                                    return;
                                 }
-                                return;
+                                crate::shortcut::ShortcutAction::Custom(cmd) => {
+                                    println!("[App] Custom shortcut action triggered: {}", cmd);
+                                }
                             }
-                            _ => {}
                         }
                     }
 
