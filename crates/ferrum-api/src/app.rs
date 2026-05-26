@@ -293,6 +293,7 @@ impl ApplicationHandler for AppRunner {
                     if let Some(ref servo) = self.servo {
                         servo.spin_event_loop();
                     }
+                    context.prepare_for_rendering();
                     webview.paint();
                     context.present();
                 }
@@ -321,6 +322,7 @@ impl ApplicationHandler for AppRunner {
                     }
                     
                     // Now that layout is ready, paint exactly matches the new window size
+                    context.prepare_for_rendering();
                     webview.paint();
                     context.present();
                     if let Some(ref window) = self.window {
