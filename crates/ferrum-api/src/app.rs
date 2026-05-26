@@ -392,6 +392,38 @@ impl ApplicationHandler for AppRunner {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 if let Some(ref webview) = self.webview {
+                    if event.state == winit::event::ElementState::Pressed {
+                        match event.logical_key {
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::F5) => {
+                                println!("[App] Developer reload requested.");
+                                webview.reload();
+                                return;
+                            }
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::F11) => {
+                                if let Some(ref window) = self.window {
+                                    if window.fullscreen().is_some() {
+                                        window.set_fullscreen(None);
+                                        println!("[App] Exited fullscreen.");
+                                    } else {
+                                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                        println!("[App] Entered fullscreen.");
+                                    }
+                                }
+                                return;
+                            }
+                            winit::keyboard::Key::Named(winit::keyboard::NamedKey::Escape) => {
+                                if let Some(ref window) = self.window {
+                                    if window.fullscreen().is_some() {
+                                        window.set_fullscreen(None);
+                                        println!("[App] Exited fullscreen.");
+                                    }
+                                }
+                                return;
+                            }
+                            _ => {}
+                        }
+                    }
+
                     let key = if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
                         Key::Named(servo::NamedKey::Backspace)
                     } else if let Some(t) = event.text {
