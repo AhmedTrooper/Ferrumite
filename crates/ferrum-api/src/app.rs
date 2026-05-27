@@ -291,6 +291,7 @@ pub struct AppBuilder {
     commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value> + Send + Sync>>,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
+    registry: crate::window::WindowRegistry,
 }
 
 impl AppBuilder {
@@ -309,6 +310,7 @@ impl AppBuilder {
             commands: HashMap::new(),
             preloaded_css: Vec::new(),
             shortcut_manager,
+            registry: crate::window::WindowRegistry::new(),
         }
     }
 
@@ -416,6 +418,7 @@ impl AppBuilder {
             html_path: self.html_path,
             preloaded_css: self.preloaded_css,
             shortcut_manager,
+            registry: self.registry,
         })
     }
 }
@@ -433,11 +436,27 @@ pub struct App {
     html_path: Option<PathBuf>,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
+    registry: crate::window::WindowRegistry,
 }
 
 impl App {
     pub fn builder() -> AppBuilder {
         AppBuilder::new()
+    }
+
+    /// Exposes a reference to the centralized thread-safe window registry.
+    pub fn registry(&self) -> &crate::window::WindowRegistry {
+        &self.registry
+    }
+
+    /// Retrieves an active window reference by label.
+    pub fn get_window(&self, label: &str) -> Option<Arc<Window>> {
+        self.registry.get(label)
+    }
+
+    /// Lists the labels of all active window viewports tracking cleanly in the framework.
+    pub fn list_windows(&self) -> Vec<String> {
+        self.registry.list_labels()
     }
 
     pub fn run(mut self) -> Result<()> {
@@ -544,6 +563,7 @@ impl App {
             shortcut_manager: self.shortcut_manager,
             modifiers: winit::keyboard::ModifiersState::default(),
             exit_requested,
+            registry: self.registry.clone(),
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -567,6 +587,7 @@ struct AppRunner {
     shortcut_manager: crate::shortcut::ShortcutManager,
     modifiers: winit::keyboard::ModifiersState,
     exit_requested: Arc<AtomicBool>,
+    registry: crate::window::WindowRegistry,
 }
 
 impl AppRunner {
@@ -654,6 +675,7 @@ impl ApplicationHandler for AppRunner {
                 w.request_redraw();
 
                 let window_arc = Arc::new(w);
+                self.registry.register(self.window_builder.label.clone(), Arc::clone(&window_arc));
                 let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
                 
                 let display_handle = event_loop.display_handle().expect("Failed to get display handle");
@@ -756,6 +778,7 @@ impl ApplicationHandler for AppRunner {
     fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, _event: ()) {
         if self.exit_requested.load(Ordering::SeqCst) {
             println!("[App] Exit requested via IPC. Terminating event loop gracefully.");
+            self.registry.unregister(&self.window_builder.label);
             event_loop.exit();
             return;
         }
@@ -916,6 +939,7 @@ impl ApplicationHandler for AppRunner {
                                 }
                                 crate::shortcut::ShortcutAction::Close => {
                                     self.core.trigger_shutdown();
+                                    self.registry.unregister(&self.window_builder.label);
                                     event_loop.exit();
                                     return;
                                 }
@@ -968,6 +992,7 @@ impl ApplicationHandler for AppRunner {
             }
             WindowEvent::CloseRequested => {
                 self.core.trigger_shutdown();
+                self.registry.unregister(&self.window_builder.label);
                 event_loop.exit();
             }
             _ => {}

@@ -128,3 +128,56 @@ document.getElementById('close-btn').addEventListener('click', () => {
 1.  **Direct Main-Thread Execution**: When a console packet with the `window:` namespace is parsed, the delegator bypasses the child-process IPC router completely to prevent routing latency.
 2.  **Capability Filtering**: The payload is passed to `self.core.enforcer().verify_generic_permission(cmd)`. If the enforcer returns `false`, a rejected Promise containing a `"Permission denied"` string is returned immediately.
 3.  **Winit Invocation**: The core issues thread-safe event loop execution calls straight onto `winit::window::Window`, which seamlessly signals the platform window manager.
+
+---
+
+## 5. Rust-Side Window Registry & Custom Labeling API
+
+To allow developers to identify, track, and manipulate multiple active window viewports programmatically, Ferrumite features a thread-safe registry mapping custom string **labels** directly to their active native `winit` window instances (mimicking the window registry topologies in Tauri v2 and Electron).
+
+### A. Spawning a Window with a Custom Label
+
+Configure a unique label on the `WindowBuilder` before booting the application context (defaults to `"main"`):
+
+```rust
+use ferrum_api::app::App;
+use ferrum_api::window::WindowBuilder;
+
+#[tokio::main]
+async fn main() -> ferrum_api::error::Result<()> {
+    // 1. Configure the window builder with a custom label
+    let settings_window = WindowBuilder::new()
+        .label("settings-view")
+        .title("Settings Viewport")
+        .inner_size(600.0, 400.0);
+
+    let app = App::builder()
+        .with_window(settings_window)
+        .html_path("ui/settings.html")
+        .build()
+        .await?;
+
+    app.run()
+}
+```
+
+### B. Querying Registered Windows in Rust
+
+You can dynamically lookup any active window instance by its label using the `App` handle from command handlers or external threads:
+
+```rust
+// Retrieve a cloned thread-safe reference to the Settings window
+if let Some(window) = app.get_window("settings-view") {
+    // Directly mutate or manipulate winit Window properties in Rust:
+    window.set_resizable(true);
+}
+```
+
+### C. Listing All Active Windows
+
+To inspect or audit active window labels tracking cleanly inside the framework:
+
+```rust
+let active_labels = app.list_windows();
+println!("Currently tracking {} active windows: {:?}", active_labels.len(), active_labels);
+```
