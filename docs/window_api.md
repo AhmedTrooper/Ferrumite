@@ -204,6 +204,13 @@ When `decorations` is `true` (either explicitly passed or by default), the injec
 1. It hides any elements with `id="custom-titlebar"`.
 2. It sets `document.body.style.paddingTop = "0px"`, seamlessly adapting the page structure to fit standard native titlebar window layout styles.
 
+#### Layered Priority Resolution Matrix
+To provide optimal developer controls, the framework resolves all window options (e.g. `decorations`, `transparent`, `resizable`, `width`, `height`, `title`, `html_path`) using a 3-layered priority cascading system:
+
+1. **Priority 1 (Local dynamic JS invocation overrides)**: If an argument is explicitly specified in the `window:create` JS API call, it takes absolute precedence. This allows developers context-aware runtime control.
+2. **Priority 2 (Static `ferrum.config.json` declarations)**: If omitted from the JS API call, the engine checks if the window's matching label exists inside the `windows` array in `ferrum.config.json`.
+3. **Priority 3 (Global system defaults)**: If omitted from both the programmatic API call and the static JSON config, the engine cascades down to safe fallback framework defaults (e.g. `decorations = true`, `transparent = false`, `resizable = true`, `width = 800.0`, `height = 600.0`).
+
 ```javascript
 window.ferrum.invoke('window:create', {
     label: 'settings',

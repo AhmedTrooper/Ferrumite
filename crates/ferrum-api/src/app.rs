@@ -211,6 +211,7 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                         let enforcer = self.core.enforcer();
                         let window = Arc::clone(&self.window);
                         let event_loop_proxy = self.event_loop_proxy.clone();
+                        let core = Arc::clone(&self.core);
                         
                         let has_perm = enforcer.verify_generic_permission(&cmd);
                         
@@ -298,17 +299,42 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                 }
                                 "window:create" => {
                                     let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("child").to_string();
-                                    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Ferrumite Child").to_string();
-                                    let w = args.get("width").and_then(|v| v.as_f64()).unwrap_or(800.0);
-                                    let h = args.get("height").and_then(|v| v.as_f64()).unwrap_or(600.0);
-                                    let resizable = args.get("resizable").and_then(|v| v.as_bool()).unwrap_or(true);
-                                    let decorations = args.get("decorations")
-                                        .or_else(|| args.get("decoration"))
-                                        .and_then(|v| v.as_bool())
-                                        .unwrap_or(true); // Default native title window!
-                                    let transparent = args.get("transparent").and_then(|v| v.as_bool()).unwrap_or(false);
-                                    let fullscreen = args.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(false);
-                                    let html_path = args.get("html_path").and_then(|v| v.as_str()).unwrap_or("ui/index.html").to_string();
+                                    
+                                    // Layered Priority Resolution Matrix
+                                    let config = core.config();
+                                    let win_config_opt = config.windows.iter().find(|w| w.label == label);
+
+                                    let title = args.get("title").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                        .or_else(|| win_config_opt.map(|c| c.title.clone()))
+                                        .unwrap_or_else(|| "Ferrumite Child".to_string());
+                                        
+                                    let w = args.get("width").and_then(|v| v.as_f64())
+                                        .or_else(|| win_config_opt.map(|c| c.width))
+                                        .unwrap_or(800.0);
+                                        
+                                    let h = args.get("height").and_then(|v| v.as_f64())
+                                        .or_else(|| win_config_opt.map(|c| c.height))
+                                        .unwrap_or(600.0);
+                                        
+                                    let resizable = args.get("resizable").and_then(|v| v.as_bool())
+                                        .or_else(|| win_config_opt.map(|c| c.resizable))
+                                        .unwrap_or(true);
+                                        
+                                    let decorations = args.get("decorations").or_else(|| args.get("decoration")).and_then(|v| v.as_bool())
+                                        .or_else(|| win_config_opt.map(|c| c.decorations))
+                                        .unwrap_or(true);
+                                        
+                                    let transparent = args.get("transparent").and_then(|v| v.as_bool())
+                                        .or_else(|| win_config_opt.map(|c| c.transparent))
+                                        .unwrap_or(false);
+                                        
+                                    let fullscreen = args.get("fullscreen").and_then(|v| v.as_bool())
+                                        .or_else(|| win_config_opt.map(|c| c.fullscreen))
+                                        .unwrap_or(false);
+                                        
+                                    let html_path = args.get("html_path").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                        .or_else(|| win_config_opt.and_then(|c| c.html_path.clone()))
+                                        .unwrap_or_else(|| "ui/index.html".to_string());
 
                                     let _ = event_loop_proxy.send_event(FerrumAppEvent::SpawnWindow {
                                         label,
@@ -1053,13 +1079,13 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 let config = self.core.config();
                 let win_config_opt = config.windows.iter().find(|w| w.label == label);
 
-                let actual_decorations = win_config_opt.map(|c| c.decorations).unwrap_or(decorations);
-                let actual_transparent = win_config_opt.map(|c| c.transparent).unwrap_or(transparent);
-                let actual_fullscreen = win_config_opt.map(|c| c.fullscreen).unwrap_or(fullscreen);
-                let actual_resizable = win_config_opt.map(|c| c.resizable).unwrap_or(resizable);
-                let actual_width = win_config_opt.map(|c| c.width).unwrap_or(width);
-                let actual_height = win_config_opt.map(|c| c.height).unwrap_or(height);
-                let actual_title = win_config_opt.map(|c| c.title.clone()).unwrap_or(title);
+                let actual_decorations = decorations;
+                let actual_transparent = transparent;
+                let actual_fullscreen = fullscreen;
+                let actual_resizable = resizable;
+                let actual_width = width;
+                let actual_height = height;
+                let actual_title = title;
 
                 let mut attrs = winit::window::WindowAttributes::default()
                     .with_title(&actual_title)
