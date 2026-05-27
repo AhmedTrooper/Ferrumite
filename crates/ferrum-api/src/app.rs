@@ -85,6 +85,119 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                     let id = id.to_string();
                     let cmd = cmd.to_string();
                     let args = args.clone();
+                    
+                    if cmd.starts_with("window:") {
+                        let id = id.clone();
+                        let cmd = cmd.clone();
+                        let args = args.clone();
+                        let enforcer = self.core.enforcer();
+                        let window = Arc::clone(&self.window);
+                        let core = Arc::clone(&self.core);
+                        
+                        let has_perm = enforcer.verify_generic_permission(&cmd);
+                        
+                        tokio::spawn(async move {
+                            if !has_perm {
+                                let error_msg = format!("Permission denied: command '{}' is not authorized in ferrum.config.json rules", cmd);
+                                let error_str = serde_json::to_string(&error_msg).unwrap_or_else(|_| "null".to_string());
+                                let callback_script = format!(
+                                    "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                        window.__ferrum_callbacks['{}'].reject({}); \
+                                        delete window.__ferrum_callbacks['{}']; \
+                                    }}",
+                                    id, id, error_str, id
+                                );
+                                ferrum_core::ipc::push_js_script(callback_script);
+                                return;
+                            }
+                            
+                            let result = match cmd.as_str() {
+                                "window:drag" => {
+                                    let _ = window.drag_window();
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:minimize" => {
+                                    let val = args.get("minimized").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    window.set_minimized(val);
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:maximize" => {
+                                    let val = args.get("maximized").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    window.set_maximized(val);
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:set_decorations" => {
+                                    let val = args.get("decorations").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    window.set_decorations(val);
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:set_resizable" => {
+                                    let val = args.get("resizable").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    window.set_resizable(val);
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:set_title" => {
+                                    if let Some(title) = args.get("title").and_then(|v| v.as_str()) {
+                                        window.set_title(title);
+                                        Ok(serde_json::Value::Null)
+                                    } else {
+                                        Err("Missing 'title' argument".to_string())
+                                    }
+                                }
+                                "window:set_fullscreen" => {
+                                    let val = args.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    if val {
+                                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                    } else {
+                                        window.set_fullscreen(None);
+                                    }
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:resize" => {
+                                    let w = args.get("width").and_then(|v| v.as_f64());
+                                    let h = args.get("height").and_then(|v| v.as_f64());
+                                    if let (Some(w), Some(h)) = (w, h) {
+                                        let _ = window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+                                        Ok(serde_json::Value::Null)
+                                    } else {
+                                        Err("Missing 'width' or 'height' arguments".to_string())
+                                    }
+                                }
+                                "window:close" => {
+                                    core.trigger_shutdown();
+                                    std::process::exit(0);
+                                }
+                                _ => Err(format!("Unknown window command: {}", cmd)),
+                            };
+                            
+                            match result {
+                                Ok(val) => {
+                                    let response_str = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+                                    let callback_script = format!(
+                                        "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                            window.__ferrum_callbacks['{}'].resolve({}); \
+                                            delete window.__ferrum_callbacks['{}']; \
+                                        }}",
+                                        id, id, response_str, id
+                                    );
+                                    ferrum_core::ipc::push_js_script(callback_script);
+                                }
+                                Err(err_msg) => {
+                                    let error_str = serde_json::to_string(&err_msg).unwrap_or_else(|_| "null".to_string());
+                                    let callback_script = format!(
+                                        "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                            window.__ferrum_callbacks['{}'].reject({}); \
+                                            delete window.__ferrum_callbacks['{}']; \
+                                        }}",
+                                        id, id, error_str, id
+                                    );
+                                    ferrum_core::ipc::push_js_script(callback_script);
+                                }
+                            }
+                        });
+                        return;
+                    }
+
                     let router = self.core.router();
                     
                     let seq_id = NEXT_SEQUENCE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

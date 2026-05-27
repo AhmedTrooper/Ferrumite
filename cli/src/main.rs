@@ -106,8 +106,8 @@ serde_json = "1.0"
     "height": 768,
     "resizable": true,
     "visible": false,
-    "decorations": true,
-    "transparent": false,
+    "decorations": false,
+    "transparent": true,
     "fullscreen": false
   }},
   "shortcuts": {{
@@ -122,6 +122,18 @@ serde_json = "1.0"
       {{
         "identifier": "fs:read",
         "allow": ["$APP_DATA/*"]
+      }},
+      {{
+        "identifier": "window:drag"
+      }},
+      {{
+        "identifier": "window:minimize"
+      }},
+      {{
+        "identifier": "window:maximize"
+      }},
+      {{
+        "identifier": "window:close"
       }}
     ]
   }}
@@ -199,6 +211,8 @@ async fn main() -> ferrum_api::error::Result<()> {{
             background-image: 
                 radial-gradient(at 10% 20%, hsla(225, 80%, 40%, 0.15) 0px, transparent 50%),
                 radial-gradient(at 90% 80%, hsla(280, 80%, 45%, 0.12) 0px, transparent 50%);
+            padding-top: 32px;
+            box-sizing: border-box;
         }
 
         .container {
@@ -367,6 +381,16 @@ async fn main() -> ferrum_api::error::Result<()> {{
     </style>
 </head>
 <body>
+    <!-- Sleek Custom Glassmorphic Titlebar -->
+    <div id="custom-titlebar" style="position: absolute; top: 0; left: 0; width: 100vw; height: 32px; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(10px); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255, 255, 255, 0.05); z-index: 9999; user-select: none;">
+        <div style="font-size: 0.85rem; font-weight: 600; color: rgba(255, 255, 255, 0.65); padding-left: 16px; font-family: 'Outfit', sans-serif;">{name} App</div>
+        <div style="display: flex; gap: 8px; padding-right: 16px;">
+            <button id="tb-min" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ffbd44; cursor: pointer; padding: 0; outline: none;" title="Minimize"></button>
+            <button id="tb-max" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #00ca56; cursor: pointer; padding: 0; outline: none;" title="Maximize"></button>
+            <button id="tb-close" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ff605c; cursor: pointer; padding: 0; outline: none;" title="Close"></button>
+        </div>
+    </div>
+
     <div class="container">
         <div class="card">
             <div class="logo-container">
@@ -423,6 +447,26 @@ async fn main() -> ferrum_api::error::Result<()> {{
         window.addEventListener('ferrum-event', (e) => {
             const { event, data } = e.detail;
             console.log(`Global event intercepted: ${event}`, data);
+        });
+        // Custom Glassmorphic Titlebar Drag and Actions IPC Hooks
+        document.getElementById('custom-titlebar').addEventListener('mousedown', (e) => {
+            if (e.target.tagName !== 'BUTTON' && window.ferrum) {
+                window.ferrum.invoke('window:drag');
+            }
+        });
+
+        document.getElementById('tb-min').addEventListener('click', () => {
+            if (window.ferrum) window.ferrum.invoke('window:minimize');
+        });
+
+        document.getElementById('tb-max').addEventListener('click', () => {
+            if (window.ferrum) {
+                window.ferrum.invoke('window:maximize', { maximized: true });
+            }
+        });
+
+        document.getElementById('tb-close').addEventListener('click', () => {
+            if (window.ferrum) window.ferrum.invoke('window:close');
         });
     </script>
 </body>

@@ -205,6 +205,12 @@ impl CentralizedCapabilityEnforcer {
 
         false // Default Deny
     }
+
+    /// Checks if a generic permission identifier is explicitly authorized in rules (or if "window:all" is enabled for window commands)
+    pub fn verify_generic_permission(&self, identifier: &str) -> bool {
+        let rules = &self.config.rules;
+        rules.iter().any(|r| r.identifier == identifier || r.identifier == "window:all")
+    }
 }
 
 /// Helper function to expand wildcards like "/tmp/ferrumite/*" or "*.github.com"
@@ -373,5 +379,34 @@ mod tests {
         
         // 5. Completely unauthorized URL (Default Denied)
         assert!(!enforcer.verify_network_permission("network:fetch", "https://google.com", "GET"));
+    }
+
+    #[test]
+    fn test_generic_permission_verification() {
+        let rules = vec![
+            PermissionRule {
+                identifier: "window:drag".to_string(),
+                allow: vec![],
+                deny: vec![],
+            },
+            PermissionRule {
+                identifier: "window:all".to_string(),
+                allow: vec![],
+                deny: vec![],
+            }
+        ];
+        let config = PermissionsConfig { rules };
+        let enforcer = CentralizedCapabilityEnforcer::new(config);
+
+        // 1. Authorized simple generic command
+        assert!(enforcer.verify_generic_permission("window:drag"));
+
+        // 2. Authorized via window:all wildcard rule
+        assert!(enforcer.verify_generic_permission("window:close"));
+        assert!(enforcer.verify_generic_permission("window:minimize"));
+
+        // 3. Unauthorized since rules don't match and it's not a window operation
+        let empty_enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig::default());
+        assert!(!empty_enforcer.verify_generic_permission("window:drag"));
     }
 }

@@ -9,8 +9,8 @@
     "height": 768,
     "resizable": true,
     "visible": false,
-    "decorations": true,
-    "transparent": false,
+    "decorations": false,
+    "transparent": true,
     "fullscreen": false
   },
   "shortcuts": {
@@ -31,6 +31,18 @@
       {
         "identifier": "network:fetch",
         "allow": ["https://*.github.com", {"url": "https://api.ferrumite.dev", "methods": ["GET", "POST"]}]
+      },
+      {
+        "identifier": "window:drag"
+      },
+      {
+        "identifier": "window:minimize"
+      },
+      {
+        "identifier": "window:maximize"
+      },
+      {
+        "identifier": "window:close"
       }
     ]
   }

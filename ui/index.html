@@ -1,314 +1,1209 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
     <head>
         <meta charset="UTF-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-        <title>Pure CSS Dashboard</title>
+        <title>Quantum | Premium Dashboard</title>
+        <!-- Google Fonts: Inter -->
+        <link
+            href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap"
+            rel="stylesheet"
+        />
+        <!-- FontAwesome Icons -->
+        <link
+            rel="stylesheet"
+            href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css"
+        />
+        <!-- Chart.js -->
+        <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
         <style>
-            /* === CSS VARIABLES === */
+            /* ==========================================================================
+           CSS Variables & Theming
+           ========================================================================== */
             :root {
-                --primary: #4361ee;
-                --primary-hover: #3a53cc;
-                --sidebar-bg: #1e293b;
-                --sidebar-hover: #334155;
-                --bg-color: #f8fafc;
-                --text-main: #334155;
-                --text-light: #94a3b8;
-                --card-bg: #ffffff;
+                /* Light Theme Colors */
+                --bg-base: #f1f5f9;
+                --bg-surface: #ffffff;
+                --bg-surface-hover: #f8fafc;
+                --text-primary: #0f172a;
+                --text-secondary: #64748b;
+                --border-color: #e2e8f0;
+
+                --brand-primary: #4f46e5;
+                --brand-primary-hover: #4338ca;
+                --brand-accent: #0ea5e9;
+
+                --status-success: #10b981;
+                --status-warning: #f59e0b;
+                --status-danger: #ef4444;
+
+                --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.05);
+                --shadow-md:
+                    0 4px 6px -1px rgb(0 0 0 / 0.1),
+                    0 2px 4px -2px rgb(0 0 0 / 0.1);
+                --shadow-lg:
+                    0 10px 15px -3px rgb(0 0 0 / 0.1),
+                    0 4px 6px -4px rgb(0 0 0 / 0.1);
+
+                --glass-bg: rgba(255, 255, 255, 0.8);
             }
 
-            /* === RESET & BASE === */
+            [data-theme="dark"] {
+                /* Dark Theme Colors */
+                --bg-base: #0f172a;
+                --bg-surface: #1e293b;
+                --bg-surface-hover: #334155;
+                --text-primary: #f8fafc;
+                --text-secondary: #94a3b8;
+                --border-color: #334155;
+
+                --brand-primary: #6366f1;
+                --brand-primary-hover: #818cf8;
+                --brand-accent: #38bdf8;
+
+                --shadow-sm: 0 1px 2px 0 rgb(0 0 0 / 0.3);
+                --shadow-md: 0 4px 6px -1px rgb(0 0 0 / 0.4);
+                --shadow-lg: 0 10px 15px -3px rgb(0 0 0 / 0.5);
+
+                --glass-bg: rgba(30, 41, 59, 0.8);
+            }
+
+            /* ==========================================================================
+           Reset & Base Styles
+           ========================================================================== */
             * {
                 margin: 0;
                 padding: 0;
                 box-sizing: border-box;
-                font-family:
-                    "Segoe UI",
-                    system-ui,
-                    -apple-system,
-                    sans-serif;
-            }
-
-            /* Enables smooth scrolling for #id navigation */
-            html {
-                scroll-behavior: smooth;
+                font-family: "Inter", sans-serif;
+                transition:
+                    background-color 0.3s ease,
+                    border-color 0.3s ease;
             }
 
             body {
-                background-color: var(--bg-color);
-                color: var(--text-main);
-                overflow: hidden; /* Prevent body scroll, handle scroll in main */
-            }
-
-            /* === LAYOUT === */
-            .dashboard-container {
+                background-color: var(--bg-base);
+                color: var(--text-primary);
                 display: flex;
                 height: 100vh;
-                width: 100vw;
+                overflow: hidden;
+                padding-top: 32px;
+                box-sizing: border-box;
             }
 
-            /* === SIDEBAR === */
+            a {
+                text-decoration: none;
+                color: inherit;
+            }
+            ul {
+                list-style: none;
+            }
+            button {
+                cursor: pointer;
+                border: none;
+                outline: none;
+                background: none;
+                font-family: inherit;
+            }
+
+            /* ==========================================================================
+           Layout: Sidebar
+           ========================================================================== */
             .sidebar {
-                width: 260px;
-                background-color: var(--sidebar-bg);
-                color: white;
+                width: 280px;
+                background-color: var(--bg-surface);
+                border-right: 1px solid var(--border-color);
                 display: flex;
                 flex-direction: column;
-                flex-shrink: 0;
+                z-index: 10;
             }
 
             .sidebar-header {
-                padding: 1.5rem;
+                height: 80px;
+                display: flex;
+                align-items: center;
+                padding: 0 24px;
+                border-bottom: 1px solid var(--border-color);
                 font-size: 1.5rem;
-                font-weight: bold;
-                border-bottom: 1px solid rgba(255, 255, 255, 0.1);
-                letter-spacing: 1px;
+                font-weight: 700;
+                color: var(--brand-primary);
+                gap: 12px;
             }
 
-            .nav-links {
-                list-style: none;
-                padding: 1rem 0;
-                flex-grow: 1;
+            .sidebar-nav {
+                padding: 24px 16px;
+                flex: 1;
+                overflow-y: auto;
             }
 
-            .nav-links li a {
-                display: block;
-                padding: 1rem 1.5rem;
-                color: #cbd5e1;
-                text-decoration: none;
-                transition: all 0.3s ease;
-                border-left: 4px solid transparent;
+            .nav-label {
+                font-size: 0.75rem;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+                color: var(--text-secondary);
+                margin: 16px 0 8px 12px;
+                font-weight: 600;
             }
 
-            /* Hover Effect for Sidebar Navigation */
-            .nav-links li a:hover {
-                background-color: var(--sidebar-hover);
+            .nav-item {
+                display: flex;
+                align-items: center;
+                padding: 12px 16px;
+                border-radius: 8px;
+                color: var(--text-secondary);
+                font-weight: 500;
+                margin-bottom: 4px;
+                transition: all 0.2s ease;
+            }
+
+            .nav-item i {
+                width: 24px;
+                font-size: 1.1rem;
+            }
+
+            .nav-item:hover {
+                background-color: var(--bg-surface-hover);
+                color: var(--text-primary);
+            }
+
+            .nav-item.active {
+                background-color: var(--brand-primary);
                 color: white;
-                border-left-color: var(--primary);
-                padding-left: 2rem; /* Slide effect */
+                box-shadow: 0 4px 12px rgba(79, 70, 229, 0.3);
             }
 
-            /* === MAIN CONTENT === */
-            .main-content {
-                flex-grow: 1;
-                overflow-y: auto; /* Enables scrolling within the main area */
-                padding: 2rem;
-                position: relative;
+            /* ==========================================================================
+           Layout: Main Content & Topbar
+           ========================================================================== */
+            .main-wrapper {
+                flex: 1;
+                display: flex;
+                flex-direction: column;
+                overflow: hidden;
             }
 
-            /* Sections for Navigation Navigation */
-            .section {
-                min-height: 80vh; /* Ensures sections are tall enough to show scrolling */
-                padding-bottom: 4rem;
-                padding-top: 1rem;
+            .topbar {
+                height: 80px;
+                background-color: var(--glass-bg);
+                backdrop-filter: blur(12px);
+                border-bottom: 1px solid var(--border-color);
+                display: flex;
+                align-items: center;
+                justify-content: space-between;
+                padding: 0 32px;
+                z-index: 5;
             }
 
-            .section-header {
-                margin-bottom: 1.5rem;
+            .search-bar {
+                display: flex;
+                align-items: center;
+                background-color: var(--bg-base);
+                border-radius: 8px;
+                padding: 8px 16px;
+                width: 300px;
+                border: 1px solid var(--border-color);
+            }
+
+            .search-bar input {
+                border: none;
+                background: none;
+                outline: none;
+                color: var(--text-primary);
+                margin-left: 12px;
+                width: 100%;
+            }
+
+            .topbar-actions {
+                display: flex;
+                align-items: center;
+                gap: 20px;
+            }
+
+            .action-btn {
+                width: 40px;
+                height: 40px;
+                border-radius: 50%;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                color: var(--text-secondary);
+                font-size: 1.2rem;
+                transition: all 0.2s;
+                border: 1px solid transparent;
+            }
+
+            .action-btn:hover {
+                background-color: var(--bg-surface);
+                color: var(--brand-primary);
+                border-color: var(--border-color);
+            }
+
+            .user-profile {
+                display: flex;
+                align-items: center;
+                gap: 12px;
+                cursor: pointer;
+                padding-left: 16px;
+                border-left: 1px solid var(--border-color);
+            }
+
+            .user-avatar {
+                width: 40px;
+                height: 40px;
+                border-radius: 50%;
+                background: linear-gradient(
+                    135deg,
+                    var(--brand-primary),
+                    var(--brand-accent)
+                );
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                color: white;
+                font-weight: bold;
+            }
+
+            /* ==========================================================================
+           Pages & Routing
+           ========================================================================== */
+            .content-area {
+                flex: 1;
+                padding: 32px;
+                overflow-y: auto;
+                scroll-behavior: smooth;
+            }
+
+            .page {
+                display: none;
+                animation: fadeIn 0.4s ease forwards;
+            }
+
+            .page.active {
+                display: block;
+            }
+
+            @keyframes fadeIn {
+                from {
+                    opacity: 0;
+                    transform: translateY(10px);
+                }
+                to {
+                    opacity: 1;
+                    transform: translateY(0);
+                }
+            }
+
+            .page-header {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                margin-bottom: 32px;
+            }
+
+            .page-title {
                 font-size: 1.8rem;
-                color: var(--text-main);
+                font-weight: 700;
             }
 
-            /* === CARDS & GRID === */
-            .grid {
+            .btn-primary {
+                background-color: var(--brand-primary);
+                color: white;
+                padding: 10px 20px;
+                border-radius: 8px;
+                font-weight: 500;
+                display: flex;
+                align-items: center;
+                gap: 8px;
+                transition: all 0.2s;
+                box-shadow: var(--shadow-sm);
+            }
+
+            .btn-primary:hover {
+                background-color: var(--brand-primary-hover);
+                box-shadow: var(--shadow-md);
+                transform: translateY(-1px);
+            }
+
+            /* ==========================================================================
+           Dashboard Widgets & Cards
+           ========================================================================== */
+            .grid-stats {
                 display: grid;
-                grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-                gap: 1.5rem;
+                grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+                gap: 24px;
+                margin-bottom: 32px;
+            }
+
+            .stat-card {
+                background-color: var(--bg-surface);
+                padding: 24px;
+                border-radius: 16px;
+                box-shadow: var(--shadow-sm);
+                border: 1px solid var(--border-color);
+                display: flex;
+                flex-direction: column;
+                gap: 12px;
+            }
+
+            .stat-header {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                color: var(--text-secondary);
+                font-weight: 500;
+            }
+
+            .stat-icon {
+                width: 48px;
+                height: 48px;
+                border-radius: 12px;
+                display: flex;
+                align-items: center;
+                justify-content: center;
+                font-size: 1.5rem;
+            }
+
+            .icon-blue {
+                background: rgba(14, 165, 233, 0.1);
+                color: var(--brand-accent);
+            }
+            .icon-indigo {
+                background: rgba(79, 70, 229, 0.1);
+                color: var(--brand-primary);
+            }
+            .icon-green {
+                background: rgba(16, 185, 129, 0.1);
+                color: var(--status-success);
+            }
+            .icon-orange {
+                background: rgba(245, 158, 11, 0.1);
+                color: var(--status-warning);
+            }
+
+            .stat-value {
+                font-size: 2rem;
+                font-weight: 700;
+                color: var(--text-primary);
+            }
+
+            .stat-trend {
+                font-size: 0.875rem;
+                font-weight: 500;
+                display: flex;
+                align-items: center;
+                gap: 4px;
+            }
+            .trend-up {
+                color: var(--status-success);
+            }
+            .trend-down {
+                color: var(--status-danger);
+            }
+
+            /* Grid for Charts & Tables */
+            .grid-bento {
+                display: grid;
+                grid-template-columns: 2fr 1fr;
+                gap: 24px;
+                margin-bottom: 32px;
             }
 
             .card {
-                background: var(--card-bg);
-                border-radius: 12px;
-                padding: 1.5rem;
-                box-shadow:
-                    0 4px 6px -1px rgba(0, 0, 0, 0.05),
-                    0 2px 4px -1px rgba(0, 0, 0, 0.03);
-                transition:
-                    transform 0.3s ease,
-                    box-shadow 0.3s ease;
+                background-color: var(--bg-surface);
+                border-radius: 16px;
+                box-shadow: var(--shadow-sm);
+                border: 1px solid var(--border-color);
+                padding: 24px;
             }
 
-            /* Hover Effect for Cards */
-            .card:hover {
-                transform: translateY(-5px);
-                box-shadow:
-                    0 10px 15px -3px rgba(0, 0, 0, 0.1),
-                    0 4px 6px -2px rgba(0, 0, 0, 0.05);
-            }
-
-            .card h3 {
-                margin-bottom: 0.5rem;
-                color: var(--text-main);
-            }
-
-            .card p {
-                color: var(--text-light);
-                line-height: 1.5;
-            }
-
-            /* === BUTTONS === */
-            .btn {
-                display: inline-block;
-                background-color: var(--primary);
-                color: white;
-                padding: 0.75rem 1.5rem;
-                border-radius: 6px;
-                text-decoration: none;
+            .card-title {
+                font-size: 1.1rem;
                 font-weight: 600;
-                margin-top: 1rem;
-                transition:
-                    background-color 0.2s ease,
-                    transform 0.1s ease;
+                margin-bottom: 24px;
+                color: var(--text-primary);
+            }
+
+            /* ==========================================================================
+           Premium Data Table
+           ========================================================================== */
+            .table-container {
+                overflow-x: auto;
+            }
+
+            table {
+                width: 100%;
+                border-collapse: collapse;
+            }
+
+            th,
+            td {
+                padding: 16px;
+                text-align: left;
+                border-bottom: 1px solid var(--border-color);
+            }
+
+            th {
+                color: var(--text-secondary);
+                font-weight: 600;
+                font-size: 0.875rem;
+                text-transform: uppercase;
+                letter-spacing: 0.05em;
+            }
+
+            tbody tr:hover {
+                background-color: var(--bg-surface-hover);
+            }
+
+            .status-badge {
+                padding: 6px 12px;
+                border-radius: 20px;
+                font-size: 0.75rem;
+                font-weight: 600;
+            }
+
+            .badge-success {
+                background: rgba(16, 185, 129, 0.1);
+                color: var(--status-success);
+            }
+            .badge-warning {
+                background: rgba(245, 158, 11, 0.1);
+                color: var(--status-warning);
+            }
+
+            /* ==========================================================================
+           Native Dialog / Modal
+           ========================================================================== */
+            dialog {
+                margin: auto;
                 border: none;
+                border-radius: 16px;
+                background-color: var(--bg-surface);
+                color: var(--text-primary);
+                box-shadow: var(--shadow-lg);
+                width: 100%;
+                max-width: 500px;
+                padding: 0;
+            }
+
+            dialog::backdrop {
+                background: rgba(0, 0, 0, 0.5);
+                backdrop-filter: blur(4px);
+            }
+
+            .dialog-header {
+                padding: 24px;
+                border-bottom: 1px solid var(--border-color);
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+            }
+
+            .dialog-body {
+                padding: 24px;
+            }
+
+            .dialog-footer {
+                padding: 16px 24px;
+                background-color: var(--bg-surface-hover);
+                border-top: 1px solid var(--border-color);
+                display: flex;
+                justify-content: flex-end;
+                gap: 12px;
+                border-bottom-left-radius: 16px;
+                border-bottom-right-radius: 16px;
+            }
+
+            .btn-ghost {
+                background: none;
+                color: var(--text-secondary);
+                padding: 10px 20px;
+                border-radius: 8px;
+                font-weight: 500;
+                transition: background 0.2s;
+            }
+
+            .btn-ghost:hover {
+                background-color: var(--border-color);
+                color: var(--text-primary);
+            }
+
+            .form-group {
+                margin-bottom: 16px;
+            }
+            .form-group label {
+                display: block;
+                margin-bottom: 8px;
+                font-weight: 500;
+                font-size: 0.875rem;
+                color: var(--text-secondary);
+            }
+            .form-group input {
+                width: 100%;
+                padding: 10px 16px;
+                border-radius: 8px;
+                border: 1px solid var(--border-color);
+                background: var(--bg-base);
+                color: var(--text-primary);
+                outline: none;
+                transition: border 0.2s;
+            }
+            .form-group input:focus {
+                border-color: var(--brand-primary);
+            }
+
+            /* Settings Page Specifics */
+            .settings-grid {
+                display: grid;
+                gap: 24px;
+                max-width: 800px;
+            }
+            .setting-item {
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                padding: 16px 0;
+                border-bottom: 1px solid var(--border-color);
+            }
+
+            /* Toggle Switch */
+            .switch {
+                position: relative;
+                display: inline-block;
+                width: 44px;
+                height: 24px;
+            }
+            .switch input {
+                opacity: 0;
+                width: 0;
+                height: 0;
+            }
+            .slider {
+                position: absolute;
                 cursor: pointer;
-            }
-
-            .btn:hover {
-                background-color: var(--primary-hover);
-            }
-
-            .btn:active {
-                transform: scale(0.98);
-            }
-
-            /* === PURE CSS MODAL/DIALOG USING :TARGET === */
-            .modal-overlay {
-                position: fixed;
                 top: 0;
                 left: 0;
-                width: 100vw;
-                height: 100vh;
-                background: rgba(15, 23, 42, 0.7);
-                backdrop-filter: blur(4px);
-                display: flex;
-                justify-content: center;
-                align-items: center;
-                z-index: 1000;
-
-                /* Hidden by default */
-                opacity: 0;
-                visibility: hidden;
-                transition:
-                    opacity 0.3s ease,
-                    visibility 0.3s ease;
+                right: 0;
+                bottom: 0;
+                background-color: var(--border-color);
+                transition: 0.4s;
+                border-radius: 34px;
             }
-
-            .modal-content {
-                background: var(--card-bg);
-                width: 90%;
-                max-width: 500px;
-                padding: 2rem;
-                border-radius: 12px;
-                box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.25);
-                position: relative;
-
-                /* Slide down effect */
-                transform: translateY(-30px);
-                transition: transform 0.3s ease;
-            }
-
-            /* The Magic: When the URL has #myModal, apply these styles */
-            .modal-overlay:target {
-                opacity: 1;
-                visibility: visible;
-            }
-
-            .modal-overlay:target .modal-content {
-                transform: translateY(0);
-            }
-
-            .close-btn {
+            .slider:before {
                 position: absolute;
-                top: 1rem;
-                right: 1.5rem;
-                font-size: 1.5rem;
-                color: var(--text-light);
-                text-decoration: none;
-                transition: color 0.2s ease;
+                content: "";
+                height: 18px;
+                width: 18px;
+                left: 3px;
+                bottom: 3px;
+                background-color: white;
+                transition: 0.4s;
+                border-radius: 50%;
+                box-shadow: var(--shadow-sm);
             }
-
-            .close-btn:hover {
-                color: var(--text-main);
+            input:checked + .slider {
+                background-color: var(--brand-primary);
+            }
+            input:checked + .slider:before {
+                transform: translateX(20px);
             }
         </style>
     </head>
     <body>
-        <div class="dashboard-container">
-            <nav class="sidebar">
-                <div class="sidebar-header">CSS Admin</div>
-                <ul class="nav-links">
-                    <li><a href="#overview">📊 Overview</a></li>
-                    <li><a href="#analytics">📈 Analytics</a></li>
-                    <li><a href="#settings">⚙️ Settings</a></li>
-                </ul>
+        <!-- Sleek Custom Glassmorphic Titlebar -->
+        <div id="custom-titlebar" style="position: absolute; top: 0; left: 0; width: 100vw; height: 32px; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(10px); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255, 255, 255, 0.05); z-index: 9999; user-select: none;">
+            <div style="font-size: 0.85rem; font-weight: 600; color: rgba(255, 255, 255, 0.65); padding-left: 16px; font-family: system-ui;">Quantum Dashboard</div>
+            <div style="display: flex; gap: 8px; padding-right: 16px;">
+                <button id="tb-min" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ffbd44; cursor: pointer; padding: 0; outline: none;" title="Minimize"></button>
+                <button id="tb-max" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #00ca56; cursor: pointer; padding: 0; outline: none;" title="Maximize"></button>
+                <button id="tb-close" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ff605c; cursor: pointer; padding: 0; outline: none;" title="Close"></button>
+            </div>
+        </div>
+
+        <!-- Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <i class="fa-solid fa-layer-group"></i> Quantum
+            </div>
+            <nav class="sidebar-nav">
+                <div class="nav-label">Main Menu</div>
+                <a
+                    href="#dashboard"
+                    class="nav-item active"
+                    data-route="dashboard"
+                >
+                    <i class="fa-solid fa-house"></i> Overview
+                </a>
+                <a href="#analytics" class="nav-item" data-route="analytics">
+                    <i class="fa-solid fa-chart-pie"></i> Analytics
+                </a>
+                <a
+                    href="#transactions"
+                    class="nav-item"
+                    data-route="transactions"
+                >
+                    <i class="fa-solid fa-wallet"></i> Transactions
+                </a>
+
+                <div class="nav-label">System</div>
+                <a href="#settings" class="nav-item" data-route="settings">
+                    <i class="fa-solid fa-gear"></i> Settings
+                </a>
             </nav>
+        </aside>
 
-            <main class="main-content">
-                <section id="overview" class="section">
-                    <h2 class="section-header">Dashboard Overview</h2>
-                    <div class="grid">
-                        <div class="card">
-                            <h3>Total Users</h3>
-                            <p>14,234 active users this month.</p>
-                            <a href="#myModal" class="btn">View User Details</a>
+        <!-- Main Wrapper -->
+        <div class="main-wrapper">
+            <!-- Topbar -->
+            <header class="topbar">
+                <div class="search-bar">
+                    <i class="fa-solid fa-magnifying-glass text-secondary"></i>
+                    <input
+                        type="text"
+                        placeholder="Search across dashboard..."
+                    />
+                </div>
+
+                <div class="topbar-actions">
+                    <button
+                        class="action-btn"
+                        id="theme-toggle"
+                        title="Toggle Theme"
+                    >
+                        <i class="fa-solid fa-moon"></i>
+                    </button>
+                    <button class="action-btn">
+                        <i class="fa-regular fa-bell"></i>
+                    </button>
+                    <div class="user-profile">
+                        <div class="user-info" style="text-align: right">
+                            <div style="font-weight: 600; font-size: 0.875rem">
+                                Admin User
+                            </div>
+                            <div
+                                style="
+                                    font-size: 0.75rem;
+                                    color: var(--text-secondary);
+                                "
+                            >
+                                admin@quantum.dev
+                            </div>
                         </div>
-                        <div class="card">
-                            <h3>Revenue</h3>
-                            <p>$45,231.89 processed to date.</p>
+                        <div class="user-avatar">A</div>
+                    </div>
+                </div>
+            </header>
+
+            <!-- Content Area (Routing Container) -->
+            <main class="content-area">
+                <!-- ROUTE: Dashboard -->
+                <section id="dashboard" class="page active">
+                    <div class="page-header">
+                        <h1 class="page-title">Dashboard Overview</h1>
+                        <button
+                            class="btn-primary"
+                            onclick="
+                                document.getElementById('addModal').showModal()
+                            "
+                        >
+                            <i class="fa-solid fa-plus"></i> New Report
+                        </button>
+                    </div>
+
+                    <!-- Stats Grid -->
+                    <div class="grid-stats">
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span>Total Revenue</span>
+                                <div class="stat-icon icon-blue">
+                                    <i class="fa-solid fa-dollar-sign"></i>
+                                </div>
+                            </div>
+                            <div class="stat-value">$124,563.00</div>
+                            <div class="stat-trend trend-up">
+                                <i class="fa-solid fa-arrow-trend-up"></i>
+                                +14.5% from last month
+                            </div>
                         </div>
-                        <div class="card">
-                            <h3>Server Status</h3>
-                            <p>All systems operating normally.</p>
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span>Active Users</span>
+                                <div class="stat-icon icon-indigo">
+                                    <i class="fa-solid fa-users"></i>
+                                </div>
+                            </div>
+                            <div class="stat-value">14,231</div>
+                            <div class="stat-trend trend-up">
+                                <i class="fa-solid fa-arrow-trend-up"></i> +5.2%
+                                from last month
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span>New Orders</span>
+                                <div class="stat-icon icon-green">
+                                    <i class="fa-solid fa-cart-shopping"></i>
+                                </div>
+                            </div>
+                            <div class="stat-value">1,842</div>
+                            <div class="stat-trend trend-down">
+                                <i class="fa-solid fa-arrow-trend-down"></i>
+                                -1.4% from last month
+                            </div>
+                        </div>
+                        <div class="stat-card">
+                            <div class="stat-header">
+                                <span>Bounce Rate</span>
+                                <div class="stat-icon icon-orange">
+                                    <i class="fa-solid fa-wave-square"></i>
+                                </div>
+                            </div>
+                            <div class="stat-value">24.5%</div>
+                            <div class="stat-trend trend-up">
+                                <i class="fa-solid fa-arrow-trend-up"></i> +2.1%
+                                from last month
+                            </div>
                         </div>
                     </div>
-                </section>
 
-                <section id="analytics" class="section">
-                    <h2 class="section-header">Analytics Data</h2>
-                    <div class="grid">
-                        <div class="card" style="grid-column: 1 / -1">
-                            <h3>Traffic Sources</h3>
-                            <p>Detailed breakdown of incoming traffic.</p>
-                            <br />
-                            <p>
-                                <em
-                                    >(Scroll down more to see smooth scrolling
-                                    in action...)</em
-                                >
-                            </p>
-                            <br /><br /><br /><br /><br /><br /><br /><br />
+                    <!-- Bento Layout -->
+                    <div class="grid-bento">
+                        <div class="card">
+                            <h2 class="card-title">Revenue Analytics</h2>
+                            <canvas id="revenueChart" height="100"></canvas>
+                        </div>
+                        <div class="card">
+                            <h2 class="card-title">Traffic Sources</h2>
+                            <canvas id="trafficChart" height="200"></canvas>
                         </div>
                     </div>
-                </section>
 
-                <section id="settings" class="section">
-                    <h2 class="section-header">Account Settings</h2>
+                    <!-- Table Section -->
                     <div class="card">
-                        <h3>Preferences</h3>
-                        <p>Adjust your dashboard preferences here.</p>
-                        <a href="#overview" class="btn">Back to Top</a>
+                        <h2 class="card-title">Recent Transactions</h2>
+                        <div class="table-container">
+                            <table>
+                                <thead>
+                                    <tr>
+                                        <th>Transaction ID</th>
+                                        <th>Customer</th>
+                                        <th>Date</th>
+                                        <th>Amount</th>
+                                        <th>Status</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <tr>
+                                        <td>#TRX-8294</td>
+                                        <td>Emma Thompson</td>
+                                        <td>Oct 24, 2023</td>
+                                        <td>$1,240.00</td>
+                                        <td>
+                                            <span
+                                                class="status-badge badge-success"
+                                                >Completed</span
+                                            >
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>#TRX-8293</td>
+                                        <td>Michael Chen</td>
+                                        <td>Oct 24, 2023</td>
+                                        <td>$850.50</td>
+                                        <td>
+                                            <span
+                                                class="status-badge badge-warning"
+                                                >Pending</span
+                                            >
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>#TRX-8292</td>
+                                        <td>Sarah Jenkins</td>
+                                        <td>Oct 23, 2023</td>
+                                        <td>$2,100.00</td>
+                                        <td>
+                                            <span
+                                                class="status-badge badge-success"
+                                                >Completed</span
+                                            >
+                                        </td>
+                                    </tr>
+                                    <tr>
+                                        <td>#TRX-8291</td>
+                                        <td>David Rodriguez</td>
+                                        <td>Oct 23, 2023</td>
+                                        <td>$150.00</td>
+                                        <td>
+                                            <span
+                                                class="status-badge badge-success"
+                                                >Completed</span
+                                            >
+                                        </td>
+                                    </tr>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- ROUTE: Analytics -->
+                <section id="analytics" class="page">
+                    <div class="page-header">
+                        <h1 class="page-title">Advanced Analytics</h1>
+                    </div>
+                    <div
+                        class="card"
+                        style="
+                            min-height: 400px;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            flex-direction: column;
+                            color: var(--text-secondary);
+                        "
+                    >
+                        <i
+                            class="fa-solid fa-chart-line"
+                            style="
+                                font-size: 4rem;
+                                margin-bottom: 16px;
+                                color: var(--border-color);
+                            "
+                        ></i>
+                        <h2>Analytics Module Loaded</h2>
+                        <p>
+                            Hash routing verified. Chart modules can be
+                            dynamically mounted here.
+                        </p>
+                    </div>
+                </section>
+
+                <!-- ROUTE: Transactions -->
+                <section id="transactions" class="page">
+                    <div class="page-header">
+                        <h1 class="page-title">Transactions</h1>
+                    </div>
+                    <div
+                        class="card"
+                        style="
+                            min-height: 400px;
+                            display: flex;
+                            align-items: center;
+                            justify-content: center;
+                            flex-direction: column;
+                            color: var(--text-secondary);
+                        "
+                    >
+                        <i
+                            class="fa-solid fa-wallet"
+                            style="
+                                font-size: 4rem;
+                                margin-bottom: 16px;
+                                color: var(--border-color);
+                            "
+                        ></i>
+                        <h2>Ledger Module Loaded</h2>
+                    </div>
+                </section>
+
+                <!-- ROUTE: Settings -->
+                <section id="settings" class="page">
+                    <div class="page-header">
+                        <h1 class="page-title">System Settings</h1>
+                    </div>
+                    <div class="card settings-grid">
+                        <div>
+                            <h2 class="card-title">Preferences</h2>
+                            <div class="setting-item">
+                                <div>
+                                    <h3
+                                        style="
+                                            font-size: 1rem;
+                                            margin-bottom: 4px;
+                                        "
+                                    >
+                                        Email Notifications
+                                    </h3>
+                                    <p
+                                        style="
+                                            font-size: 0.875rem;
+                                            color: var(--text-secondary);
+                                        "
+                                    >
+                                        Receive daily summary emails.
+                                    </p>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" checked />
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                            <div class="setting-item">
+                                <div>
+                                    <h3
+                                        style="
+                                            font-size: 1rem;
+                                            margin-bottom: 4px;
+                                        "
+                                    >
+                                        Two-Factor Authentication
+                                    </h3>
+                                    <p
+                                        style="
+                                            font-size: 0.875rem;
+                                            color: var(--text-secondary);
+                                        "
+                                    >
+                                        Secure your account with 2FA.
+                                    </p>
+                                </div>
+                                <label class="switch">
+                                    <input type="checkbox" />
+                                    <span class="slider"></span>
+                                </label>
+                            </div>
+                        </div>
                     </div>
                 </section>
             </main>
         </div>
 
-        <div id="myModal" class="modal-overlay">
-            <div class="modal-content">
-                <a href="#_" class="close-btn">&times;</a>
-                <h2>User Details Dialog</h2>
-                <br />
-                <p>
-                    This dialog opened entirely using CSS! No JavaScript
-                    required.
-                </p>
-                <br />
-                <p>
-                    It works by styling the element when its ID matches the URL
-                    fragment (the part after the #).
-                </p>
-                <br />
-                <a href="#_" class="btn">Close Modal</a>
+        <!-- Native HTML5 Dialog (Modal) -->
+        <dialog id="addModal">
+            <div class="dialog-header">
+                <h2 style="font-size: 1.25rem">Create New Report</h2>
+                <form method="dialog">
+                    <button class="action-btn">
+                        <i class="fa-solid fa-xmark"></i>
+                    </button>
+                </form>
             </div>
-        </div>
+            <div class="dialog-body">
+                <div class="form-group">
+                    <label>Report Name</label>
+                    <input type="text" placeholder="e.g., Q3 Financials" />
+                </div>
+                <div class="form-group">
+                    <label>Target Audience</label>
+                    <input type="text" placeholder="e.g., Stakeholders" />
+                </div>
+            </div>
+            <div class="dialog-footer">
+                <form method="dialog">
+                    <button class="btn-ghost" type="submit">Cancel</button>
+                </form>
+                <button
+                    class="btn-primary"
+                    onclick="
+                        document.getElementById('addModal').close();
+                        alert('Created!');
+                    "
+                >
+                    Create Report
+                </button>
+            </div>
+        </dialog>
+
+        <script>
+            // ==========================================
+            // 1. Hash-based SPA Routing (Tauri Compatible)
+            // ==========================================
+            function handleRoute() {
+                // Get current hash, default to 'dashboard'
+                let hash = window.location.hash.substring(1) || "dashboard";
+
+                // Hide all pages
+                document.querySelectorAll(".page").forEach((page) => {
+                    page.classList.remove("active");
+                });
+
+                // Remove active state from sidebar
+                document.querySelectorAll(".nav-item").forEach((nav) => {
+                    nav.classList.remove("active");
+                });
+
+                // Show target page
+                const targetPage = document.getElementById(hash);
+                if (targetPage) {
+                    targetPage.classList.add("active");
+                } else {
+                    // Fallback if route not found
+                    document
+                        .getElementById("dashboard")
+                        .classList.add("active");
+                    hash = "dashboard";
+                }
+
+                // Highlight sidebar link
+                const targetNav = document.querySelector(
+                    `.nav-item[data-route="${hash}"]`,
+                );
+                if (targetNav) targetNav.classList.add("active");
+            }
+
+            // Listen for hash changes
+            window.addEventListener("hashchange", handleRoute);
+            // Run on initial load
+            window.addEventListener("load", handleRoute);
+
+            // ==========================================
+            // 2. Light / Dark Theme Toggling
+            // ==========================================
+            const themeToggleBtn = document.getElementById("theme-toggle");
+            const htmlElement = document.documentElement;
+
+            // Check local storage or system preference
+            const savedTheme = localStorage.getItem("theme");
+            const systemPrefersDark = window.matchMedia(
+                "(prefers-color-scheme: dark)",
+            ).matches;
+
+            if (savedTheme) {
+                htmlElement.setAttribute("data-theme", savedTheme);
+                updateThemeIcon(savedTheme);
+            } else if (systemPrefersDark) {
+                htmlElement.setAttribute("data-theme", "dark");
+                updateThemeIcon("dark");
+            }
+
+            themeToggleBtn.addEventListener("click", () => {
+                const currentTheme = htmlElement.getAttribute("data-theme");
+                const newTheme = currentTheme === "light" ? "dark" : "light";
+
+                htmlElement.setAttribute("data-theme", newTheme);
+                localStorage.setItem("theme", newTheme);
+                updateThemeIcon(newTheme);
+                updateChartsTheme(newTheme); // Update charts to match
+            });
+
+            function updateThemeIcon(theme) {
+                const icon = themeToggleBtn.querySelector("i");
+                if (theme === "dark") {
+                    icon.className = "fa-solid fa-sun";
+                } else {
+                    icon.className = "fa-solid fa-moon";
+                }
+            }
+
+            // ==========================================
+            // 3. Chart.js Initialization
+            // ==========================================
+
+            // Helper to get CSS variables for charts
+            const getCSSVar = (name) =>
+                getComputedStyle(document.documentElement)
+                    .getPropertyValue(name)
+                    .trim();
+
+            // Revenue Chart (Line)
+            const ctxRevenue = document
+                .getElementById("revenueChart")
+                .getContext("2d");
+            let revenueChart = new Chart(ctxRevenue, {
+                type: "line",
+                data: {
+                    labels: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"],
+                    datasets: [
+                        {
+                            label: "Revenue",
+                            data: [65, 78, 60, 92, 115, 105, 130],
+                            borderColor: "#4f46e5",
+                            backgroundColor: "rgba(79, 70, 229, 0.1)",
+                            borderWidth: 3,
+                            tension: 0.4,
+                            fill: true,
+                            pointBackgroundColor: "#ffffff",
+                            pointBorderColor: "#4f46e5",
+                            pointBorderWidth: 2,
+                            pointRadius: 4,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            grid: { color: getCSSVar("--border-color") },
+                            ticks: { color: getCSSVar("--text-secondary") },
+                        },
+                        x: {
+                            grid: { display: false },
+                            ticks: { color: getCSSVar("--text-secondary") },
+                        },
+                    },
+                },
+            });
+
+            // Traffic Chart (Doughnut)
+            const ctxTraffic = document
+                .getElementById("trafficChart")
+                .getContext("2d");
+            let trafficChart = new Chart(ctxTraffic, {
+                type: "doughnut",
+                data: {
+                    labels: ["Direct", "Social", "Referral"],
+                    datasets: [
+                        {
+                            data: [55, 30, 15],
+                            backgroundColor: ["#4f46e5", "#0ea5e9", "#10b981"],
+                            borderWidth: 0,
+                            hoverOffset: 4,
+                        },
+                    ],
+                },
+                options: {
+                    responsive: true,
+                    cutout: "75%",
+                    plugins: {
+                        legend: {
+                            position: "bottom",
+                            labels: {
+                                color: getCSSVar("--text-secondary"),
+                                padding: 20,
+                            },
+                        },
+                    },
+                },
+            });
+
+            // Dynamically update chart text/grid colors when theme changes
+            function updateChartsTheme(theme) {
+                const textColor = theme === "dark" ? "#94a3b8" : "#64748b"; // text-secondary
+                const gridColor = theme === "dark" ? "#334155" : "#e2e8f0"; // border-color
+
+                revenueChart.options.scales.y.grid.color = gridColor;
+                revenueChart.options.scales.y.ticks.color = textColor;
+                revenueChart.options.scales.x.ticks.color = textColor;
+                revenueChart.update();
+
+                trafficChart.options.plugins.legend.labels.color = textColor;
+                trafficChart.update();
+            }
+
+            // Custom Glassmorphic Titlebar Drag and Actions IPC Hooks
+            document.getElementById('custom-titlebar').addEventListener('mousedown', (e) => {
+                if (e.target.tagName !== 'BUTTON' && window.ferrum) {
+                    window.ferrum.invoke('window:drag');
+                }
+            });
+
+            document.getElementById('tb-min').addEventListener('click', () => {
+                if (window.ferrum) window.ferrum.invoke('window:minimize');
+            });
+
+            document.getElementById('tb-max').addEventListener('click', () => {
+                if (window.ferrum) {
+                    // Toggles maximized status on physical click
+                    window.ferrum.invoke('window:maximize', { maximized: true });
+                }
+            });
+
+            document.getElementById('tb-close').addEventListener('click', () => {
+                if (window.ferrum) window.ferrum.invoke('window:close');
+            });
+        </script>
     </body>
 </html>
