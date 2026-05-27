@@ -833,18 +833,35 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 vec![fallback]
             };
 
+            let has_splash = boot_windows.iter().any(|w| w.label == "splash");
+
             for (idx, win_config) in boot_windows.into_iter().enumerate() {
-                if !config.windows.is_empty() && !win_config.visible {
-                    println!("[UI Engine] Skipping startup window creation for '{}' because visible is false.", win_config.label);
-                    continue;
-                }
                 let label = win_config.label.clone();
+
+                // If there is a splash screen, we do NOT skip the "main" window creation
+                // even if visible is false, because it needs to preload in the background.
+                if !config.windows.is_empty() && !win_config.visible {
+                    if has_splash && label == "main" {
+                        // Don't skip! We want to preload the main window in the background.
+                    } else {
+                        println!("[UI Engine] Skipping startup window creation for '{}' because visible is false.", label);
+                        continue;
+                    }
+                }
                 
+                // If there is a splash screen, the "main" window must start hidden
+                // natively in the background, regardless of its visible flag.
+                let should_be_visible = if has_splash && label == "main" {
+                    false
+                } else {
+                    win_config.visible
+                };
+
                 let mut attrs = winit::window::WindowAttributes::default()
                     .with_title(&win_config.title)
                     .with_inner_size(winit::dpi::LogicalSize::new(win_config.width, win_config.height))
                     .with_resizable(win_config.resizable)
-                    .with_visible(win_config.visible)
+                    .with_visible(should_be_visible)
                     .with_decorations(win_config.decorations)
                     .with_transparent(win_config.transparent);
                 
@@ -853,7 +870,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 }
 
                 if let Ok(w) = event_loop.create_window(attrs) {
-                    if win_config.visible {
+                    if should_be_visible {
                         w.set_visible(true);
                         w.focus_window();
                     }
@@ -912,7 +929,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         frame_ready: Arc::clone(&self.frame_ready),
                         core: Arc::clone(&self.core),
                         event_loop_proxy: self.event_loop_proxy.clone(),
-                        visible: win_config.visible,
+                        visible: if has_splash && label == "main" { true } else { win_config.visible },
                     });
 
                     let user_content_manager = Rc::new(UserContentManager::new(servo));
