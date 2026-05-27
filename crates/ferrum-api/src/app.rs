@@ -374,6 +374,53 @@ struct AppRunner {
     modifiers: winit::keyboard::ModifiersState,
 }
 
+impl AppRunner {
+    fn hot_reload_config(&mut self) {
+        println!("[Config] Hot-reloading config from disk...");
+        let new_config = ferrum_core::host::config::FerrumConfig::load();
+        
+        if new_config.loaded_from_disk {
+            // 1. Update Winit window attributes dynamically
+            if let Some(ref window) = self.window {
+                window.set_title(&new_config.window.title);
+                window.set_resizable(new_config.window.resizable);
+                if new_config.window.fullscreen {
+                    window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                } else {
+                    window.set_fullscreen(None);
+                }
+            }
+            
+            // 2. Re-register shortcuts in ShortcutManager
+            let mut shortcut_manager = crate::shortcut::ShortcutManager::new();
+            
+            // Register default built-ins first
+            let _ = shortcut_manager.register("F5", crate::shortcut::ShortcutAction::Reload);
+            let _ = shortcut_manager.register("Ctrl+R", crate::shortcut::ShortcutAction::Reload);
+            let _ = shortcut_manager.register("F11", crate::shortcut::ShortcutAction::ToggleFullscreen);
+            let _ = shortcut_manager.register("Escape", crate::shortcut::ShortcutAction::ExitFullscreen);
+            
+            // Register new parsed shortcuts from config file
+            for (pattern, action_str) in &new_config.shortcuts {
+                let action = match action_str.as_str() {
+                    "Reload" => crate::shortcut::ShortcutAction::Reload,
+                    "ToggleFullscreen" => crate::shortcut::ShortcutAction::ToggleFullscreen,
+                    "ExitFullscreen" => crate::shortcut::ShortcutAction::ExitFullscreen,
+                    "Close" => crate::shortcut::ShortcutAction::Close,
+                    custom => crate::shortcut::ShortcutAction::Custom(custom.to_string()),
+                };
+                let _ = shortcut_manager.register(pattern, action);
+            }
+            
+            self.shortcut_manager = shortcut_manager;
+            println!("[Config] Dynamic hot-reload complete! Title, resizability, fullscreen, and keybindings updated.");
+            
+            // Trigger a toast notification in the WebView
+            ferrum_core::ipc::push_js_script("if (window.showToast) { window.showToast('Config Hot-Reloaded successfully!'); }".to_string());
+        }
+    }
+}
+
 impl ApplicationHandler for AppRunner {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if self.window.is_none() {
@@ -635,14 +682,14 @@ impl ApplicationHandler for AppRunner {
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
+                let mut should_reload = false;
                 if let Some(ref webview) = self.webview {
                     if event.state == winit::event::ElementState::Pressed {
                         if let Some(action) = self.shortcut_manager.get_action(&event.logical_key, &self.modifiers) {
                             match action {
                                 crate::shortcut::ShortcutAction::Reload => {
                                     println!("[App] Shortcut: Developer reload requested.");
-                                    webview.reload();
-                                    return;
+                                    should_reload = true;
                                 }
                                 crate::shortcut::ShortcutAction::ToggleFullscreen => {
                                     if let Some(ref window) = self.window {
@@ -686,21 +733,30 @@ impl ApplicationHandler for AppRunner {
                         }
                     }
 
-                    let key = if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
-                        Key::Named(servo::NamedKey::Backspace)
-                    } else if let Some(t) = event.text {
-                        Key::Character(t.to_string())
-                    } else {
-                        return;
-                    };
+                    if !should_reload {
+                        let key = if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
+                            Key::Named(servo::NamedKey::Backspace)
+                        } else if let Some(t) = event.text {
+                            Key::Character(t.to_string())
+                        } else {
+                            return;
+                        };
 
-                    let key_state = match event.state {
-                        winit::event::ElementState::Pressed => KeyState::Down,
-                        winit::event::ElementState::Released => KeyState::Up,
-                    };
+                        let key_state = match event.state {
+                            winit::event::ElementState::Pressed => KeyState::Down,
+                            winit::event::ElementState::Released => KeyState::Up,
+                        };
 
-                    let keyboard_event = KeyboardEvent::from_state_and_key(key_state, key);
-                    webview.notify_input_event(InputEvent::Keyboard(keyboard_event));
+                        let keyboard_event = KeyboardEvent::from_state_and_key(key_state, key);
+                        webview.notify_input_event(InputEvent::Keyboard(keyboard_event));
+                    }
+                }
+
+                if should_reload {
+                    self.hot_reload_config();
+                    if let Some(ref webview) = self.webview {
+                        webview.reload();
+                    }
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
