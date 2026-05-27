@@ -75,9 +75,14 @@ window.ferrum.invoke('window:minimize', { minimized: true });
 
 ### C. Maximize Window (`window:maximize`)
 Toggles the maximized/fullscreen restoration scaling.
-*   **Arguments**: `{ maximized: boolean }` (defaults to `true`)
+*   **Arguments** *(Optional)*: `{ maximized: boolean }`
+*   **Smart Toggling**: If no `{ maximized }` parameter is passed, the framework automatically queries the OS window state and **toggles** maximize/restore, returning the new maximized status (`true` or `false`) to the resolved Promise.
 
 ```javascript
+// Automatically toggles maximize state!
+window.ferrum.invoke('window:maximize');
+
+// Or force a specific state
 window.ferrum.invoke('window:maximize', { maximized: true });
 ```
 
@@ -89,7 +94,17 @@ Overrides the text displayed on the active taskbar indicator.
 window.ferrum.invoke('window:set_title', { title: "New Viewport Title" });
 ```
 
-### E. Resize Window Dimensions (`window:resize`)
+### E. Borderless Fullscreen (`window:set_fullscreen`)
+Toggles the window between borderless fullscreen and windowed mode.
+*   **Arguments** *(Optional)*: `{ fullscreen: boolean }`
+*   **Smart Toggling**: If no `{ fullscreen }` parameter is passed, the framework automatically queries the active state and **toggles** fullscreen, returning the new state (`true` or `false`) to the resolved Promise.
+
+```javascript
+// Automatically toggles fullscreen state!
+window.ferrum.invoke('window:set_fullscreen');
+```
+
+### F. Resize Window Dimensions (`window:resize`)
 Triggers logical layout adjustments on the host window thread.
 *   **Arguments**: `{ width: number, height: number }`
 
@@ -97,7 +112,7 @@ Triggers logical layout adjustments on the host window thread.
 window.ferrum.invoke('window:resize', { width: 1280, height: 720 });
 ```
 
-### F. Force Graceful Teardown (`window:close`)
+### G. Force Graceful Teardown (`window:close`)
 Natively signals the multi-process engine mesh to tear down background task lists and terminate the desktop application gracefully.
 
 ```javascript

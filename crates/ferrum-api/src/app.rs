@@ -122,9 +122,9 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:maximize" => {
-                                    let val = args.get("maximized").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let val = args.get("maximized").and_then(|v| v.as_bool()).unwrap_or(!window.is_maximized());
                                     window.set_maximized(val);
-                                    Ok(serde_json::Value::Null)
+                                    Ok(serde_json::json!(val))
                                 }
                                 "window:set_decorations" => {
                                     let val = args.get("decorations").and_then(|v| v.as_bool()).unwrap_or(true);
@@ -145,13 +145,13 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     }
                                 }
                                 "window:set_fullscreen" => {
-                                    let val = args.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let val = args.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(window.fullscreen().is_none());
                                     if val {
                                         window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                                     } else {
                                         window.set_fullscreen(None);
                                     }
-                                    Ok(serde_json::Value::Null)
+                                    Ok(serde_json::json!(val))
                                 }
                                 "window:resize" => {
                                     let w = args.get("width").and_then(|v| v.as_f64());

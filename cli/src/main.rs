@@ -461,7 +461,7 @@ async fn main() -> ferrum_api::error::Result<()> {{
 
         document.getElementById('tb-max').addEventListener('click', () => {
             if (window.ferrum) {
-                window.ferrum.invoke('window:maximize', { maximized: true });
+                window.ferrum.invoke('window:maximize');
             }
         });
 
