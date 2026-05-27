@@ -52,11 +52,14 @@
       {
         "identifier": "fs:read",
         "allow": ["$APP_DATA/*", "/tmp/ferrumite"],
-        "deny": [{"path": "$APP_DATA/secret.key"}]
+        "deny": [{ "path": "$APP_DATA/secret.key" }]
       },
       {
         "identifier": "network:fetch",
-        "allow": ["https://*.github.com", {"url": "https://api.ferrumite.dev", "methods": ["GET", "POST"]}]
+        "allow": [
+          "https://*.github.com",
+          { "url": "https://api.ferrumite.dev", "methods": ["GET", "POST"] }
+        ]
       },
       {
         "identifier": "window:drag"
@@ -81,6 +84,9 @@
       },
       {
         "identifier": "window:close"
+      },
+      {
+        "identifier": "window:create"
       }
     ]
   }

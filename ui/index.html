@@ -700,14 +700,30 @@
                 <section id="dashboard" class="page active">
                     <div class="page-header">
                         <h1 class="page-title">Dashboard Overview</h1>
-                        <button
-                            class="btn-primary"
-                            onclick="
-                                document.getElementById('addModal').showModal()
-                            "
-                        >
-                            <i class="fa-solid fa-plus"></i> New Report
-                        </button>
+                        <div style="display: flex; gap: 10px; align-items: center;">
+                            <button
+                                class="btn-primary"
+                                onclick="
+                                    document.getElementById('addModal').showModal()
+                                "
+                            >
+                                <i class="fa-solid fa-plus"></i> New Report
+                            </button>
+                            <button
+                                class="btn-secondary"
+                                id="btn-settings-both"
+                                style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; font-family: inherit; font-size: 0.875rem; transition: background 0.2s;"
+                            >
+                                <i class="fa-solid fa-gear"></i> Settings Window (Both Active)
+                            </button>
+                            <button
+                                class="btn-secondary"
+                                id="btn-settings-replace"
+                                style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; font-family: inherit; font-size: 0.875rem; transition: background 0.2s;"
+                            >
+                                <i class="fa-solid fa-right-from-bracket"></i> Settings Window (Replace)
+                            </button>
+                        </div>
                     </div>
 
                     <!-- Stats Grid -->
@@ -911,6 +927,13 @@
                 <section id="settings" class="page">
                     <div class="page-header">
                         <h1 class="page-title">System Settings</h1>
+                        <button
+                            class="btn-secondary"
+                            id="btn-close-settings"
+                            style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; font-family: inherit; font-size: 0.875rem; transition: background 0.2s;"
+                        >
+                            <i class="fa-solid fa-xmark"></i> Close Settings Window
+                        </button>
                     </div>
                     <div class="card settings-grid">
                         <div>
@@ -1203,6 +1226,50 @@
             document.getElementById('tb-close').addEventListener('click', () => {
                 if (window.ferrum) window.ferrum.invoke('window:close');
             });
+
+            // Spawning Settings Window (Both Active)
+            const btnBoth = document.getElementById('btn-settings-both');
+            if (btnBoth) {
+                btnBoth.addEventListener('click', () => {
+                    if (window.ferrum) {
+                        window.ferrum.invoke('window:create', {
+                            label: 'settings',
+                            title: 'System Settings',
+                            width: 800,
+                            height: 600,
+                            html_path: 'ui/index.html'
+                        });
+                    }
+                });
+            }
+
+            // Spawning Settings Window (Replace/Close Current)
+            const btnReplace = document.getElementById('btn-settings-replace');
+            if (btnReplace) {
+                btnReplace.addEventListener('click', () => {
+                    if (window.ferrum) {
+                        window.ferrum.invoke('window:create', {
+                            label: 'settings',
+                            title: 'System Settings',
+                            width: 800,
+                            height: 600,
+                            html_path: 'ui/index.html'
+                        }).then(() => {
+                            window.ferrum.invoke('window:close');
+                        });
+                    }
+                });
+            }
+
+            // Close Settings Window Button
+            const btnCloseSettings = document.getElementById('btn-close-settings');
+            if (btnCloseSettings) {
+                btnCloseSettings.addEventListener('click', () => {
+                    if (window.ferrum) {
+                        window.ferrum.invoke('window:close');
+                    }
+                });
+            }
         </script>
     </body>
 </html>
