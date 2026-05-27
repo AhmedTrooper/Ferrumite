@@ -53,10 +53,13 @@ pub struct PermissionsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FerrumConfig {
     pub app: AppConfig,
+    #[serde(default)]
     pub window: WindowConfig,
     #[serde(default)]
     pub windows: Vec<WindowConfig>,
+    #[serde(default)]
     pub shortcuts: HashMap<String, String>,
+    #[serde(default)]
     pub permissions: PermissionsConfig,
     #[serde(skip)]
     pub loaded_from_disk: bool,

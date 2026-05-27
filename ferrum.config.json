@@ -22,7 +22,7 @@
       "width": 600,
       "height": 450,
       "resizable": false,
-      "visible": true,
+      "visible": false,
       "decorations": false,
       "transparent": false,
       "fullscreen": false,
