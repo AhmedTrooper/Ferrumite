@@ -1,6 +1,5 @@
-// Inside /crates/ferrum-core/src/host/enforcer.rs
-
 use ferrum_ipc_protocol::messages::MessageHeader;
+use crate::host::config::PermissionsConfig;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -9,13 +8,16 @@ use tokio::sync::RwLock;
 pub struct CentralizedCapabilityEnforcer {
     // Maps active cryptographic plugin tokens directly to their authorized capability bitmasks
     token_permission_matrix: Arc<RwLock<HashMap<u64, u64>>>,
+    // Holds the centralized capability configuration rules loaded from ferrum.config.json
+    config: PermissionsConfig,
 }
 
 impl CentralizedCapabilityEnforcer {
     /// Instantiates a brand-new, isolated authorization coordinator.
-    pub fn new() -> Self {
+    pub fn new(config: PermissionsConfig) -> Self {
         Self {
             token_permission_matrix: Arc::new(RwLock::new(HashMap::new())),
+            config,
         }
     }
 
@@ -53,22 +55,125 @@ impl CentralizedCapabilityEnforcer {
         // 2. Execute a bitwise AND pass to confirm the exact permission bit is enabled
         (allowed_mask & required_capability_bit) == required_capability_bit
     }
+
+    /// Dynamically scrutinizes a path request against the parsed allow/deny permission rules.
+    pub fn verify_path_permission(&self, identifier: &str, target_path: &str) -> bool {
+        let rules = &self.config.rules;
+        
+        // 1. Locate the rules matching this identifier (e.g., "fs:read")
+        let rule = match rules.iter().find(|r| r.identifier == identifier) {
+            Some(r) => r,
+            None => return false, // No rule matched -> Default Deny
+        };
+
+        let target_path_normalized = expand_variables(target_path);
+
+        // 2. Check explicitly blocked boundaries first (Deny always overrides Allow)
+        for deny_scope in &rule.deny {
+            match deny_scope {
+                crate::host::config::PermissionScope::Simple(pattern) => {
+                    let pattern_normalized = expand_variables(pattern);
+                    if match_wildcard(&pattern_normalized, &target_path_normalized) {
+                        println!("[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'", target_path, pattern);
+                        return false;
+                    }
+                }
+                crate::host::config::PermissionScope::Detailed(map) => {
+                    if let Some(pattern_val) = map.get("path") {
+                        if let Some(pattern) = pattern_val.as_str() {
+                            let pattern_normalized = expand_variables(pattern);
+                            if match_wildcard(&pattern_normalized, &target_path_normalized) {
+                                println!("[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'", target_path, pattern);
+                                return false;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Check allowed boundaries
+        for allow_scope in &rule.allow {
+            match allow_scope {
+                crate::host::config::PermissionScope::Simple(pattern) => {
+                    let pattern_normalized = expand_variables(pattern);
+                    if match_wildcard(&pattern_normalized, &target_path_normalized) {
+                        return true; // Authorized!
+                    }
+                }
+                crate::host::config::PermissionScope::Detailed(map) => {
+                    if let Some(pattern_val) = map.get("path") {
+                        if let Some(pattern) = pattern_val.as_str() {
+                            let pattern_normalized = expand_variables(pattern);
+                            if match_wildcard(&pattern_normalized, &target_path_normalized) {
+                                return true; // Authorized!
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        false // Default Deny
+    }
+}
+
+/// Helper function to expand wildcards like "/tmp/ferrumite/*" or "*.github.com"
+fn match_wildcard(pattern: &str, target: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == target;
+    }
+    
+    let mut current = target;
+    for (i, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            if i == 0 {
+                continue;
+            } else if i == parts.len() - 1 {
+                return true;
+            }
+        }
+        
+        if let Some(pos) = current.find(part) {
+            if i == 0 && pos != 0 {
+                return false;
+            }
+            current = &current[pos + part.len()..];
+        } else {
+            return false;
+        }
+    }
+    current.is_empty() || pattern.ends_with('*')
+}
+
+/// Helper function to expand variables like "$APP_DATA" dynamically
+fn expand_variables(path: &str) -> String {
+    if path.contains("$APP_DATA") {
+        let app_data = std::env::var("HOME")
+            .map(|h| format!("{}/.local/share/ferrumite", h))
+            .unwrap_or_else(|_| "/tmp/ferrumite".to_string());
+        path.replace("$APP_DATA", &app_data)
+    } else {
+        path.to_string()
+    }
 }
 
 impl Default for CentralizedCapabilityEnforcer {
     fn default() -> Self {
-        Self::new()
+        Self::new(PermissionsConfig::default())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::config::{PermissionRule, PermissionScope};
     use ferrum_ipc_protocol::messages::MessageType;
 
     #[tokio::test]
     async fn test_strict_capability_authorization_matrix_filtering() {
-        let enforcer = CentralizedCapabilityEnforcer::new();
+        let enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig::default());
 
         let secure_token = 0xDEADC0DE90abcdef;
         let mock_fs_read_bit = 1 << 0;
@@ -94,7 +199,7 @@ mod tests {
             .await;
         assert!(!network_check);
 
-        // 3. Confirm that requests packing an completely fabricated or fake token fail instantly
+        // 3. Confirm that requests packing a completely fabricated or fake token fail instantly
         let bad_header = MessageHeader::new(
             MessageType::InvokeCommand,
             2,
@@ -106,5 +211,38 @@ mod tests {
             .verify_action_privilege(&bad_header, mock_fs_read_bit)
             .await;
         assert!(!forgery_check);
+    }
+
+    #[test]
+    fn test_dynamic_path_permission_verification() {
+        let rules = vec![
+            PermissionRule {
+                identifier: "fs:read".to_string(),
+                allow: vec![
+                    PermissionScope::Simple("$APP_DATA/*".to_string()),
+                    PermissionScope::Simple("/tmp/ferrumite/*".to_string()),
+                ],
+                deny: vec![
+                    PermissionScope::Simple("$APP_DATA/secret.key".to_string()),
+                ],
+            }
+        ];
+        let config = PermissionsConfig { rules };
+        let enforcer = CentralizedCapabilityEnforcer::new(config);
+
+        // 1. Authorized simple wildcard match
+        assert!(enforcer.verify_path_permission("fs:read", "/tmp/ferrumite/test.txt"));
+        
+        // 2. Unauthorized path (outside permitted rules)
+        assert!(!enforcer.verify_path_permission("fs:read", "/etc/passwd"));
+
+        // 3. Explicitly denied path (denial overrides allowed wildcard)
+        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp/ferrumite".to_string());
+        let secret_key_path = format!("{}/.local/share/ferrumite/secret.key", home);
+        assert!(!enforcer.verify_path_permission("fs:read", &secret_key_path));
+
+        // 4. Allowed path inside app data folder
+        let safe_app_data_path = format!("{}/.local/share/ferrumite/docs/index.html", home);
+        assert!(enforcer.verify_path_permission("fs:read", &safe_app_data_path));
     }
 }

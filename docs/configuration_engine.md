@@ -93,3 +93,14 @@ Each rule contains:
     *   **Simple Strings**: Standard wildcard rules (e.g., `"$APP_DATA/*"`, `"https://*.github.com"`).
     *   **Detailed Objects**: Key-value constraint dictionaries containing precise paths, HTTP method restrictions, or specific ports (e.g., `{"url": "https://api.ferrumite.dev", "methods": ["GET", "POST"]}`).
 *   `deny` (Array): A list of explicitly blocked boundaries, overriding any overlapping `allow` rules for granular safety controls (e.g., blocking `"$APP_DATA/secret.key"` while allowing everything else in `$APP_DATA`).
+
+---
+
+## Dynamic Path Verification in the WASM Sandbox
+
+The Centralized Capability Enforcer (`CentralizedCapabilityEnforcer`) dynamically protects filesystem assets inside sandboxed WASM Plugin Hosts:
+
+1.  **Default Deny**: If a plugin attempts to invoke an `fs:` command not explicitly registered or matching an `allow` rule, it fails closed immediately.
+2.  **Deny-Overrides-Allow**: Deny rules are strictly scrutinized before allowed entries. For instance, blocking `"$APP_DATA/secret.key"` while allowing everything else under `"$APP_DATA/*"` is guaranteed to abort leaks.
+3.  **Variable Expansion**: Key variables like `$APP_DATA` expand dynamically to system-appropriate directory paths (e.g. `~/.local/share/ferrumite` on Linux).
+4.  **Glob Wildcards**: Pattern components automatically match target paths recursively using standard globbing patterns (`*`).

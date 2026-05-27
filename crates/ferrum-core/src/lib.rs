@@ -25,10 +25,10 @@ impl FerrumEngineCore {
     /// Bootstraps the complete multi-process asynchronous engine architecture.
     pub fn bootstrap() -> Result<Self, Box<dyn std::error::Error>> {
         let router = Arc::new(FerrumIpcRouter::new());
-        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new());
+        let config = Arc::new(crate::host::config::FerrumConfig::load());
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(config.permissions.clone()));
         let host_manager = FerrumHostManager::new(Arc::clone(&router), Arc::clone(&enforcer));
         let shutdown_notifier = Arc::new(Notify::new());
-        let config = Arc::new(crate::host::config::FerrumConfig::load());
 
         Ok(Self {
             router,

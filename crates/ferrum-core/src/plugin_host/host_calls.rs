@@ -54,16 +54,32 @@ impl FerrumHostCallBinder {
                     return 0;
                 }
 
-                // 5. Fallback/Mock layer linking out logic checks. In your complete runtime loop,
-                // this matches required bits based on the parsed target string command parameters.
-                let required_capability_bit = 1 << 0; // Default lock check flag matrix
+                // 5. Dynamic Capability Verification (Scrutinize command and paths against config rules)
+                let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
+                if packet_bytes.len() > header_size {
+                    let payload = &packet_bytes[header_size..];
+                    if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
+                        if req.name.starts_with("fs:") {
+                            if let Some(path_val) = req.args.get("path") {
+                                if let Some(path_str) = path_val.as_str() {
+                                    let is_authorized = data.enforcer.verify_path_permission(&req.name, path_str);
+                                    if !is_authorized {
+                                        eprintln!("[Enforcer] WASM Plugin Sandbox VIOLATION: Denied access to '{}' for command '{}'", path_str, req.name);
+                                        return 0; // Fail closed!
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
-                // We verify privileges synchronously by creating a block context against the async executor
-                let is_authorized = tokio::runtime::Handle::current().block_on(async {
+                // 6. Fallback bitmask checks for registered cryptographic credentials
+                let required_capability_bit = 1 << 0; // Default lock check flag matrix
+                let is_token_authorized = tokio::runtime::Handle::current().block_on(async {
                     data.enforcer.verify_action_privilege(&header, required_capability_bit).await
                 });
 
-                if !is_authorized {
+                if !is_token_authorized {
                     return 0; // Capability violation detected -> Instant silent abort
                 }
 
