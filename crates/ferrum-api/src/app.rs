@@ -71,7 +71,69 @@ fn get_callbacks() -> &'static std::sync::Mutex<std::collections::HashMap<u32, S
     CALLBACKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+fn get_injected_js() -> String {
+    r#"(function() {
+        window.__ferrum_listeners = window.__ferrum_listeners || {};
+        window.__ferrum_binary_listeners = window.__ferrum_binary_listeners || {};
+        
+        window.ferrum = {
+            invoke: function(cmd, args) {
+                return new Promise((resolve, reject) => {
+                    const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11);
+                    window.__ferrum_callbacks = window.__ferrum_callbacks || {};
+                    window.__ferrum_callbacks[callbackId] = { resolve, reject };
+                    console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} }));
+                });
+            },
+            listen: function(event, callback) {
+                if (!window.__ferrum_listeners[event]) {
+                    window.__ferrum_listeners[event] = [];
+                }
+                window.__ferrum_listeners[event].push(callback);
+                return () => {
+                    window.__ferrum_listeners[event] = window.__ferrum_listeners[event].filter(cb => cb !== callback);
+                };
+            },
+            listen_binary: function(event, callback) {
+                if (!window.__ferrum_binary_listeners[event]) {
+                    window.__ferrum_binary_listeners[event] = [];
+                }
+                window.__ferrum_binary_listeners[event].push(callback);
+                return () => {
+                    window.__ferrum_binary_listeners[event] = window.__ferrum_binary_listeners[event].filter(cb => cb !== callback);
+                };
+            },
+            emit: function(event, payload) {
+                return window.ferrum.invoke('event:emit', { event: event, payload: payload });
+            }
+        };
+        
+        window.addEventListener('ferrum-event', function(e) {
+            const detail = e.detail || {};
+            const eventName = detail.event;
+            const data = detail.data;
+            if (window.__ferrum_listeners[eventName]) {
+                window.__ferrum_listeners[eventName].forEach(cb => {
+                    try { cb(data); } catch(err) { console.error(err); }
+                });
+            }
+        });
+        
+        window.addEventListener('ferrum-binary-event', function(e) {
+            const detail = e.detail || {};
+            const eventName = detail.event;
+            const data = detail.data;
+            if (window.__ferrum_binary_listeners[eventName]) {
+                window.__ferrum_binary_listeners[eventName].forEach(cb => {
+                    try { cb(data); } catch(err) { console.error(err); }
+                });
+            }
+        });
+    })();"#.to_string()
+}
+
 struct FerrumWebViewDelegate {
+    label: String,
     window: Arc<Window>,
     frame_ready: Arc<AtomicBool>,
     core: Arc<ferrum_core::FerrumEngineCore>,
@@ -89,6 +151,16 @@ impl WebViewDelegate for FerrumWebViewDelegate {
             self.window.set_visible(true);
             self.window.focus_window();
             println!("[UI Engine] First frame ready. Automatically revealing window to prevent white flash.");
+            
+            // Zero-boilerplate Splash Screen auto-closer:
+            // Whenever the window named "main" is revealed, automatically close the "splash" window!
+            if self.label == "main" {
+                println!("[UI Engine] Main window revealed. Automatically tearing down splash screen window...");
+                let _ = self.event_loop_proxy.send_event(FerrumAppEvent::CloseWindow {
+                    label: Some("splash".to_string()),
+                    window_id: None,
+                });
+            }
         }
     }
 
@@ -261,7 +333,28 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                     let seq_id = NEXT_SEQUENCE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     get_callbacks().lock().unwrap().insert(seq_id, id.clone());
                     
+                    let enforcer = self.core.enforcer();
+                    let has_perm = if cmd == "event:emit" {
+                        enforcer.verify_generic_permission(&cmd)
+                    } else {
+                        true
+                    };
+                    
                     tokio::spawn(async move {
+                        if !has_perm {
+                            let error_msg = format!("Permission denied: command '{}' is not authorized in ferrum.config.json rules", cmd);
+                            let error_str = serde_json::to_string(&error_msg).unwrap_or_else(|_| "null".to_string());
+                            let callback_script = format!(
+                                "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                    window.__ferrum_callbacks['{}'].reject({}); \
+                                    delete window.__ferrum_callbacks['{}']; \
+                                }}",
+                                id, id, error_str, id
+                            );
+                            ferrum_core::ipc::push_js_script(callback_script);
+                            return;
+                        }
+
                         // 1. Check local command handlers
                         if router.has_command(&cmd).await {
                             println!("[WebView Invoke] Executing local command: {}", cmd);
@@ -427,6 +520,22 @@ impl AppBuilder {
         for (name, handler) in self.commands {
             router.register_command(name, handler).await;
         }
+
+        // Register built-in framework commands
+        let router_clone = Arc::clone(&router);
+        router.register_command("event:emit".to_string(), move |args: serde_json::Value| {
+            let event_name = args.get("event").and_then(|e| e.as_str()).map(|s| s.to_string());
+            let payload = args.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+            if let Some(name) = event_name {
+                let rt = Arc::clone(&router_clone);
+                tokio::spawn(async move {
+                    let _ = rt.emit_event(name, payload).await;
+                });
+                Ok(serde_json::Value::Null)
+            } else {
+                Err(serde_json::Value::String("Missing 'event' argument".to_string()))
+            }
+        }).await;
 
         let helper_path = match self.helper_binary_path {
             Some(p) => p,
@@ -695,7 +804,11 @@ impl AppRunner {
             }
             
             self.shortcut_manager = shortcut_manager;
-            println!("[Config] Dynamic hot-reload complete! Title, resizability, fullscreen, and keybindings updated.");
+
+            // 3. Update the capability permissions rules inside the enforcer matrix dynamically
+            self.core.enforcer().update_rules(new_config.permissions.clone());
+
+            println!("[Config] Dynamic hot-reload complete! Title, resizability, fullscreen, keybindings, and permissions updated.");
             
             // Trigger a toast notification in the WebView
             ferrum_core::ipc::push_js_script("if (window.showToast) { window.showToast('Config Hot-Reloaded successfully!'); }".to_string());
@@ -794,6 +907,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         .expect("Failed to create file URL for HTML path");
 
                     let delegate = Rc::new(FerrumWebViewDelegate {
+                        label: label.clone(),
                         window: Arc::clone(&window_arc),
                         frame_ready: Arc::clone(&self.frame_ready),
                         core: Arc::clone(&self.core),
@@ -802,18 +916,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     });
 
                     let user_content_manager = Rc::new(UserContentManager::new(servo));
-                    user_content_manager.add_script(Rc::new(UserScript::from(
-                        "window.ferrum = { \
-                            invoke: function(cmd, args) { \
-                                return new Promise((resolve, reject) => { \
-                                    const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11); \
-                                    window.__ferrum_callbacks = window.__ferrum_callbacks || {}; \
-                                    window.__ferrum_callbacks[callbackId] = { resolve, reject }; \
-                                    console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} })); \
-                                }); \
-                            } \
-                        };"
-                    )));
+                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js())));
 
                     let baseline_css = "/* Native Preloaded Baseline CSS Styles */\n\
                                          .card, .grid-item { min-height: 0; min-width: 0; }".to_string();
@@ -929,6 +1032,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         .expect("Failed to create file URL for HTML path");
                     
                     let delegate = Rc::new(FerrumWebViewDelegate {
+                        label: label.clone(),
                         window: Arc::clone(&window_arc),
                         frame_ready: Arc::clone(&self.frame_ready),
                         core: Arc::clone(&self.core),
@@ -937,18 +1041,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     });
                     
                     let user_content_manager = Rc::new(UserContentManager::new(self.servo.as_ref().unwrap()));
-                    user_content_manager.add_script(Rc::new(UserScript::from(
-                        "window.ferrum = { \
-                            invoke: function(cmd, args) { \
-                                return new Promise((resolve, reject) => { \
-                                    const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11); \
-                                    window.__ferrum_callbacks = window.__ferrum_callbacks || {}; \
-                                    window.__ferrum_callbacks[callbackId] = { resolve, reject }; \
-                                    console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} })); \
-                                }); \
-                            } \
-                        };"
-                    )));
+                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js())));
                     
                     let webview = WebViewBuilder::new(self.servo.as_ref().unwrap(), rendering_context.clone())
                         .url(url)
@@ -1286,6 +1379,36 @@ mod tests {
         let handler_flat = builder.commands.get("test_flat").expect("test_flat registered");
         let res_flat = handler_flat(json!(null));
         assert_eq!(res_flat, Ok(json!("flat_val")));
+    }
+
+    #[tokio::test]
+    async fn test_event_emit_command() {
+        let router = Arc::new(ferrum_core::ipc::FerrumIpcRouter::new());
+        let router_clone = Arc::clone(&router);
+        router.register_command("event:emit".to_string(), move |args: serde_json::Value| {
+            let event_name = args.get("event").and_then(|e| e.as_str()).map(|s| s.to_string());
+            let payload = args.get("payload").cloned().unwrap_or(serde_json::Value::Null);
+            if let Some(name) = event_name {
+                let rt = Arc::clone(&router_clone);
+                tokio::spawn(async move {
+                    let _ = rt.emit_event(name, payload).await;
+                });
+                Ok(serde_json::Value::Null)
+            } else {
+                Err(serde_json::Value::String("Missing 'event' argument".to_string()))
+            }
+        }).await;
+
+        // Invoke "event:emit" command using router.invoke_command directly
+        let args = json!({
+            "event": "test-sync",
+            "payload": { "theme": "dark" }
+        });
+        
+        let result = router.invoke_command("event:emit", args).await;
+        assert!(result.is_some());
+        let res_val = result.unwrap();
+        assert!(res_val.is_ok());
     }
 }
 

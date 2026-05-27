@@ -9,7 +9,7 @@ pub struct CentralizedCapabilityEnforcer {
     // Maps active cryptographic plugin tokens directly to their authorized capability bitmasks
     token_permission_matrix: Arc<RwLock<HashMap<u64, u64>>>,
     // Holds the centralized capability configuration rules loaded from ferrum.config.json
-    config: PermissionsConfig,
+    config: std::sync::RwLock<PermissionsConfig>,
 }
 
 impl CentralizedCapabilityEnforcer {
@@ -17,7 +17,15 @@ impl CentralizedCapabilityEnforcer {
     pub fn new(config: PermissionsConfig) -> Self {
         Self {
             token_permission_matrix: Arc::new(RwLock::new(HashMap::new())),
-            config,
+            config: std::sync::RwLock::new(config),
+        }
+    }
+
+    /// Dynamically updates the active permission rules in the enforcer matrix from disk.
+    pub fn update_rules(&self, new_config: PermissionsConfig) {
+        if let Ok(mut config) = self.config.write() {
+            *config = new_config;
+            println!("[Enforcer] Dynamically updated capability permissions matrix from disk!");
         }
     }
 
@@ -58,7 +66,8 @@ impl CentralizedCapabilityEnforcer {
 
     /// Dynamically scrutinizes a path request against the parsed allow/deny permission rules.
     pub fn verify_path_permission(&self, identifier: &str, target_path: &str) -> bool {
-        let rules = &self.config.rules;
+        let config = self.config.read().unwrap();
+        let rules = &config.rules;
         
         // 1. Locate the rules matching this identifier (e.g., "fs:read")
         let rule = match rules.iter().find(|r| r.identifier == identifier) {
@@ -119,7 +128,8 @@ impl CentralizedCapabilityEnforcer {
 
     /// Dynamically scrutinizes a network fetch request against the parsed allow/deny permission rules.
     pub fn verify_network_permission(&self, identifier: &str, target_url: &str, method: &str) -> bool {
-        let rules = &self.config.rules;
+        let config = self.config.read().unwrap();
+        let rules = &config.rules;
         
         // 1. Locate the rules matching this identifier (e.g., "network:fetch")
         let rule = match rules.iter().find(|r| r.identifier == identifier) {
@@ -208,7 +218,8 @@ impl CentralizedCapabilityEnforcer {
 
     /// Checks if a generic permission identifier is explicitly authorized in rules (or if "window:all" is enabled for window commands)
     pub fn verify_generic_permission(&self, identifier: &str) -> bool {
-        let rules = &self.config.rules;
+        let config = self.config.read().unwrap();
+        let rules = &config.rules;
         rules.iter().any(|r| r.identifier == identifier || r.identifier == "window:all")
     }
 }
