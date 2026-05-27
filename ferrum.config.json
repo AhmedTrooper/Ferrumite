@@ -21,7 +21,7 @@
       "height": 768,
       "resizable": true,
       "visible": true,
-      "decorations": true,
+      "decorations": false,
       "transparent": false,
       "fullscreen": false,
       "html_path": "ui/index.html"
@@ -33,10 +33,10 @@
       "height": 450,
       "resizable": false,
       "visible": false,
-      "decorations": true,
+      "decorations": false,
       "transparent": false,
       "fullscreen": false,
-      "html_path": "ui/index.html"
+      "html_path": "ui/setting.html"
     }
   ],
   "shortcuts": {

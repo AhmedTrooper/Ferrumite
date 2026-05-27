@@ -611,12 +611,78 @@
     </head>
     <body>
         <!-- Sleek Custom Glassmorphic Titlebar -->
-        <div id="custom-titlebar" style="position: absolute; top: 0; left: 0; width: 100vw; height: 32px; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(10px); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255, 255, 255, 0.05); z-index: 9999; user-select: none;">
-            <div style="font-size: 0.85rem; font-weight: 600; color: rgba(255, 255, 255, 0.65); padding-left: 16px; font-family: system-ui;">Quantum Dashboard</div>
-            <div style="display: flex; gap: 8px; padding-right: 16px;">
-                <button id="tb-min" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ffbd44; cursor: pointer; padding: 0; outline: none;" title="Minimize"></button>
-                <button id="tb-max" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #00ca56; cursor: pointer; padding: 0; outline: none;" title="Maximize"></button>
-                <button id="tb-close" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ff605c; cursor: pointer; padding: 0; outline: none;" title="Close"></button>
+        <div
+            id="custom-titlebar"
+            style="
+                position: absolute;
+                top: 0;
+                left: 0;
+                width: 100vw;
+                height: 32px;
+                background: rgba(15, 23, 42, 0.4);
+                backdrop-filter: blur(10px);
+                display: flex;
+                justify-content: space-between;
+                align-items: center;
+                border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+                z-index: 9999;
+                user-select: none;
+            "
+        >
+            <div
+                style="
+                    font-size: 0.85rem;
+                    font-weight: 600;
+                    color: rgba(255, 255, 255, 0.65);
+                    padding-left: 16px;
+                    font-family: system-ui;
+                "
+            >
+                Quantum Dashboard
+            </div>
+            <div style="display: flex; gap: 8px; padding-right: 16px">
+                <button
+                    id="tb-min"
+                    style="
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 50%;
+                        border: none;
+                        background: #ffbd44;
+                        cursor: pointer;
+                        padding: 0;
+                        outline: none;
+                    "
+                    title="Minimize"
+                ></button>
+                <button
+                    id="tb-max"
+                    style="
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 50%;
+                        border: none;
+                        background: #00ca56;
+                        cursor: pointer;
+                        padding: 0;
+                        outline: none;
+                    "
+                    title="Maximize"
+                ></button>
+                <button
+                    id="tb-close"
+                    style="
+                        width: 14px;
+                        height: 14px;
+                        border-radius: 50%;
+                        border: none;
+                        background: #ff605c;
+                        cursor: pointer;
+                        padding: 0;
+                        outline: none;
+                    "
+                    title="Close"
+                ></button>
             </div>
         </div>
 
@@ -700,11 +766,19 @@
                 <section id="dashboard" class="page active">
                     <div class="page-header">
                         <h1 class="page-title">Dashboard Overview</h1>
-                        <div style="display: flex; gap: 10px; align-items: center;">
+                        <div
+                            style="
+                                display: flex;
+                                gap: 10px;
+                                align-items: center;
+                            "
+                        >
                             <button
                                 class="btn-primary"
                                 onclick="
-                                    document.getElementById('addModal').showModal()
+                                    document
+                                        .getElementById('addModal')
+                                        .showModal()
                                 "
                             >
                                 <i class="fa-solid fa-plus"></i> New Report
@@ -712,16 +786,46 @@
                             <button
                                 class="btn-secondary"
                                 id="btn-settings-both"
-                                style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; font-family: inherit; font-size: 0.875rem; transition: background 0.2s;"
+                                style="
+                                    background: var(--bg-card);
+                                    color: var(--text-primary);
+                                    border: 1px solid var(--border);
+                                    padding: 10px 16px;
+                                    border-radius: 8px;
+                                    cursor: pointer;
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 8px;
+                                    font-weight: 500;
+                                    font-family: inherit;
+                                    font-size: 0.875rem;
+                                    transition: background 0.2s;
+                                "
                             >
-                                <i class="fa-solid fa-gear"></i> Settings Window (Both Active)
+                                <i class="fa-solid fa-gear"></i> Settings Window
+                                (Both Active)
                             </button>
                             <button
                                 class="btn-secondary"
                                 id="btn-settings-replace"
-                                style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; font-family: inherit; font-size: 0.875rem; transition: background 0.2s;"
+                                style="
+                                    background: var(--bg-card);
+                                    color: var(--text-primary);
+                                    border: 1px solid var(--border);
+                                    padding: 10px 16px;
+                                    border-radius: 8px;
+                                    cursor: pointer;
+                                    display: flex;
+                                    align-items: center;
+                                    gap: 8px;
+                                    font-weight: 500;
+                                    font-family: inherit;
+                                    font-size: 0.875rem;
+                                    transition: background 0.2s;
+                                "
                             >
-                                <i class="fa-solid fa-right-from-bracket"></i> Settings Window (Replace)
+                                <i class="fa-solid fa-right-from-bracket"></i>
+                                Settings Window (Replace)
                             </button>
                         </div>
                     </div>
@@ -930,9 +1034,24 @@
                         <button
                             class="btn-secondary"
                             id="btn-close-settings"
-                            style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border); padding: 10px 16px; border-radius: 8px; cursor: pointer; display: flex; align-items: center; gap: 8px; font-weight: 500; font-family: inherit; font-size: 0.875rem; transition: background 0.2s;"
+                            style="
+                                background: var(--bg-card);
+                                color: var(--text-primary);
+                                border: 1px solid var(--border);
+                                padding: 10px 16px;
+                                border-radius: 8px;
+                                cursor: pointer;
+                                display: flex;
+                                align-items: center;
+                                gap: 8px;
+                                font-weight: 500;
+                                font-family: inherit;
+                                font-size: 0.875rem;
+                                transition: background 0.2s;
+                            "
                         >
-                            <i class="fa-solid fa-xmark"></i> Close Settings Window
+                            <i class="fa-solid fa-xmark"></i> Close Settings
+                            Window
                         </button>
                     </div>
                     <div class="card settings-grid">
@@ -1207,66 +1326,73 @@
             }
 
             // Custom Glassmorphic Titlebar Drag and Actions IPC Hooks
-            document.getElementById('custom-titlebar').addEventListener('mousedown', (e) => {
-                if (e.target.tagName !== 'BUTTON' && window.ferrum) {
-                    window.ferrum.invoke('window:drag');
-                }
+            document
+                .getElementById("custom-titlebar")
+                .addEventListener("mousedown", (e) => {
+                    if (e.target.tagName !== "BUTTON" && window.ferrum) {
+                        window.ferrum.invoke("window:drag");
+                    }
+                });
+
+            document.getElementById("tb-min").addEventListener("click", () => {
+                if (window.ferrum) window.ferrum.invoke("window:minimize");
             });
 
-            document.getElementById('tb-min').addEventListener('click', () => {
-                if (window.ferrum) window.ferrum.invoke('window:minimize');
-            });
-
-            document.getElementById('tb-max').addEventListener('click', () => {
+            document.getElementById("tb-max").addEventListener("click", () => {
                 if (window.ferrum) {
-                    window.ferrum.invoke('window:maximize');
+                    window.ferrum.invoke("window:maximize");
                 }
             });
 
-            document.getElementById('tb-close').addEventListener('click', () => {
-                if (window.ferrum) window.ferrum.invoke('window:close');
-            });
+            document
+                .getElementById("tb-close")
+                .addEventListener("click", () => {
+                    if (window.ferrum) window.ferrum.invoke("window:close");
+                });
 
             // Spawning Settings Window (Both Active)
-            const btnBoth = document.getElementById('btn-settings-both');
+            const btnBoth = document.getElementById("btn-settings-both");
             if (btnBoth) {
-                btnBoth.addEventListener('click', () => {
+                btnBoth.addEventListener("click", () => {
                     if (window.ferrum) {
-                        window.ferrum.invoke('window:create', {
-                            label: 'settings',
-                            title: 'System Settings',
+                        window.ferrum.invoke("window:create", {
+                            label: "settings",
+                            title: "System Settings",
                             width: 800,
                             height: 600,
-                            html_path: 'ui/index.html'
+                            html_path: "ui/setting.html",
                         });
                     }
                 });
             }
 
             // Spawning Settings Window (Replace/Close Current)
-            const btnReplace = document.getElementById('btn-settings-replace');
+            const btnReplace = document.getElementById("btn-settings-replace");
             if (btnReplace) {
-                btnReplace.addEventListener('click', () => {
+                btnReplace.addEventListener("click", () => {
                     if (window.ferrum) {
-                        window.ferrum.invoke('window:create', {
-                            label: 'settings',
-                            title: 'System Settings',
-                            width: 800,
-                            height: 600,
-                            html_path: 'ui/index.html'
-                        }).then(() => {
-                            window.ferrum.invoke('window:close');
-                        });
+                        window.ferrum
+                            .invoke("window:create", {
+                                label: "settings",
+                                title: "System Settings",
+                                width: 800,
+                                height: 600,
+                                html_path: "ui/setting_r.html",
+                            })
+                            .then(() => {
+                                window.ferrum.invoke("window:close");
+                            });
                     }
                 });
             }
 
             // Close Settings Window Button
-            const btnCloseSettings = document.getElementById('btn-close-settings');
+            const btnCloseSettings =
+                document.getElementById("btn-close-settings");
             if (btnCloseSettings) {
-                btnCloseSettings.addEventListener('click', () => {
+                btnCloseSettings.addEventListener("click", () => {
                     if (window.ferrum) {
-                        window.ferrum.invoke('window:close');
+                        window.ferrum.invoke("window:close");
                     }
                 });
             }

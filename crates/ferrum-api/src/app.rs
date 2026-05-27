@@ -76,6 +76,7 @@ struct FerrumWebViewDelegate {
     frame_ready: Arc<AtomicBool>,
     core: Arc<ferrum_core::FerrumEngineCore>,
     event_loop_proxy: winit::event_loop::EventLoopProxy<FerrumAppEvent>,
+    visible: bool,
 }
 
 impl WebViewDelegate for FerrumWebViewDelegate {
@@ -84,7 +85,7 @@ impl WebViewDelegate for FerrumWebViewDelegate {
         self.window.request_redraw();
 
         // Automatically reveal the window on first frame to prevent white-flash stutters
-        if !self.window.is_visible().unwrap_or(true) {
+        if self.visible && !self.window.is_visible().unwrap_or(true) {
             self.window.set_visible(true);
             self.window.focus_window();
             println!("[UI Engine] First frame ready. Automatically revealing window to prevent white flash.");
@@ -787,6 +788,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         frame_ready: Arc::clone(&self.frame_ready),
                         core: Arc::clone(&self.core),
                         event_loop_proxy: self.event_loop_proxy.clone(),
+                        visible: win_config.visible,
                     });
 
                     let user_content_manager = Rc::new(UserContentManager::new(servo));
@@ -868,11 +870,28 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
             FerrumAppEvent::SpawnWindow { label, title, width, height, resizable, html_path } => {
                 println!("[App] Spawning dynamic child window: '{}' (Title: '{}')", label, title);
                 
-                let attrs = winit::window::WindowAttributes::default()
-                    .with_title(&title)
-                    .with_inner_size(winit::dpi::LogicalSize::new(width, height))
-                    .with_resizable(resizable)
-                    .with_visible(true);
+                let config = self.core.config();
+                let win_config_opt = config.windows.iter().find(|w| w.label == label);
+
+                let actual_decorations = win_config_opt.map(|c| c.decorations).unwrap_or(true);
+                let actual_transparent = win_config_opt.map(|c| c.transparent).unwrap_or(false);
+                let actual_fullscreen = win_config_opt.map(|c| c.fullscreen).unwrap_or(false);
+                let actual_resizable = win_config_opt.map(|c| c.resizable).unwrap_or(resizable);
+                let actual_width = win_config_opt.map(|c| c.width).unwrap_or(width);
+                let actual_height = win_config_opt.map(|c| c.height).unwrap_or(height);
+                let actual_title = win_config_opt.map(|c| c.title.clone()).unwrap_or(title);
+
+                let mut attrs = winit::window::WindowAttributes::default()
+                    .with_title(&actual_title)
+                    .with_inner_size(winit::dpi::LogicalSize::new(actual_width, actual_height))
+                    .with_resizable(actual_resizable)
+                    .with_decorations(actual_decorations)
+                    .with_transparent(actual_transparent)
+                    .with_visible(false); // Start hidden to prevent white-flash stutters
+
+                if actual_fullscreen {
+                    attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                }
 
                 if let Ok(w) = event_loop.create_window(attrs) {
                     w.request_redraw();
@@ -904,6 +923,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         frame_ready: Arc::clone(&self.frame_ready),
                         core: Arc::clone(&self.core),
                         event_loop_proxy: self.event_loop_proxy.clone(),
+                        visible: win_config_opt.map(|c| c.visible).unwrap_or(true),
                     });
                     
                     let user_content_manager = Rc::new(UserContentManager::new(self.servo.as_ref().unwrap()));
@@ -964,6 +984,9 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
 
                     if self.window.as_ref().map(|w| w.id()) == Some(id) {
                         self.window = None;
+                        self.window_bridge = None;
+                        self.rendering_context = None;
+                        self.webview = None;
                     }
 
                     if self.webviews.is_empty() {
@@ -1184,6 +1207,9 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
 
                 if self.window.as_ref().map(|w| w.id()) == Some(window_id) {
                     self.window = None;
+                    self.window_bridge = None;
+                    self.rendering_context = None;
+                    self.webview = None;
                 }
 
                 if self.webviews.is_empty() {
