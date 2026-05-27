@@ -9,8 +9,14 @@ pub struct AppConfig {
     pub version: String,
 }
 
+fn default_label() -> String {
+    "main".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowConfig {
+    #[serde(default = "default_label")]
+    pub label: String,
     pub title: String,
     pub width: f64,
     pub height: f64,
@@ -19,6 +25,8 @@ pub struct WindowConfig {
     pub decorations: bool,
     pub transparent: bool,
     pub fullscreen: bool,
+    #[serde(default)]
+    pub html_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -47,6 +55,8 @@ pub struct PermissionsConfig {
 pub struct FerrumConfig {
     pub app: AppConfig,
     pub window: WindowConfig,
+    #[serde(default)]
+    pub windows: Vec<WindowConfig>,
     pub shortcuts: HashMap<String, String>,
     pub permissions: PermissionsConfig,
     #[serde(skip)]
@@ -65,6 +75,7 @@ impl Default for AppConfig {
 impl Default for WindowConfig {
     fn default() -> Self {
         Self {
+            label: "main".to_string(),
             title: "Ferrumite App".to_string(),
             width: 800.0,
             height: 600.0,
@@ -73,6 +84,7 @@ impl Default for WindowConfig {
             decorations: true,
             transparent: false,
             fullscreen: false,
+            html_path: None,
         }
     }
 }
@@ -96,6 +108,7 @@ impl Default for FerrumConfig {
         Self {
             app: AppConfig::default(),
             window: WindowConfig::default(),
+            windows: Vec::new(),
             shortcuts,
             permissions: PermissionsConfig::default(),
             loaded_from_disk: false,
@@ -163,6 +176,20 @@ mod tests {
                 "transparent": true,
                 "fullscreen": true
             },
+            "windows": [
+                {
+                    "label": "sub-window",
+                    "title": "Sub Window",
+                    "width": 640.0,
+                    "height": 480.0,
+                    "resizable": true,
+                    "visible": true,
+                    "decorations": true,
+                    "transparent": false,
+                    "fullscreen": false,
+                    "html_path": "ui/sub.html"
+                }
+            ],
             "shortcuts": {
                 "F5": "Reload"
             },
@@ -188,6 +215,13 @@ mod tests {
         assert!(!config.window.decorations);
         assert!(config.window.transparent);
         assert!(config.window.fullscreen);
+
+        assert_eq!(config.windows.len(), 1);
+        assert_eq!(config.windows[0].label, "sub-window");
+        assert_eq!(config.windows[0].title, "Sub Window");
+        assert_eq!(config.windows[0].width, 640.0);
+        assert_eq!(config.windows[0].html_path.as_deref(), Some("ui/sub.html"));
+
         assert_eq!(config.shortcuts.get("F5").unwrap(), "Reload");
         assert_eq!(config.permissions.rules[0].identifier, "fs:read");
         

@@ -13,6 +13,32 @@
     "transparent": true,
     "fullscreen": false
   },
+  "windows": [
+    {
+      "label": "main",
+      "title": "Ferrumite Desktop (Main)",
+      "width": 1024,
+      "height": 768,
+      "resizable": true,
+      "visible": true,
+      "decorations": true,
+      "transparent": false,
+      "fullscreen": false,
+      "html_path": "ui/index.html"
+    },
+    {
+      "label": "settings",
+      "title": "Settings",
+      "width": 600,
+      "height": 450,
+      "resizable": false,
+      "visible": false,
+      "decorations": true,
+      "transparent": false,
+      "fullscreen": false,
+      "html_path": "ui/index.html"
+    }
+  ],
   "shortcuts": {
     "F5": "Reload",
     "Ctrl+R": "Reload",

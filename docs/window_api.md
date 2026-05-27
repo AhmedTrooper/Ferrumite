@@ -29,6 +29,40 @@ To authorize specific window commands for a guest application, register the corr
 
 If a guest script attempts to execute a command that is not explicitly registered in the configuration (e.g. attempting to close the window without having the `"window:close"` identifier), the enforcer aborts the action instantly and rejects the frontend invoke Promise.
 
+### Multi-Window Array Configuration:
+Instead of a single window, developers can configure an array of initial windows to be spawned at startup under the `"windows"` key, similar to Tauri's configuration format. If this array is specified and not empty, the framework will dynamically instantiate all of them at boot. If it is omitted or empty, it will gracefully fall back to the legacy single `"window"` block:
+
+```json
+{
+  "windows": [
+    {
+      "label": "main",
+      "title": "Ferrumite Main",
+      "width": 1024,
+      "height": 768,
+      "resizable": true,
+      "visible": true,
+      "decorations": true,
+      "transparent": false,
+      "fullscreen": false,
+      "html_path": "ui/index.html"
+    },
+    {
+      "label": "settings",
+      "title": "Settings",
+      "width": 600,
+      "height": 450,
+      "resizable": false,
+      "visible": true,
+      "decorations": true,
+      "transparent": false,
+      "fullscreen": false,
+      "html_path": "ui/index.html"
+    }
+  ]
+}
+```
+
 *   **Wildcard Authorization**: To allow all window commands globally, developers can register a single `"window:all"` rule.
 
 ---
@@ -138,12 +172,71 @@ const visible = await window.ferrum.invoke('window:is_visible');
 console.log("Is active viewport visible?", visible);
 ```
 
-### J. Force Graceful Teardown (`window:close`)
-Natively signals the multi-process engine mesh to tear down background task lists and terminate the desktop application gracefully.
+### J. Close Window (`window:close`)
+Closes an active window. By default, if no arguments are passed, the calling window itself will close.
+*   **Arguments** *(Optional)*: `{ label: string }`
+*   **Application Exit**: When all active windows are closed, the engine terminates and exits gracefully.
 
 ```javascript
-document.getElementById('close-btn').addEventListener('click', () => {
-    window.ferrum.invoke('window:close');
+// Closes the current active window executing the script
+window.ferrum.invoke('window:close');
+
+// Closes another window in the background by its label
+window.ferrum.invoke('window:close', { label: 'settings' });
+```
+
+### K. Spawn Dynamic Window (`window:create`)
+Spawns a new native window viewport dynamically at runtime.
+*   **Arguments**: `{ label: string, title: string, width: number, height: number, html_path: string }`
+
+```javascript
+window.ferrum.invoke('window:create', {
+    label: 'settings',
+    title: 'Settings Dialog',
+    width: 600,
+    height: 450,
+    html_path: 'ui/index.html'
+});
+```
+
+---
+
+## 4. Multi-Window Viewport Navigation Patterns
+
+Using the dynamic create and close APIs, developers can achieve two major desktop viewport navigation flows:
+
+### Pattern A: "Both Active" Mode (Multiple viewports open concurrently)
+Spawns a secondary window (like a settings modal or dashboard view) while keeping the original window fully active in the background.
+
+```javascript
+// Click handler to open a settings pane next to the main window
+document.getElementById('open-settings-btn').addEventListener('click', () => {
+    window.ferrum.invoke('window:create', {
+        label: 'settings',
+        title: 'Settings',
+        width: 600,
+        height: 450,
+        html_path: 'ui/index.html'
+    });
+});
+```
+
+### Pattern B: "Closing Current / Replacing" Mode (Transitioning from screen to screen)
+Splits or removes the current active viewport and transitions the user to a completely fresh window view, ensuring zero residual resource overhead from the previous viewport.
+
+```javascript
+// Spawn the new screen, and upon successful creation, close the current screen
+document.getElementById('transition-btn').addEventListener('click', () => {
+    window.ferrum.invoke('window:create', {
+        label: 'dashboard',
+        title: 'User Dashboard',
+        width: 1280,
+        height: 800,
+        html_path: 'ui/index.html'
+    }).then(() => {
+        // Safe to close the current transition/loading window now
+        window.ferrum.invoke('window:close');
+    });
 });
 ```
 

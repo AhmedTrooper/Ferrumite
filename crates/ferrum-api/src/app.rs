@@ -34,6 +34,10 @@ pub enum FerrumAppEvent {
         resizable: bool,
         html_path: String,
     },
+    CloseWindow {
+        label: Option<String>,
+        window_id: Option<winit::window::WindowId>,
+    },
     Wake,
 }
 
@@ -71,7 +75,6 @@ struct FerrumWebViewDelegate {
     window: Arc<Window>,
     frame_ready: Arc<AtomicBool>,
     core: Arc<ferrum_core::FerrumEngineCore>,
-    exit_requested: Arc<AtomicBool>,
     event_loop_proxy: winit::event_loop::EventLoopProxy<FerrumAppEvent>,
 }
 
@@ -102,13 +105,8 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                     let args = args.clone();
                     
                     if cmd.starts_with("window:") {
-                        let id = id.clone();
-                        let cmd = cmd.clone();
-                        let args = args.clone();
                         let enforcer = self.core.enforcer();
                         let window = Arc::clone(&self.window);
-                        let core = Arc::clone(&self.core);
-                        let exit_requested = Arc::clone(&self.exit_requested);
                         let event_loop_proxy = self.event_loop_proxy.clone();
                         
                         let has_perm = enforcer.verify_generic_permission(&cmd);
@@ -213,9 +211,17 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:close" => {
-                                    core.trigger_shutdown();
-                                    exit_requested.store(true, Ordering::SeqCst);
-                                    let _ = event_loop_proxy.send_event(FerrumAppEvent::Wake);
+                                    let label = args.get("label").and_then(|v| v.as_str()).map(|s| s.to_string());
+                                    let window_id = if label.is_none() {
+                                        Some(window.id())
+                                    } else {
+                                        None
+                                    };
+
+                                    let _ = event_loop_proxy.send_event(FerrumAppEvent::CloseWindow {
+                                        label,
+                                        window_id,
+                                    });
                                     Ok(serde_json::Value::Null)
                                 }
                                 _ => Err(format!("Unknown window command: {}", cmd)),
@@ -630,7 +636,7 @@ struct AppRunner {
     webview: Option<WebView>,
     html_path: Option<PathBuf>,
     cursor_pos: (f64, f64),
-    event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
+    event_loop_proxy: winit::event_loop::EventLoopProxy<FerrumAppEvent>,
     frame_ready: Arc<AtomicBool>,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
@@ -690,149 +696,153 @@ impl AppRunner {
     }
 }
 
-impl ApplicationHandler for AppRunner {
+impl ApplicationHandler<FerrumAppEvent> for AppRunner {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        if self.window.is_none() {
+        if self.window.is_none() && self.webviews.is_empty() {
             let config = self.core.config();
             
-            // Start with attributes constructed programmatically via WindowBuilder
-            let mut attrs = self.window_builder.build_attributes();
-            
-            // If the configuration file was successfully loaded from disk, override the builder attributes
-            if config.loaded_from_disk {
-                attrs = attrs
-                    .with_title(&config.window.title)
-                    .with_inner_size(winit::dpi::LogicalSize::new(config.window.width, config.window.height))
-                    .with_resizable(config.window.resizable)
-                    .with_visible(config.window.visible)
-                    .with_decorations(config.window.decorations)
-                    .with_transparent(config.window.transparent);
+            // Collect window configurations to spawn at startup.
+            // If the configuration has an array of "windows" defined, we use those.
+            // Otherwise, we fallback to the legacy single "window" configuration.
+            let boot_windows = if config.loaded_from_disk && !config.windows.is_empty() {
+                config.windows.clone()
+            } else {
+                let mut fallback = config.window.clone();
+                // Ensure it has the default builder label if fallback
+                fallback.label = self.window_builder.label.clone();
+                vec![fallback]
+            };
+
+            for (idx, win_config) in boot_windows.into_iter().enumerate() {
+                let label = win_config.label.clone();
                 
-                if config.window.fullscreen {
+                let mut attrs = winit::window::WindowAttributes::default()
+                    .with_title(&win_config.title)
+                    .with_inner_size(winit::dpi::LogicalSize::new(win_config.width, win_config.height))
+                    .with_resizable(win_config.resizable)
+                    .with_visible(win_config.visible)
+                    .with_decorations(win_config.decorations)
+                    .with_transparent(win_config.transparent);
+                
+                if win_config.fullscreen {
                     attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                 }
-            } else {
-                // If using fallback defaults, overlay the base frame defaults (decorations, visibility)
-                attrs = attrs
-                    .with_visible(config.window.visible)
-                    .with_decorations(config.window.decorations)
-                    .with_transparent(config.window.transparent);
-            }
 
-            if let Ok(w) = event_loop.create_window(attrs) {
-                // If config visible is true, show window instantly. Otherwise show on first frame.
-                if config.window.visible {
-                    w.set_visible(true);
-                    w.focus_window();
-                }
-                w.request_redraw();
+                if let Ok(w) = event_loop.create_window(attrs) {
+                    if win_config.visible {
+                        w.set_visible(true);
+                        w.focus_window();
+                    }
+                    w.request_redraw();
 
-                let window_arc = Arc::new(w);
-                self.registry.register(self.window_builder.label.clone(), Arc::clone(&window_arc));
-                let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
-                
-                let display_handle = event_loop.display_handle().expect("Failed to get display handle");
-                let window_handle = window_arc.window_handle().expect("Failed to get window handle");
+                    let window_arc = Arc::new(w);
+                    let window_id = window_arc.id();
+                    
+                    self.registry.register(label.clone(), Arc::clone(&window_arc));
+                    let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
+                    
+                    let display_handle = event_loop.display_handle().expect("Failed to get display handle");
+                    let window_handle = window_arc.window_handle().expect("Failed to get window handle");
 
-                let rendering_context = Rc::new(
-                    WindowRenderingContext::new(display_handle, window_handle, window_arc.inner_size())
-                        .expect("Could not create WindowRenderingContext for window."),
-                );
+                    let rendering_context = Rc::new(
+                        WindowRenderingContext::new(display_handle, window_handle, window_arc.inner_size())
+                            .expect("Could not create WindowRenderingContext for window."),
+                    );
 
-                rendering_context.make_current().expect("Failed to make rendering context current");
+                    rendering_context.make_current().expect("Failed to make rendering context current");
 
-                let mut preferences = servo::Preferences::default();
-                preferences.layout_grid_enabled = true;
-                preferences.layout_columns_enabled = true;
-                preferences.layout_writing_mode_enabled = true;
-                preferences.layout_container_queries_enabled = true;
-                preferences.layout_css_attr_enabled = true;
-                preferences.dom_visual_viewport_enabled = true;
-                preferences.dom_adoptedstylesheet_enabled = true;
+                    // Instantiate Servo if this is the first window.
+                    if self.servo.is_none() {
+                        let mut preferences = servo::Preferences::default();
+                        preferences.layout_grid_enabled = true;
+                        preferences.layout_columns_enabled = true;
+                        preferences.layout_writing_mode_enabled = true;
+                        preferences.layout_container_queries_enabled = true;
+                        preferences.layout_css_attr_enabled = true;
+                        preferences.dom_visual_viewport_enabled = true;
+                        preferences.dom_adoptedstylesheet_enabled = true;
 
-                let waker = RenderWaker(self.event_loop_proxy.clone());
-                
-                let servo = ServoBuilder::default()
-                    .event_loop_waker(Box::new(waker))
-                    .preferences(preferences)
-                    .build();
-                servo.setup_logging();
+                        let waker = RenderWaker(self.event_loop_proxy.clone());
+                        let servo = ServoBuilder::default()
+                            .event_loop_waker(Box::new(waker))
+                            .preferences(preferences)
+                            .build();
+                        servo.setup_logging();
+                        self.servo = Some(servo);
+                    }
 
-                let html_path_buf = self.html_path.clone().unwrap_or_else(|| PathBuf::from("ui/index.html"));
-                let absolute_path = std::fs::canonicalize(&html_path_buf)
-                    .unwrap_or_else(|_| html_path_buf);
-                let url = Url::from_file_path(absolute_path)
-                    .expect("Failed to create file URL for HTML path");
+                    let servo = self.servo.as_ref().unwrap();
 
-                let delegate = Rc::new(FerrumWebViewDelegate {
-                    window: Arc::clone(&window_arc),
-                    frame_ready: Arc::clone(&self.frame_ready),
-                    core: Arc::clone(&self.core),
-                    exit_requested: Arc::clone(&self.exit_requested),
-                    event_loop_proxy: self.event_loop_proxy.clone(),
-                });
+                    // Retrieve entry HTML path
+                    let html_path_buf = win_config.html_path.as_ref().map(PathBuf::from)
+                        .unwrap_or_else(|| self.html_path.clone().unwrap_or_else(|| PathBuf::from("ui/index.html")));
+                    
+                    let absolute_path = std::fs::canonicalize(&html_path_buf)
+                        .unwrap_or_else(|_| html_path_buf);
+                    let url = Url::from_file_path(absolute_path)
+                        .expect("Failed to create file URL for HTML path");
 
-                // Preload and inject the window.ferrum.invoke API client bindings natively from Rust
-                let user_content_manager = Rc::new(UserContentManager::new(&servo));
-                user_content_manager.add_script(Rc::new(UserScript::from(
-                    "window.ferrum = { \
-                        invoke: function(cmd, args) { \
-                            return new Promise((resolve, reject) => { \
-                                const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11); \
-                                window.__ferrum_callbacks = window.__ferrum_callbacks || {}; \
-                                window.__ferrum_callbacks[callbackId] = { resolve, reject }; \
-                                console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} })); \
-                            }); \
-                        } \
-                    };"
-                )));
+                    let delegate = Rc::new(FerrumWebViewDelegate {
+                        window: Arc::clone(&window_arc),
+                        frame_ready: Arc::clone(&self.frame_ready),
+                        core: Arc::clone(&self.core),
+                        event_loop_proxy: self.event_loop_proxy.clone(),
+                    });
 
-                // Preload and inject modern baseline CSS styles natively from Rust
-                let baseline_css = "/* Native Preloaded Baseline CSS Styles */\n\
-                                     .card, .grid-item { min-height: 0; min-width: 0; }".to_string();
-                let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
-                    baseline_css,
-                    Url::parse("about:ferrum-default-style").unwrap(),
-                ));
-                user_content_manager.add_stylesheet(user_stylesheet);
+                    let user_content_manager = Rc::new(UserContentManager::new(servo));
+                    user_content_manager.add_script(Rc::new(UserScript::from(
+                        "window.ferrum = { \
+                            invoke: function(cmd, args) { \
+                                return new Promise((resolve, reject) => { \
+                                    const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11); \
+                                    window.__ferrum_callbacks = window.__ferrum_callbacks || {}; \
+                                    window.__ferrum_callbacks[callbackId] = { resolve, reject }; \
+                                    console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} })); \
+                                }); \
+                            } \
+                        };"
+                    )));
 
-                // Inject user-defined preloaded CSS
-                for (idx, css_string) in self.preloaded_css.iter().enumerate() {
+                    let baseline_css = "/* Native Preloaded Baseline CSS Styles */\n\
+                                         .card, .grid-item { min-height: 0; min-width: 0; }".to_string();
                     let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
-                        css_string.clone(),
-                        Url::parse(&format!("about:ferrum-user-style-{}", idx)).unwrap(),
+                        baseline_css,
+                        Url::parse("about:ferrum-default-style").unwrap(),
                     ));
                     user_content_manager.add_stylesheet(user_stylesheet);
+
+                    for (idx_css, css_string) in self.preloaded_css.iter().enumerate() {
+                        let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
+                            css_string.clone(),
+                            Url::parse(&format!("about:ferrum-user-style-{}", idx_css)).unwrap(),
+                        ));
+                        user_content_manager.add_stylesheet(user_stylesheet);
+                    }
+
+                    let webview = WebViewBuilder::new(servo, rendering_context.clone())
+                        .url(url)
+                        .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
+                        .delegate(delegate)
+                        .user_content_manager(user_content_manager)
+                        .build();
+
+                    webview.show();
+                    webview.resize(window_arc.inner_size());
+                    servo.spin_event_loop();
+
+                    // If this is the first (main) window, store main window properties
+                    if idx == 0 {
+                        self.window = Some(Arc::clone(&window_arc));
+                        self.window_bridge = Some(bridge.clone());
+                        self.rendering_context = Some(rendering_context.clone());
+                        self.webview = Some(webview.clone());
+                    }
+
+                    self.window_id_to_label.insert(window_id, label);
+                    self.webviews.insert(window_id, webview);
+                    self.rendering_contexts.insert(window_id, rendering_context);
+                    self.window_bridges.insert(window_id, bridge);
                 }
-
-                let webview = WebViewBuilder::new(&servo, rendering_context.clone())
-                    .url(url)
-                    .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
-                    .delegate(delegate)
-                    .user_content_manager(user_content_manager)
-                    .build();
-
-                webview.show();
-
-                let size = window_arc.inner_size();
-                webview.resize(size);
-                servo.spin_event_loop();
-
-                let window_id = window_arc.id();
-                let label = self.window_builder.label.clone();
-
-                self.window = Some(Arc::clone(&window_arc));
-                self.window_bridge = Some(bridge.clone());
-                self.rendering_context = Some(rendering_context.clone());
-                self.servo = Some(servo);
-                self.webview = Some(webview.clone());
-
-                self.window_id_to_label.insert(window_id, label);
-                self.webviews.insert(window_id, webview);
-                self.rendering_contexts.insert(window_id, rendering_context);
-                self.window_bridges.insert(window_id, bridge);
-
-                println!("[UI Engine] Direct on-screen GPU window mapped and presentation loop active.");
             }
         }
     }
@@ -893,7 +903,6 @@ impl ApplicationHandler for AppRunner {
                         window: Arc::clone(&window_arc),
                         frame_ready: Arc::clone(&self.frame_ready),
                         core: Arc::clone(&self.core),
-                        exit_requested: Arc::clone(&self.exit_requested),
                         event_loop_proxy: self.event_loop_proxy.clone(),
                     });
                     
@@ -931,6 +940,37 @@ impl ApplicationHandler for AppRunner {
                     }
                     
                     println!("[App] Dynamic child window fully spawned, mapped, and presenting active frames.");
+                }
+            }
+            FerrumAppEvent::CloseWindow { label, window_id } => {
+                let target_id = if let Some(id) = window_id {
+                    Some(id)
+                } else if let Some(ref l) = label {
+                    self.window_id_to_label.iter()
+                        .find(|(_, lbl)| *lbl == l)
+                        .map(|(id, _)| *id)
+                } else {
+                    None
+                };
+
+                if let Some(id) = target_id {
+                    println!("[App] Closing window: {:?}", id);
+                    if let Some(lbl) = self.window_id_to_label.remove(&id) {
+                        self.registry.unregister(&lbl);
+                    }
+                    self.webviews.remove(&id);
+                    self.rendering_contexts.remove(&id);
+                    self.window_bridges.remove(&id);
+
+                    if self.window.as_ref().map(|w| w.id()) == Some(id) {
+                        self.window = None;
+                    }
+
+                    if self.webviews.is_empty() {
+                        println!("[App] No active windows remaining. Exiting event loop gracefully.");
+                        self.core.trigger_shutdown();
+                        event_loop.exit();
+                    }
                 }
             }
         }
@@ -1134,11 +1174,23 @@ impl ApplicationHandler for AppRunner {
                 }
             }
             WindowEvent::CloseRequested => {
-                self.core.trigger_shutdown();
-                if let Some(label) = self.window_id_to_label.get(&window_id) {
-                    self.registry.unregister(label);
+                println!("[App] Window CloseRequested for {:?}", window_id);
+                if let Some(label) = self.window_id_to_label.remove(&window_id) {
+                    self.registry.unregister(&label);
                 }
-                event_loop.exit();
+                self.webviews.remove(&window_id);
+                self.rendering_contexts.remove(&window_id);
+                self.window_bridges.remove(&window_id);
+
+                if self.window.as_ref().map(|w| w.id()) == Some(window_id) {
+                    self.window = None;
+                }
+
+                if self.webviews.is_empty() {
+                    println!("[App] No active windows remaining. Exiting event loop.");
+                    self.core.trigger_shutdown();
+                    event_loop.exit();
+                }
             }
             _ => {}
         }
