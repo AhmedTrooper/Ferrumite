@@ -207,3 +207,10 @@ To inspect or audit active window labels tracking cleanly inside the framework:
 let active_labels = app.list_windows();
 println!("Currently tracking {} active windows: {:?}", active_labels.len(), active_labels);
 ```
+
+### D. Under the Hood: Multi-Viewport Event Routing
+
+To support multiple concurrent active windows and viewports, the `AppRunner`'s `winit` event loop dynamically routes events:
+1. **WindowId Extraction**: On every event (e.g. `RedrawRequested`, `Resized`, `CursorMoved`, `KeyboardInput`), the runner extracts the incoming winit `WindowId`.
+2. **Context Resolution**: The runner performs a lookup against its internal registry maps (`webviews`, `rendering_contexts`, `window_bridges`) to retrieve the exact `WebView` viewport and GPU context matching that window.
+3. **Targeted Dispatch**: Events are dispatched specifically to the targeted WebView, ensuring complete isolation and zero layout or input crossover between multiple open window viewports.

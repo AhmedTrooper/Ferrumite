@@ -94,6 +94,15 @@ impl WindowRegistry {
         }
     }
 
+    /// Retrieves a cloned reference to a registered window by its winit WindowId.
+    pub fn get_by_id(&self, id: &winit::window::WindowId) -> Option<Arc<Window>> {
+        if let Ok(map) = self.windows.lock() {
+            map.values().find(|w| w.id() == *id).cloned()
+        } else {
+            None
+        }
+    }
+
     /// Lists the labels of all currently registered active windows.
     pub fn list_labels(&self) -> Vec<String> {
         if let Ok(map) = self.windows.lock() {

@@ -579,6 +579,10 @@ impl App {
             modifiers: winit::keyboard::ModifiersState::default(),
             exit_requested,
             registry: self.registry.clone(),
+            window_id_to_label: HashMap::new(),
+            webviews: HashMap::new(),
+            rendering_contexts: HashMap::new(),
+            window_bridges: HashMap::new(),
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -603,6 +607,10 @@ struct AppRunner {
     modifiers: winit::keyboard::ModifiersState,
     exit_requested: Arc<AtomicBool>,
     registry: crate::window::WindowRegistry,
+    window_id_to_label: HashMap<winit::window::WindowId, String>,
+    webviews: HashMap<winit::window::WindowId, WebView>,
+    rendering_contexts: HashMap<winit::window::WindowId, Rc<WindowRenderingContext>>,
+    window_bridges: HashMap<winit::window::WindowId, FerrumWindowBridge>,
 }
 
 impl AppRunner {
@@ -780,11 +788,20 @@ impl ApplicationHandler for AppRunner {
                 webview.resize(size);
                 servo.spin_event_loop();
 
-                self.window = Some(window_arc);
-                self.window_bridge = Some(bridge);
-                self.rendering_context = Some(rendering_context);
+                let window_id = window_arc.id();
+                let label = self.window_builder.label.clone();
+
+                self.window = Some(Arc::clone(&window_arc));
+                self.window_bridge = Some(bridge.clone());
+                self.rendering_context = Some(rendering_context.clone());
                 self.servo = Some(servo);
-                self.webview = Some(webview);
+                self.webview = Some(webview.clone());
+
+                self.window_id_to_label.insert(window_id, label);
+                self.webviews.insert(window_id, webview);
+                self.rendering_contexts.insert(window_id, rendering_context);
+                self.window_bridges.insert(window_id, bridge);
+
                 println!("[UI Engine] Direct on-screen GPU window mapped and presentation loop active.");
             }
         }
@@ -810,19 +827,22 @@ impl ApplicationHandler for AppRunner {
     fn window_event(
         &mut self,
         event_loop: &winit::event_loop::ActiveEventLoop,
-        _window_id: winit::window::WindowId,
+        window_id: winit::window::WindowId,
         event: WindowEvent,
     ) {
         if let Some(ref servo) = self.servo {
             servo.spin_event_loop();
         }
 
+        let webview = self.webviews.get(&window_id).cloned();
+        let context = self.rendering_contexts.get(&window_id).cloned();
+
         match event {
             WindowEvent::ModifiersChanged(modifiers) => {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::RedrawRequested => {
-                if let (Some(webview), Some(context)) = (&self.webview, &self.rendering_context) {
+                if let (Some(webview), Some(context)) = (webview, context) {
                     let _ = context.make_current();
                     if let Some(ref servo) = self.servo {
                         servo.spin_event_loop();
@@ -833,19 +853,14 @@ impl ApplicationHandler for AppRunner {
                 }
             }
             WindowEvent::Resized(physical_size) => {
-                if let (Some(webview), Some(context)) = (&self.webview, &self.rendering_context) {
+                if let (Some(webview), Some(context)) = (webview, context) {
                     let _ = context.make_current();
-                    
-                    // MUST clear the flag BEFORE calling webview.resize to avoid race conditions!
-                    // If resize() finishes instantly on a background thread, we'd overwrite its 'true' with 'false' and wait 50ms unnecessarily.
                     self.frame_ready.store(false, Ordering::Release);
                     webview.resize(physical_size);
                     
                     if let Some(ref servo) = self.servo {
                         servo.spin_event_loop();
                         
-                        // Synchronously wait for Servo to finish asynchronous layout for up to 50ms
-                        // so we don't paint a stale, misaligned frame during continuous window dragging.
                         let start = std::time::Instant::now();
                         while !self.frame_ready.load(Ordering::Acquire) {
                             if start.elapsed().as_millis() > 50 {
@@ -856,15 +871,14 @@ impl ApplicationHandler for AppRunner {
                         }
                     }
                     
-                    // Now that layout is ready, paint exactly matches the new window size
                     context.prepare_for_rendering();
                     webview.paint();
                     context.present();
-                    if let Some(ref window) = self.window {
+                    if let Some(window) = self.registry.get_by_id(&window_id) {
                         window.request_redraw();
                     }
                 }
-                if let Some(ref bridge) = self.window_bridge {
+                if let Some(bridge) = self.window_bridges.get(&window_id) {
                     let bridge_clone = bridge.clone();
                     let width = physical_size.width;
                     let height = physical_size.height;
@@ -875,13 +889,13 @@ impl ApplicationHandler for AppRunner {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
-                if let Some(ref webview) = self.webview {
+                if let Some(webview) = webview {
                     let point = DevicePoint::new(position.x as f32, position.y as f32);
                     webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point.into())));
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if let Some(ref webview) = self.webview {
+                if let Some(webview) = webview {
                     let (dx, dy, mode) = match delta {
                         winit::event::MouseScrollDelta::LineDelta(x, y) => (x as f64 * 38.0, y as f64 * 38.0, WheelMode::DeltaLine),
                         winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.x, pos.y, WheelMode::DeltaPixel),
@@ -894,11 +908,11 @@ impl ApplicationHandler for AppRunner {
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if let Some(ref webview) = self.webview {
+                if let Some(webview) = webview {
                     let point = DevicePoint::new(self.cursor_pos.0 as f32, self.cursor_pos.1 as f32);
                     
                     if state == winit::event::ElementState::Pressed {
-                        if let Some(ref window) = self.window {
+                        if let Some(window) = self.registry.get_by_id(&window_id) {
                             let size = window.inner_size();
                             println!("[DEBUG MOUSE] Native Window Click -> Pos: (X: {}, Y: {}) | Window Size: (W: {}, H: {})", 
                                 self.cursor_pos.0, self.cursor_pos.1, size.width, size.height);
@@ -923,7 +937,7 @@ impl ApplicationHandler for AppRunner {
             }
             WindowEvent::KeyboardInput { event, .. } => {
                 let mut should_reload = false;
-                if let Some(ref webview) = self.webview {
+                if let Some(ref webview) = webview {
                     if event.state == winit::event::ElementState::Pressed {
                         if let Some(action) = self.shortcut_manager.get_action(&event.logical_key, &self.modifiers) {
                             match action {
@@ -932,7 +946,7 @@ impl ApplicationHandler for AppRunner {
                                     should_reload = true;
                                 }
                                 crate::shortcut::ShortcutAction::ToggleFullscreen => {
-                                    if let Some(ref window) = self.window {
+                                    if let Some(window) = self.registry.get_by_id(&window_id) {
                                         if window.fullscreen().is_some() {
                                             window.set_fullscreen(None);
                                             println!("[App] Shortcut: Exited fullscreen.");
@@ -944,7 +958,7 @@ impl ApplicationHandler for AppRunner {
                                     return;
                                 }
                                 crate::shortcut::ShortcutAction::ExitFullscreen => {
-                                    if let Some(ref window) = self.window {
+                                    if let Some(window) = self.registry.get_by_id(&window_id) {
                                         if window.fullscreen().is_some() {
                                             window.set_fullscreen(None);
                                             println!("[App] Shortcut: Exited fullscreen.");
@@ -954,7 +968,9 @@ impl ApplicationHandler for AppRunner {
                                 }
                                 crate::shortcut::ShortcutAction::Close => {
                                     self.core.trigger_shutdown();
-                                    self.registry.unregister(&self.window_builder.label);
+                                    if let Some(label) = self.window_id_to_label.get(&window_id) {
+                                        self.registry.unregister(label);
+                                    }
                                     event_loop.exit();
                                     return;
                                 }
@@ -995,19 +1011,21 @@ impl ApplicationHandler for AppRunner {
 
                 if should_reload {
                     self.hot_reload_config();
-                    if let Some(ref webview) = self.webview {
+                    if let Some(ref webview) = webview {
                         webview.reload();
                     }
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(ref webview) = self.webview {
+                if let Some(webview) = webview {
                     webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
                 }
             }
             WindowEvent::CloseRequested => {
                 self.core.trigger_shutdown();
-                self.registry.unregister(&self.window_builder.label);
+                if let Some(label) = self.window_id_to_label.get(&window_id) {
+                    self.registry.unregister(label);
+                }
                 event_loop.exit();
             }
             _ => {}
