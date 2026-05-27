@@ -3,16 +3,6 @@
     "name": "Ferrumite Demo App",
     "version": "1.0.0"
   },
-  "window": {
-    "title": "Ferrumite Desktop",
-    "width": 1024,
-    "height": 768,
-    "resizable": true,
-    "visible": true,
-    "decorations": true,
-    "transparent": true,
-    "fullscreen": false
-  },
   "windows": [
     {
       "label": "main",

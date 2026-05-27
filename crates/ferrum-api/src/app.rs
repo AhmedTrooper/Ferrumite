@@ -658,9 +658,15 @@ impl AppRunner {
         if new_config.loaded_from_disk {
             // 1. Update Winit window attributes dynamically
             if let Some(ref window) = self.window {
-                window.set_title(&new_config.window.title);
-                window.set_resizable(new_config.window.resizable);
-                if new_config.window.fullscreen {
+                let main_config = if !new_config.windows.is_empty() {
+                    new_config.windows.iter().find(|w| w.label == self.window_builder.label).unwrap_or(&new_config.window)
+                } else {
+                    &new_config.window
+                };
+
+                window.set_title(&main_config.title);
+                window.set_resizable(main_config.resizable);
+                if main_config.fullscreen {
                     window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                 } else {
                     window.set_fullscreen(None);
