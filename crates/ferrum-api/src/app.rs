@@ -24,6 +24,19 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+#[derive(Debug, Clone)]
+pub enum FerrumAppEvent {
+    SpawnWindow {
+        label: String,
+        title: String,
+        width: f64,
+        height: f64,
+        resizable: bool,
+        html_path: String,
+    },
+    Wake,
+}
+
 pub trait IntoInvokeResponse {
     fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value>;
 }
@@ -59,7 +72,7 @@ struct FerrumWebViewDelegate {
     frame_ready: Arc<AtomicBool>,
     core: Arc<ferrum_core::FerrumEngineCore>,
     exit_requested: Arc<AtomicBool>,
-    event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
+    event_loop_proxy: winit::event_loop::EventLoopProxy<FerrumAppEvent>,
 }
 
 impl WebViewDelegate for FerrumWebViewDelegate {
@@ -182,10 +195,27 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                 "window:is_visible" => {
                                     Ok(serde_json::json!(window.is_visible().unwrap_or(false)))
                                 }
+                                "window:create" => {
+                                    let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("child").to_string();
+                                    let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Ferrumite Child").to_string();
+                                    let w = args.get("width").and_then(|v| v.as_f64()).unwrap_or(800.0);
+                                    let h = args.get("height").and_then(|v| v.as_f64()).unwrap_or(600.0);
+                                    let html_path = args.get("html_path").and_then(|v| v.as_str()).unwrap_or("ui/index.html").to_string();
+
+                                    let _ = event_loop_proxy.send_event(FerrumAppEvent::SpawnWindow {
+                                        label,
+                                        title,
+                                        width: w,
+                                        height: h,
+                                        resizable: true,
+                                        html_path,
+                                    });
+                                    Ok(serde_json::Value::Null)
+                                }
                                 "window:close" => {
                                     core.trigger_shutdown();
                                     exit_requested.store(true, Ordering::SeqCst);
-                                    let _ = event_loop_proxy.send_event(());
+                                    let _ = event_loop_proxy.send_event(FerrumAppEvent::Wake);
                                     Ok(serde_json::Value::Null)
                                 }
                                 _ => Err(format!("Unknown window command: {}", cmd)),
@@ -287,7 +317,7 @@ impl WebViewDelegate for FerrumWebViewDelegate {
 }
 
 #[derive(Clone)]
-struct RenderWaker(winit::event_loop::EventLoopProxy<()>);
+struct RenderWaker(winit::event_loop::EventLoopProxy<FerrumAppEvent>);
 
 impl EventLoopWaker for RenderWaker {
     fn clone_box(&self) -> Box<dyn EventLoopWaker> {
@@ -295,7 +325,7 @@ impl EventLoopWaker for RenderWaker {
     }
 
     fn wake(&self) {
-        let _ = self.0.send_event(());
+        let _ = self.0.send_event(FerrumAppEvent::Wake);
     }
 }
 
@@ -424,7 +454,7 @@ impl AppBuilder {
         core.launch_sandboxed_workers(helper_str_path).await
             .map_err(|e| FerrumError::BootstrapError(e.to_string()))?;
 
-        let event_loop = EventLoop::new().map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
+        let event_loop = winit::event_loop::EventLoop::<FerrumAppEvent>::with_user_event().build().map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
         
         Ok(App {
             core,
@@ -446,7 +476,7 @@ impl Default for AppBuilder {
 
 pub struct App {
     core: Arc<FerrumEngineCore>,
-    event_loop: Option<EventLoop<()>>,
+    event_loop: Option<EventLoop<FerrumAppEvent>>,
     window_builder: WindowBuilder,
     html_path: Option<PathBuf>,
     preloaded_css: Vec<String>,
@@ -557,7 +587,7 @@ impl App {
         let proxy = event_loop.create_proxy();
         let proxy_clone = proxy.clone();
         ferrum_core::ipc::register_wake_callback(move || {
-            let _ = proxy_clone.send_event(());
+            let _ = proxy_clone.send_event(FerrumAppEvent::Wake);
         });
 
         let exit_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -807,19 +837,101 @@ impl ApplicationHandler for AppRunner {
         }
     }
 
-    fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, _event: ()) {
-        if self.exit_requested.load(Ordering::SeqCst) {
-            println!("[App] Exit requested via IPC. Terminating event loop gracefully.");
-            self.registry.unregister(&self.window_builder.label);
-            event_loop.exit();
-            return;
-        }
-        if let Some(ref servo) = self.servo {
-            servo.spin_event_loop();
-        }
-        if let Some(ref webview) = self.webview {
-            while let Some(script) = ferrum_core::ipc::pop_js_script() {
-                webview.evaluate_javascript(script, |_| {});
+    fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, event: FerrumAppEvent) {
+        match event {
+            FerrumAppEvent::Wake => {
+                if self.exit_requested.load(Ordering::SeqCst) {
+                    println!("[App] Exit requested via IPC. Terminating event loop gracefully.");
+                    self.registry.unregister(&self.window_builder.label);
+                    event_loop.exit();
+                    return;
+                }
+                if let Some(ref servo) = self.servo {
+                    servo.spin_event_loop();
+                }
+                for webview in self.webviews.values() {
+                    while let Some(script) = ferrum_core::ipc::pop_js_script() {
+                        webview.evaluate_javascript(script, |_| {});
+                    }
+                }
+            }
+            FerrumAppEvent::SpawnWindow { label, title, width, height, resizable, html_path } => {
+                println!("[App] Spawning dynamic child window: '{}' (Title: '{}')", label, title);
+                
+                let attrs = winit::window::WindowAttributes::default()
+                    .with_title(&title)
+                    .with_inner_size(winit::dpi::LogicalSize::new(width, height))
+                    .with_resizable(resizable)
+                    .with_visible(true);
+
+                if let Ok(w) = event_loop.create_window(attrs) {
+                    w.request_redraw();
+                    
+                    let window_arc = Arc::new(w);
+                    let window_id = window_arc.id();
+                    
+                    self.registry.register(label.clone(), Arc::clone(&window_arc));
+                    let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
+                    
+                    let display_handle = event_loop.display_handle().expect("Failed to get display handle");
+                    let window_handle = window_arc.window_handle().expect("Failed to get window handle");
+                    
+                    let rendering_context = Rc::new(
+                        WindowRenderingContext::new(display_handle, window_handle, window_arc.inner_size())
+                            .expect("Could not create WindowRenderingContext for dynamic window."),
+                    );
+                    
+                    rendering_context.make_current().expect("Failed to make rendering context current");
+                    
+                    let html_path_buf = PathBuf::from(html_path);
+                    let absolute_path = std::fs::canonicalize(&html_path_buf)
+                        .unwrap_or_else(|_| html_path_buf);
+                    let url = Url::from_file_path(absolute_path)
+                        .expect("Failed to create file URL for HTML path");
+                    
+                    let delegate = Rc::new(FerrumWebViewDelegate {
+                        window: Arc::clone(&window_arc),
+                        frame_ready: Arc::clone(&self.frame_ready),
+                        core: Arc::clone(&self.core),
+                        exit_requested: Arc::clone(&self.exit_requested),
+                        event_loop_proxy: self.event_loop_proxy.clone(),
+                    });
+                    
+                    let user_content_manager = Rc::new(UserContentManager::new(self.servo.as_ref().unwrap()));
+                    user_content_manager.add_script(Rc::new(UserScript::from(
+                        "window.ferrum = { \
+                            invoke: function(cmd, args) { \
+                                return new Promise((resolve, reject) => { \
+                                    const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11); \
+                                    window.__ferrum_callbacks = window.__ferrum_callbacks || {}; \
+                                    window.__ferrum_callbacks[callbackId] = { resolve, reject }; \
+                                    console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} })); \
+                                }); \
+                            } \
+                        };"
+                    )));
+                    
+                    let webview = WebViewBuilder::new(self.servo.as_ref().unwrap(), rendering_context.clone())
+                        .url(url)
+                        .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
+                        .delegate(delegate)
+                        .user_content_manager(user_content_manager)
+                        .build();
+                    
+                    webview.show();
+                    webview.resize(window_arc.inner_size());
+                    
+                    self.window_id_to_label.insert(window_id, label);
+                    self.webviews.insert(window_id, webview);
+                    self.rendering_contexts.insert(window_id, rendering_context);
+                    self.window_bridges.insert(window_id, bridge);
+                    
+                    if let Some(ref servo) = self.servo {
+                        servo.spin_event_loop();
+                    }
+                    
+                    println!("[App] Dynamic child window fully spawned, mapped, and presenting active frames.");
+                }
             }
         }
     }
