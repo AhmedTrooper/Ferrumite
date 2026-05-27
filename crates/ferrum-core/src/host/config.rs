@@ -1,7 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
-use std::path::Path;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -118,26 +117,41 @@ impl Default for FerrumConfig {
 
 impl FerrumConfig {
     pub fn load() -> Self {
-        let config_path = Path::new("ferrum.config.json");
-        if !config_path.exists() {
-            println!("[Config] ferrum.config.json not found, using default configuration.");
-            return Self::default();
+        let mut search_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let mut config_path = None;
+        for _ in 0..5 {
+            let candidate = search_path.join("ferrum.config.json");
+            if candidate.exists() {
+                config_path = Some(candidate);
+                break;
+            }
+            if !search_path.pop() {
+                break;
+            }
         }
 
-        match fs::read_to_string(config_path) {
+        let config_file_path = match config_path {
+            Some(p) => p,
+            None => {
+                println!("[Config] ferrum.config.json not found (searched upwards), using default configuration.");
+                return Self::default();
+            }
+        };
+
+        match fs::read_to_string(&config_file_path) {
             Ok(content) => match serde_json::from_str::<Self>(&content) {
                 Ok(mut config) => {
-                    println!("[Config] Loaded successfully from ferrum.config.json.");
+                    println!("[Config] Loaded successfully from {:?}", config_file_path);
                     config.loaded_from_disk = true;
                     config
                 }
                 Err(err) => {
-                    eprintln!("[Config] Error parsing ferrum.config.json: {:?}. Using defaults.", err);
+                    eprintln!("[Config] Error parsing {:?}: {:?}. Using defaults.", config_file_path, err);
                     Self::default()
                 }
             },
             Err(err) => {
-                eprintln!("[Config] Error reading ferrum.config.json: {:?}. Using defaults.", err);
+                eprintln!("[Config] Error reading {:?}: {:?}. Using defaults.", config_file_path, err);
                 Self::default()
             }
         }
