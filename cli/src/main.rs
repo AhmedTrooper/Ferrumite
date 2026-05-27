@@ -133,6 +133,18 @@ serde_json = "1.0"
         "identifier": "window:maximize"
       }},
       {{
+        "identifier": "window:show"
+      }},
+      {{
+        "identifier": "window:hide"
+      }},
+      {{
+        "identifier": "window:focus"
+      }},
+      {{
+        "identifier": "window:is_visible"
+      }},
+      {{
         "identifier": "window:close"
       }}
     ]

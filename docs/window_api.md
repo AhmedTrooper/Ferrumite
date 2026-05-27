@@ -112,7 +112,33 @@ Triggers logical layout adjustments on the host window thread.
 window.ferrum.invoke('window:resize', { width: 1280, height: 720 });
 ```
 
-### G. Force Graceful Teardown (`window:close`)
+### G. Programmatic Window Presentation (`window:show` / `window:hide`)
+Shows or hides the physical window viewport programmatically.
+
+```javascript
+// Hides the active viewport instantly (e.g., to run a background tray state)
+window.ferrum.invoke('window:hide');
+
+// Reveals the window context dynamically on trigger events
+window.ferrum.invoke('window:show');
+```
+
+### H. Bring Window to Focus (`window:focus`)
+Forces the host window viewport to grab the active OS window focus dynamically.
+
+```javascript
+window.ferrum.invoke('window:focus');
+```
+
+### I. Check Window Visibility Status (`window:is_visible`)
+Queries the platform window manager for the current visibility state, returning a boolean `true` or `false` to the resolved Promise.
+
+```javascript
+const visible = await window.ferrum.invoke('window:is_visible');
+console.log("Is active viewport visible?", visible);
+```
+
+### J. Force Graceful Teardown (`window:close`)
 Natively signals the multi-process engine mesh to tear down background task lists and terminate the desktop application gracefully.
 
 ```javascript

@@ -167,6 +167,21 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                         Err("Missing 'width' or 'height' arguments".to_string())
                                     }
                                 }
+                                "window:show" => {
+                                    window.set_visible(true);
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:hide" => {
+                                    window.set_visible(false);
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:focus" => {
+                                    window.focus_window();
+                                    Ok(serde_json::Value::Null)
+                                }
+                                "window:is_visible" => {
+                                    Ok(serde_json::json!(window.is_visible().unwrap_or(false)))
+                                }
                                 "window:close" => {
                                     core.trigger_shutdown();
                                     exit_requested.store(true, Ordering::SeqCst);
