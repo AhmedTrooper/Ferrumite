@@ -8,8 +8,8 @@
     "width": 1024,
     "height": 768,
     "resizable": true,
-    "visible": false,
-    "decorations": false,
+    "visible": true,
+    "decorations": true,
     "transparent": true,
     "fullscreen": false
   },

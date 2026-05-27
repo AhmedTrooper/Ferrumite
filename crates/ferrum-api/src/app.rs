@@ -715,6 +715,10 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
             };
 
             for (idx, win_config) in boot_windows.into_iter().enumerate() {
+                if !config.windows.is_empty() && !win_config.visible {
+                    println!("[UI Engine] Skipping startup window creation for '{}' because visible is false.", win_config.label);
+                    continue;
+                }
                 let label = win_config.label.clone();
                 
                 let mut attrs = winit::window::WindowAttributes::default()
