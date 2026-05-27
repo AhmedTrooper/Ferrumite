@@ -23,7 +23,7 @@ pub enum ProcessIdentity {
     PluginHost = 3,
 }
 
-pub type CommandHandler = Box<dyn Fn(serde_json::Value) -> serde_json::Value + Send + Sync>;
+pub type CommandHandler = Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;
 
 /// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
 pub struct FerrumIpcRouter {
@@ -48,7 +48,7 @@ impl FerrumIpcRouter {
     /// Registers a command handler for JS-to-Rust calls.
     pub async fn register_command<F>(&self, name: String, handler: F)
     where
-        F: Fn(serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
+        F: Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync + 'static,
     {
         let mut handlers = self.handlers.lock().await;
         handlers.insert(name, Box::new(handler));
@@ -61,7 +61,7 @@ impl FerrumIpcRouter {
     }
 
     /// Invokes a registered command handler.
-    pub async fn invoke_command(&self, name: &str, args: serde_json::Value) -> Option<serde_json::Value> {
+    pub async fn invoke_command(&self, name: &str, args: serde_json::Value) -> Option<Result<serde_json::Value, serde_json::Value>> {
         let handlers = self.handlers.lock().await;
         handlers.get(name).map(|handler| handler(args))
     }

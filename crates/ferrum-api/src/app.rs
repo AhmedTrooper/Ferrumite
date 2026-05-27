@@ -24,6 +24,29 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
+pub trait IntoInvokeResponse {
+    fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value>;
+}
+
+impl IntoInvokeResponse for serde_json::Value {
+    fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value> {
+        Ok(self)
+    }
+}
+
+impl<T, E> IntoInvokeResponse for std::result::Result<T, E>
+where
+    T: serde::Serialize,
+    E: serde::Serialize,
+{
+    fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value> {
+        match self {
+            Ok(val) => Ok(serde_json::to_value(val).unwrap_or(serde_json::Value::Null)),
+            Err(err) => Err(serde_json::to_value(err).unwrap_or(serde_json::Value::Null)),
+        }
+    }
+}
+
 static CALLBACKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, String>>> = std::sync::OnceLock::new();
 static NEXT_SEQUENCE_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
@@ -71,20 +94,34 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                         // 1. Check local command handlers
                         if router.has_command(&cmd).await {
                             println!("[WebView Invoke] Executing local command: {}", cmd);
-                            if let Some(response_val) = router.invoke_command(&cmd, args).await {
-                                let response_str = serde_json::to_string(&response_val).unwrap_or_else(|_| "null".to_string());
-                                
+                            if let Some(result) = router.invoke_command(&cmd, args).await {
                                 // Remove callback from map since we respond instantly
                                 get_callbacks().lock().unwrap().remove(&seq_id);
                                 
-                                let callback_script = format!(
-                                    "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
-                                        window.__ferrum_callbacks['{}'].resolve({}); \
-                                        delete window.__ferrum_callbacks['{}']; \
-                                    }}",
-                                    id, id, response_str, id
-                                );
-                                ferrum_core::ipc::push_js_script(callback_script);
+                                match result {
+                                    Ok(val) => {
+                                        let response_str = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+                                        let callback_script = format!(
+                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                                window.__ferrum_callbacks['{}'].resolve({}); \
+                                                delete window.__ferrum_callbacks['{}']; \
+                                            }}",
+                                            id, id, response_str, id
+                                        );
+                                        ferrum_core::ipc::push_js_script(callback_script);
+                                    }
+                                    Err(err) => {
+                                        let error_str = serde_json::to_string(&err).unwrap_or_else(|_| "null".to_string());
+                                        let callback_script = format!(
+                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                                window.__ferrum_callbacks['{}'].reject({}); \
+                                                delete window.__ferrum_callbacks['{}']; \
+                                            }}",
+                                            id, id, error_str, id
+                                        );
+                                        ferrum_core::ipc::push_js_script(callback_script);
+                                    }
+                                }
                             }
                         } else {
                             // 2. Delegate to PluginHost
@@ -132,7 +169,7 @@ pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
     helper_binary_path: Option<PathBuf>,
     html_path: Option<PathBuf>,
-    commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> serde_json::Value + Send + Sync>>,
+    commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value> + Send + Sync>>,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
 }
@@ -181,11 +218,16 @@ impl AppBuilder {
         self
     }
 
-    pub fn invoke_handler<F>(mut self, name: impl Into<String>, handler: F) -> Self
+    pub fn invoke_handler<F, R>(mut self, name: impl Into<String>, handler: F) -> Self
     where
-        F: Fn(serde_json::Value) -> serde_json::Value + Send + Sync + 'static,
+        F: Fn(serde_json::Value) -> R + Send + Sync + 'static,
+        R: IntoInvokeResponse + 'static,
     {
-        self.commands.insert(name.into(), Box::new(handler));
+        let wrapped = move |args: serde_json::Value| -> std::result::Result<serde_json::Value, serde_json::Value> {
+            let res = handler(args);
+            res.into_response()
+        };
+        self.commands.insert(name.into(), Box::new(wrapped));
         self
     }
 
@@ -314,13 +356,43 @@ impl App {
                             // Lookup the original callback ID
                             let callback_id = get_callbacks().lock().unwrap().remove(&header.sequence_id);
                             if let Some(cb_id) = callback_id {
-                                let callback_script = format!(
-                                    "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
-                                        window.__ferrum_callbacks['{}'].resolve({}); \
-                                        delete window.__ferrum_callbacks['{}']; \
-                                    }}",
-                                    cb_id, cb_id, response_json, cb_id
-                                );
+                                let callback_script = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&response_json) {
+                                    if let Some(ok_val) = val.get("ok") {
+                                        let ok_str = serde_json::to_string(ok_val).unwrap_or_else(|_| "null".to_string());
+                                        format!(
+                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                                window.__ferrum_callbacks['{}'].resolve({}); \
+                                                delete window.__ferrum_callbacks['{}']; \
+                                            }}",
+                                            cb_id, cb_id, ok_str, cb_id
+                                        )
+                                    } else if let Some(err_val) = val.get("err") {
+                                        let err_str = serde_json::to_string(err_val).unwrap_or_else(|_| "null".to_string());
+                                        format!(
+                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                                window.__ferrum_callbacks['{}'].reject({}); \
+                                                delete window.__ferrum_callbacks['{}']; \
+                                            }}",
+                                            cb_id, cb_id, err_str, cb_id
+                                        )
+                                    } else {
+                                        format!(
+                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                                window.__ferrum_callbacks['{}'].resolve({}); \
+                                                delete window.__ferrum_callbacks['{}']; \
+                                            }}",
+                                            cb_id, cb_id, response_json, cb_id
+                                        )
+                                    }
+                                } else {
+                                    format!(
+                                        "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
+                                            window.__ferrum_callbacks['{}'].resolve({}); \
+                                            delete window.__ferrum_callbacks['{}']; \
+                                        }}",
+                                        cb_id, cb_id, response_json, cb_id
+                                    )
+                                };
                                 ferrum_core::ipc::push_js_script(callback_script);
                             }
                         }
@@ -772,3 +844,60 @@ impl ApplicationHandler for AppRunner {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn test_into_invoke_response_flat_value() {
+        let value = json!("hello");
+        let resp = value.into_response();
+        assert_eq!(resp, Ok(json!("hello")));
+    }
+
+    #[test]
+    fn test_into_invoke_response_result_ok() {
+        let res: std::result::Result<String, String> = Ok("success".to_string());
+        let resp = res.into_response();
+        assert_eq!(resp, Ok(json!("success")));
+    }
+
+    #[test]
+    fn test_into_invoke_response_result_err() {
+        let res: std::result::Result<String, String> = Err("failure".to_string());
+        let resp = res.into_response();
+        assert_eq!(resp, Err(json!("failure")));
+    }
+
+    #[test]
+    fn test_app_builder_invoke_handler() {
+        let builder = AppBuilder::new()
+            .invoke_handler("test_ok", |_args| {
+                let res: std::result::Result<String, String> = Ok("ok_val".to_string());
+                res
+            })
+            .invoke_handler("test_err", |_args| {
+                let res: std::result::Result<String, String> = Err("err_val".to_string());
+                res
+            })
+            .invoke_handler("test_flat", |_args| {
+                json!("flat_val")
+            });
+
+        // Inspect the registered commands
+        let handler_ok = builder.commands.get("test_ok").expect("test_ok registered");
+        let res_ok = handler_ok(json!(null));
+        assert_eq!(res_ok, Ok(json!("ok_val")));
+
+        let handler_err = builder.commands.get("test_err").expect("test_err registered");
+        let res_err = handler_err(json!(null));
+        assert_eq!(res_err, Err(json!("err_val")));
+
+        let handler_flat = builder.commands.get("test_flat").expect("test_flat registered");
+        let res_flat = handler_flat(json!(null));
+        assert_eq!(res_flat, Ok(json!("flat_val")));
+    }
+}
+

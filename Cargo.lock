@@ -2098,6 +2098,7 @@ dependencies = [
  "ferrum-shm",
  "ipc-channel 0.18.3",
  "raw-window-handle",
+ "serde",
  "serde_json",
  "servo",
  "softbuffer",

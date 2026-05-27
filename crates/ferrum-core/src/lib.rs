@@ -116,8 +116,12 @@ impl FerrumEngineCore {
                                         let handlers = router.handlers.lock().await;
                                         if let Some(handler) = handlers.get(&req.name) {
                                             println!("[Main Process] Executing internal command handler for: {} with args: {:?}", req.name, req.args);
-                                            let response_val = handler(req.args);
-                                            let response_payload = serde_json::to_vec(&response_val).unwrap_or_default();
+                                            let result = handler(req.args);
+                                            let transport_val = match result {
+                                                Ok(val) => serde_json::json!({ "ok": val }),
+                                                Err(err) => serde_json::json!({ "err": err }),
+                                            };
+                                            let response_payload = serde_json::to_vec(&transport_val).unwrap_or_default();
                                             
                                             let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse,
