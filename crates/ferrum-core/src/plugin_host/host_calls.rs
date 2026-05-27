@@ -69,6 +69,16 @@ impl FerrumHostCallBinder {
                                     }
                                 }
                             }
+                        } else if req.name.starts_with("network:") {
+                            if let (Some(url_val), Some(method_val)) = (req.args.get("url"), req.args.get("method")) {
+                                if let (Some(url_str), Some(method_str)) = (url_val.as_str(), method_val.as_str()) {
+                                    let is_authorized = data.enforcer.verify_network_permission(&req.name, url_str, method_str);
+                                    if !is_authorized {
+                                        eprintln!("[Enforcer] WASM Plugin Sandbox VIOLATION: Denied network fetch [{}]: '{}'", method_str, url_str);
+                                        return 0; // Fail closed!
+                                    }
+                                }
+                            }
                         }
                     }
                 }

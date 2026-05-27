@@ -96,11 +96,17 @@ Each rule contains:
 
 ---
 
-## Dynamic Path Verification in the WASM Sandbox
+## Dynamic Sandbox Capability Verification
 
-The Centralized Capability Enforcer (`CentralizedCapabilityEnforcer`) dynamically protects filesystem assets inside sandboxed WASM Plugin Hosts:
+The Centralized Capability Enforcer (`CentralizedCapabilityEnforcer`) dynamically intercepts, protects, and scrutinizes plugin system requests inside the sandboxed WASM Plugin Hosts using strict **Default-Deny** and **Deny-Overrides-Allow** semantics (fully aligned with AWS IAM and Tauri v2 models).
 
-1.  **Default Deny**: If a plugin attempts to invoke an `fs:` command not explicitly registered or matching an `allow` rule, it fails closed immediately.
-2.  **Deny-Overrides-Allow**: Deny rules are strictly scrutinized before allowed entries. For instance, blocking `"$APP_DATA/secret.key"` while allowing everything else under `"$APP_DATA/*"` is guaranteed to abort leaks.
-3.  **Variable Expansion**: Key variables like `$APP_DATA` expand dynamically to system-appropriate directory paths (e.g. `~/.local/share/ferrumite` on Linux).
-4.  **Glob Wildcards**: Pattern components automatically match target paths recursively using standard globbing patterns (`*`).
+### 1. Filesystem Path Verification (`fs:*`)
+*   **Default Deny**: If a plugin attempts to read or write to a folder path not explicitly registered under `allow`, it fails closed immediately.
+*   **Deny-Overrides-Allow**: Deny rules take absolute precedence. If `"$APP_DATA/secret.key"` is denied, a request to that exact path will be rejected even if `"$APP_DATA/*"` is allowed.
+*   **Variable Expansion**: Paths like `$APP_DATA` expand at runtime to correct OS folders (e.g. `~/.local/share/ferrumite` on Linux).
+*   **Glob Wildcards**: Folder hierarchies match recursively and dynamically using wildcard (`*`) pattern matching.
+
+### 2. HTTP Network Fetch Verification (`network:fetch`)
+*   **Default Deny**: Any network request to a domain or endpoint not explicitly allowed will be aborted instantly.
+*   **Wildcard Subdomains**: Supports allowing entire organizations or domain families using prefix wildcards (e.g. `https://*.github.com`).
+*   **Detailed HTTP Methods Constraints**: Rules can restrict access to specific target URLs and precise HTTP methods (e.g., only allowing `GET` and `POST` for `https://api.ferrumite.dev`, but denying `DELETE` or `PUT`).

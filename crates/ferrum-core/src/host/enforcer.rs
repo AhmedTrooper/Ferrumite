@@ -116,6 +116,95 @@ impl CentralizedCapabilityEnforcer {
 
         false // Default Deny
     }
+
+    /// Dynamically scrutinizes a network fetch request against the parsed allow/deny permission rules.
+    pub fn verify_network_permission(&self, identifier: &str, target_url: &str, method: &str) -> bool {
+        let rules = &self.config.rules;
+        
+        // 1. Locate the rules matching this identifier (e.g., "network:fetch")
+        let rule = match rules.iter().find(|r| r.identifier == identifier) {
+            Some(r) => r,
+            None => return false, // Default Deny
+        };
+
+        // Normalize target URL and method
+        let target_url_normalized = target_url.trim().to_lowercase();
+        let method_normalized = method.trim().to_uppercase();
+
+        // 2. Check explicitly blocked boundaries first (Deny always overrides Allow)
+        for deny_scope in &rule.deny {
+            match deny_scope {
+                crate::host::config::PermissionScope::Simple(pattern) => {
+                    let pattern_normalized = pattern.trim().to_lowercase();
+                    if match_wildcard(&pattern_normalized, &target_url_normalized) {
+                        println!("[Enforcer] Network fetch to '{}' explicitly BLOCKED by deny pattern '{}'", target_url, pattern);
+                        return false;
+                    }
+                }
+                crate::host::config::PermissionScope::Detailed(map) => {
+                    if let Some(url_val) = map.get("url") {
+                        if let Some(pattern) = url_val.as_str() {
+                            let pattern_normalized = pattern.trim().to_lowercase();
+                            if match_wildcard(&pattern_normalized, &target_url_normalized) {
+                                // If methods constraint is defined, check if this method matches
+                                if let Some(methods_val) = map.get("methods") {
+                                    if let Some(methods) = methods_val.as_array() {
+                                        let matches_method = methods.iter().any(|m| {
+                                            m.as_str().map(|s| s.trim().to_uppercase() == method_normalized).unwrap_or(false)
+                                        });
+                                        if matches_method {
+                                            println!("[Enforcer] Network fetch [{}]: '{}' explicitly BLOCKED by detailed deny rules", method, target_url);
+                                            return false;
+                                        }
+                                    }
+                                } else {
+                                    // No specific methods defined -> blocks all methods for this URL
+                                    println!("[Enforcer] Network fetch to '{}' explicitly BLOCKED by detailed deny rules", target_url);
+                                    return false;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Check allowed boundaries
+        for allow_scope in &rule.allow {
+            match allow_scope {
+                crate::host::config::PermissionScope::Simple(pattern) => {
+                    let pattern_normalized = pattern.trim().to_lowercase();
+                    if match_wildcard(&pattern_normalized, &target_url_normalized) {
+                        return true; // Match found (methods are unrestricted)
+                    }
+                }
+                crate::host::config::PermissionScope::Detailed(map) => {
+                    if let Some(url_val) = map.get("url") {
+                        if let Some(pattern) = url_val.as_str() {
+                            let pattern_normalized = pattern.trim().to_lowercase();
+                            if match_wildcard(&pattern_normalized, &target_url_normalized) {
+                                // Check if specific methods are allowed
+                                if let Some(methods_val) = map.get("methods") {
+                                    if let Some(methods) = methods_val.as_array() {
+                                        let matches_method = methods.iter().any(|m| {
+                                            m.as_str().map(|s| s.trim().to_uppercase() == method_normalized).unwrap_or(false)
+                                        });
+                                        if matches_method {
+                                            return true; // Authorized!
+                                        }
+                                    }
+                                } else {
+                                    return true; // No methods restriction -> Authorized for all methods!
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        false // Default Deny
+    }
 }
 
 /// Helper function to expand wildcards like "/tmp/ferrumite/*" or "*.github.com"
@@ -244,5 +333,45 @@ mod tests {
         // 4. Allowed path inside app data folder
         let safe_app_data_path = format!("{}/.local/share/ferrumite/docs/index.html", home);
         assert!(enforcer.verify_path_permission("fs:read", &safe_app_data_path));
+    }
+
+    #[test]
+    fn test_dynamic_network_permission_verification() {
+        let rules = vec![
+            PermissionRule {
+                identifier: "network:fetch".to_string(),
+                allow: vec![
+                    PermissionScope::Simple("https://*.github.com".to_string()),
+                    PermissionScope::Detailed({
+                        let mut map = HashMap::new();
+                        map.insert("url".to_string(), serde_json::json!("https://api.ferrumite.dev"));
+                        map.insert("methods".to_string(), serde_json::json!(vec!["GET", "POST"]));
+                        map
+                    }),
+                ],
+                deny: vec![
+                    PermissionScope::Simple("https://bad.github.com".to_string()),
+                ],
+            }
+        ];
+        let config = PermissionsConfig { rules };
+        let enforcer = CentralizedCapabilityEnforcer::new(config);
+
+        // 1. Authorized simple wildcard domain (methods unrestricted)
+        assert!(enforcer.verify_network_permission("network:fetch", "https://api.github.com", "GET"));
+        assert!(enforcer.verify_network_permission("network:fetch", "https://assets.github.com", "DELETE"));
+        
+        // 2. Explicitly denied wildcard override (Deny takes precedence)
+        assert!(!enforcer.verify_network_permission("network:fetch", "https://bad.github.com", "GET"));
+
+        // 3. Detailed authorized URL with valid method
+        assert!(enforcer.verify_network_permission("network:fetch", "https://api.ferrumite.dev", "GET"));
+        assert!(enforcer.verify_network_permission("network:fetch", "https://api.ferrumite.dev", "POST"));
+
+        // 4. Detailed authorized URL with invalid method (Default Denied)
+        assert!(!enforcer.verify_network_permission("network:fetch", "https://api.ferrumite.dev", "DELETE"));
+        
+        // 5. Completely unauthorized URL (Default Denied)
+        assert!(!enforcer.verify_network_permission("network:fetch", "https://google.com", "GET"));
     }
 }
