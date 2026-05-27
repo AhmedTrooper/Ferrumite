@@ -66,7 +66,37 @@ The `ShortcutAction` enum defines what happens when the shortcut is triggered:
 | `ShortcutAction::ToggleFullscreen` | Toggles the native window state between borderless fullscreen and standard window mode. |
 | `ShortcutAction::ExitFullscreen` | Restores standard window mode if the window is currently in fullscreen. |
 | `ShortcutAction::Close` | Shuts down the process mesh, terminates running sandboxes, and closes the application gracefully. |
-| `ShortcutAction::Custom(String)` | Dispatches a custom event containing the custom string tag back to your Rust callback loop. |
+| `ShortcutAction::Custom(String)` | Dispatches an asynchronous `"shortcut-triggered"` event carrying the custom tag to the WebView. |
+
+---
+
+## Dynamic Custom Shortcuts (WebView Dispatch)
+
+When a developer registers a custom shortcut (either programmatically or via `ferrum.config.json`), the framework converts the physical keyboard press captured by `winit` on the OS window thread into a decoupled asynchronous event dispatched natively into the WebView:
+
+1. **Config Registration (`ferrum.config.json`)**:
+   ```json
+   "shortcuts": {
+     "Ctrl+Shift+T": "theme-randomize"
+   }
+   ```
+
+2. **JavaScript Event Listener**:
+   Subscribe to `'ferrum-event'` globally to intercept triggered custom shortcuts:
+   ```javascript
+   window.addEventListener("ferrum-event", (e) => {
+       const { event, data } = e.detail;
+       
+       if (event === "shortcut-triggered") {
+           console.log(`Action shortcut triggered: ${data.action}`);
+           
+           if (data.action === "theme-randomize") {
+               // Perform dynamic UI animations or updates!
+               randomizeTheme();
+           }
+       }
+   });
+   ```
 
 ---
 

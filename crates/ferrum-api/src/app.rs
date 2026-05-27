@@ -672,6 +672,15 @@ impl ApplicationHandler for AppRunner {
                                 }
                                 crate::shortcut::ShortcutAction::Custom(cmd) => {
                                     println!("[App] Custom shortcut action triggered: {}", cmd);
+                                    let core = std::sync::Arc::clone(&self.core);
+                                    let cmd_clone = cmd.clone();
+                                    tokio::spawn(async move {
+                                        let router = core.router();
+                                        let _ = router.emit_event(
+                                            "shortcut-triggered".to_string(),
+                                            serde_json::json!({ "action": cmd_clone })
+                                        ).await;
+                                    });
                                 }
                             }
                         }

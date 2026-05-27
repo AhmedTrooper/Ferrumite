@@ -18,7 +18,8 @@
     "Ctrl+R": "Reload",
     "F11": "ToggleFullscreen",
     "Escape": "ExitFullscreen",
-    "Ctrl+W": "Close"
+    "Ctrl+W": "Close",
+    "Ctrl+Shift+T": "theme-randomize"
   },
   "permissions": {
     "rules": [

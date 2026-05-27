@@ -75,6 +75,40 @@
             .checkbox-group label {
                 margin: 0;
             }
+
+            /* Premium Toast Notifications */
+            #toast-container {
+                position: absolute;
+                top: 20px;
+                right: 20px;
+                z-index: 1000;
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+                pointer-events: none;
+            }
+
+            .toast {
+                background: rgba(15, 23, 42, 0.95);
+                backdrop-filter: blur(12px);
+                border: 1px solid rgba(76, 201, 240, 0.4);
+                box-shadow: 0 8px 32px rgba(0, 0, 0, 0.6);
+                padding: 12px 24px;
+                border-radius: 8px;
+                color: #fff;
+                font-family: 'Segoe UI', system-ui, sans-serif;
+                font-size: 0.9rem;
+                font-weight: bold;
+                letter-spacing: 0.5px;
+                transform: translateY(-20px);
+                opacity: 0;
+                transition: all 0.5s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+            }
+
+            .toast.show {
+                transform: translateY(0);
+                opacity: 1;
+            }
         </style>
     </head>
     <body>
@@ -148,8 +182,9 @@
                     <span id="pulse-val" style="color: #f72585; font-family: monospace; font-weight: bold;">Waiting...</span>
                 </label>
                 <div id="color-preview" style="width: 100%; height: 6px; border-radius: 3px; background: #4361ee; margin-top: 8px; transition: background-color 0.8s cubic-bezier(0.4, 0, 0.2, 1);"></div>
-            </div>
         </div>
+
+        <div id="toast-container"></div>
 
         <div id="canvas-container"></div>
 
@@ -327,12 +362,58 @@
                 renderer.setSize(window.innerWidth, window.innerHeight);
             });
 
+            // --- Toast Notification Helper ---
+            function showToast(message) {
+                const container = document.getElementById("toast-container");
+                const toast = document.createElement("div");
+                toast.className = "toast";
+                toast.innerText = message;
+                container.appendChild(toast);
+                
+                // Trigger sliding micro-animation
+                setTimeout(() => toast.classList.add("show"), 50);
+                
+                // Automatically dismiss after 2.5 seconds
+                setTimeout(() => {
+                    toast.classList.remove("show");
+                    setTimeout(() => toast.remove(), 500);
+                }, 2500);
+            }
+
             // --- Live Framework IPC Event Subscriptions ---
             window.addEventListener("ferrum-event", (e) => {
                 const { event, data } = e.detail;
                 if (event === "heartbeat") {
                     document.getElementById("heartbeat-val").innerText = 
                         `Active (${data.tick} ticks, ${data.uptime}s)`;
+                } else if (event === "shortcut-triggered") {
+                    // Trigger a beautiful visual alert toast!
+                    showToast(`Shortcut: ${data.action.toUpperCase()}`);
+                    
+                    if (data.action === "theme-randomize") {
+                        // Dynamically randomize theme base colors!
+                        const r = Math.floor(Math.random() * 256);
+                        const g = Math.floor(Math.random() * 256);
+                        const b = Math.floor(Math.random() * 256);
+                        
+                        // Emit visual callback updates
+                        document.getElementById("pulse-val").innerText = `RGB(${r}, ${g}, ${b}) [Custom]`;
+                        document.getElementById("color-preview").style.backgroundColor = `rgb(${r}, ${g}, ${b})`;
+
+                        const rNorm = r / 255;
+                        const gNorm = g / 255;
+                        const bNorm = b / 255;
+
+                        const colorsAttr = pGeometry.attributes.color;
+                        const array = colorsAttr.array;
+                        for (let i = 0; i < config.maxParticles; i++) {
+                            const variation = 0.75 + Math.random() * 0.5;
+                            array[i * 3] = Math.min(1.0, rNorm * variation);     // R
+                            array[i * 3 + 1] = Math.min(1.0, gNorm * variation); // G
+                            array[i * 3 + 2] = Math.min(1.0, bNorm * variation); // B
+                        }
+                        colorsAttr.needsUpdate = true;
+                    }
                 }
             });
 
