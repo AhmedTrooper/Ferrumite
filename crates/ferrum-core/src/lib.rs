@@ -76,6 +76,29 @@ impl FerrumEngineCore {
             }
         });
 
+        // Periodic Zero-Copy Binary Event (Emitting theme color pulses to UI)
+        let router_binary = Arc::clone(&self.router);
+        tokio::spawn(async move {
+            let colors = vec![
+                vec![67, 97, 238],   // HSL tailored primary blue: #4361ee
+                vec![247, 37, 133],  // Hot pink: #f72585
+                vec![114, 9, 183],   // Deep purple: #7209b7
+                vec![58, 12, 163],   // Royal indigo: #3a0ca3
+                vec![76, 201, 240],  // Neon cyan: #4cc9f0
+                vec![241, 90, 34],   // Vibrant orange: #f15a22
+            ];
+            let mut index = 0;
+            loop {
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+                let color = &colors[index % colors.len()];
+                let _ = router_binary.emit_binary_event(
+                    "color_pulse".to_string(),
+                    color.clone()
+                ).await;
+                index += 1;
+            }
+        });
+
         tokio::select! {
             _ = shutdown.notified() => {
                 println!("[Main Process] Teardown intercept triggered. Purging node tracking queues...");

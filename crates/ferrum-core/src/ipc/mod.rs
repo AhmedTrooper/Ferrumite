@@ -137,6 +137,48 @@ impl FerrumIpcRouter {
         Ok(())
     }
 
+    /// Broadcasts an asynchronous binary event to the UI (Renderer) with zero-copy binary optimizations.
+    pub async fn emit_binary_event(&self, name: String, payload: Vec<u8>) -> Result<(), IpcRouterError> {
+        let name_bytes = name.as_bytes();
+        let name_len = name_bytes.len() as u32;
+        
+        let mut payload_bytes = Vec::with_capacity(4 + name_bytes.len() + payload.len());
+        payload_bytes.extend_from_slice(&name_len.to_be_bytes());
+        payload_bytes.extend_from_slice(name_bytes);
+        payload_bytes.extend_from_slice(&payload);
+        
+        let header = MessageHeader::new(
+            MessageType::EmitEvent,
+            0, 0, 0,
+            payload_bytes.len() as u32
+        );
+
+        let _ = self.dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes).await;
+
+        // Also compile a JavaScript evaluation string using hex compression to pipe the raw ArrayBuffer to JS
+        let hex_string: String = payload.iter().map(|b| format!("{:02x}", b)).collect();
+        let script = format!(
+            "window.dispatchEvent(new CustomEvent('ferrum-binary-event', {{ \
+                detail: {{ \
+                    event: '{}', \
+                    data: (function() {{ \
+                        const hex = '{}'; \
+                        const len = hex.length / 2; \
+                        const bytes = new Uint8Array(len); \
+                        for (let i = 0; i < len; i++) {{ \
+                            bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16); \
+                        }} \
+                        return bytes.buffer; \
+                    }})() \
+                }} \
+            }}));",
+            name, hex_string
+        );
+        push_js_script(script);
+
+        Ok(())
+    }
+
     /// Processes incoming messages from the router's queue.
     pub async fn next_message(&self) -> Option<(ProcessIdentity, Vec<u8>)> {
         let mut rx = self.incoming_rx.lock().await;

@@ -130,6 +130,25 @@
                 <input type="checkbox" id="central-gravity" />
                 <label for="central-gravity">Central Gravity Pull</label>
             </div>
+
+            <hr style="border: 0; border-top: 1px solid rgba(255, 255, 255, 0.1); margin: 20px 0 15px 0;" />
+            
+            <h2>Framework Status</h2>
+
+            <div class="control-group">
+                <label>
+                    <span>Uptime Heartbeat</span>
+                    <span id="heartbeat-val" style="color: #4cc9f0; font-family: monospace; font-weight: bold;">Waiting...</span>
+                </label>
+            </div>
+
+            <div class="control-group">
+                <label>
+                    <span>Binary Color Pulse</span>
+                    <span id="pulse-val" style="color: #f72585; font-family: monospace; font-weight: bold;">Waiting...</span>
+                </label>
+                <div id="color-preview" style="width: 100%; height: 6px; border-radius: 3px; background: #4361ee; margin-top: 8px; transition: background-color 0.8s cubic-bezier(0.4, 0, 0.2, 1);"></div>
+            </div>
         </div>
 
         <div id="canvas-container"></div>
@@ -306,6 +325,48 @@
                 camera.aspect = window.innerWidth / window.innerHeight;
                 camera.updateProjectionMatrix();
                 renderer.setSize(window.innerWidth, window.innerHeight);
+            });
+
+            // --- Live Framework IPC Event Subscriptions ---
+            window.addEventListener("ferrum-event", (e) => {
+                const { event, data } = e.detail;
+                if (event === "heartbeat") {
+                    document.getElementById("heartbeat-val").innerText = 
+                        `Active (${data.tick} ticks, ${data.uptime}s)`;
+                }
+            });
+
+            window.addEventListener("ferrum-binary-event", (e) => {
+                const { event, data } = e.detail;
+                if (event === "color_pulse") {
+                    const view = new Uint8Array(data);
+                    if (view.length >= 3) {
+                        const r = view[0];
+                        const g = view[1];
+                        const b = view[2];
+
+                        // Update Status UI
+                        document.getElementById("pulse-val").innerText = `RGB(${r}, ${g}, ${b})`;
+                        document.getElementById("color-preview").style.backgroundColor = `rgb(${r}, ${g}, ${b})`;
+
+                        // Smoothly update the actual particle colors vector in raw memory
+                        const rNorm = r / 255;
+                        const gNorm = g / 255;
+                        const bNorm = b / 255;
+
+                        const colorsAttr = pGeometry.attributes.color;
+                        const array = colorsAttr.array;
+                        
+                        // Update color of all particles, adding slight random luminosity variations
+                        for (let i = 0; i < config.maxParticles; i++) {
+                            const variation = 0.85 + Math.random() * 0.25;
+                            array[i * 3] = Math.min(1.0, rNorm * variation);     // R
+                            array[i * 3 + 1] = Math.min(1.0, gNorm * variation); // G
+                            array[i * 3 + 2] = Math.min(1.0, bNorm * variation); // B
+                        }
+                        colorsAttr.needsUpdate = true;
+                    }
+                }
             });
 
             // --- Animation Loop ---
