@@ -58,6 +58,8 @@ struct FerrumWebViewDelegate {
     window: Arc<Window>,
     frame_ready: Arc<AtomicBool>,
     core: Arc<ferrum_core::FerrumEngineCore>,
+    exit_requested: Arc<AtomicBool>,
+    event_loop_proxy: winit::event_loop::EventLoopProxy<()>,
 }
 
 impl WebViewDelegate for FerrumWebViewDelegate {
@@ -93,6 +95,8 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                         let enforcer = self.core.enforcer();
                         let window = Arc::clone(&self.window);
                         let core = Arc::clone(&self.core);
+                        let exit_requested = Arc::clone(&self.exit_requested);
+                        let event_loop_proxy = self.event_loop_proxy.clone();
                         
                         let has_perm = enforcer.verify_generic_permission(&cmd);
                         
@@ -165,7 +169,9 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                 }
                                 "window:close" => {
                                     core.trigger_shutdown();
-                                    std::process::exit(0);
+                                    exit_requested.store(true, Ordering::SeqCst);
+                                    let _ = event_loop_proxy.send_event(());
+                                    Ok(serde_json::Value::Null)
                                 }
                                 _ => Err(format!("Unknown window command: {}", cmd)),
                             };
@@ -520,6 +526,8 @@ impl App {
             let _ = proxy_clone.send_event(());
         });
 
+        let exit_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
         let mut runner = AppRunner {
             core: self.core,
             window: None,
@@ -535,6 +543,7 @@ impl App {
             preloaded_css: self.preloaded_css,
             shortcut_manager: self.shortcut_manager,
             modifiers: winit::keyboard::ModifiersState::default(),
+            exit_requested,
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -557,6 +566,7 @@ struct AppRunner {
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
     modifiers: winit::keyboard::ModifiersState,
+    exit_requested: Arc<AtomicBool>,
 }
 
 impl AppRunner {
@@ -683,6 +693,8 @@ impl ApplicationHandler for AppRunner {
                     window: Arc::clone(&window_arc),
                     frame_ready: Arc::clone(&self.frame_ready),
                     core: Arc::clone(&self.core),
+                    exit_requested: Arc::clone(&self.exit_requested),
+                    event_loop_proxy: self.event_loop_proxy.clone(),
                 });
 
                 // Preload and inject the window.ferrum.invoke API client bindings natively from Rust
@@ -741,7 +753,12 @@ impl ApplicationHandler for AppRunner {
         }
     }
 
-    fn user_event(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop, _event: ()) {
+    fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, _event: ()) {
+        if self.exit_requested.load(Ordering::SeqCst) {
+            println!("[App] Exit requested via IPC. Terminating event loop gracefully.");
+            event_loop.exit();
+            return;
+        }
         if let Some(ref servo) = self.servo {
             servo.spin_event_loop();
         }
