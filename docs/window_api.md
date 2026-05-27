@@ -187,7 +187,22 @@ window.ferrum.invoke('window:close', { label: 'settings' });
 
 ### K. Spawn Dynamic Window (`window:create`)
 Spawns a new native window viewport dynamically at runtime.
-*   **Arguments**: `{ label: string, title: string, width: number, height: number, html_path: string }`
+
+*   **Arguments**:
+    *   `label`: `string` - Unique identifier for the window viewport.
+    *   `title`: `string` - OS window title.
+    *   `width`: `number` (Logical pixels) - Initial window width (default `800.0`).
+    *   `height`: `number` (Logical pixels) - Initial window height (default `600.0`).
+    *   `html_path`: `string` - Relative path to the HTML source file.
+    *   `decorations` / `decoration`: `boolean` - Show/hide native OS titlebars and borders. **Defaults to `true`** (renders native titlebar).
+    *   `transparent`: `boolean` - Controls window transparency. Defaults to `false`.
+    *   `resizable`: `boolean` - Controls whether window size can be adjusted. Defaults to `true`.
+    *   `fullscreen`: `boolean` - Controls whether the window spawns in borderless fullscreen. Defaults to `false`.
+
+#### Automated Layout Adaptability
+When `decorations` is `true` (either explicitly passed or by default), the injected API automatically detects this and adjusts the DOM layout for convenience:
+1. It hides any elements with `id="custom-titlebar"`.
+2. It sets `document.body.style.paddingTop = "0px"`, seamlessly adapting the page structure to fit standard native titlebar window layout styles.
 
 ```javascript
 window.ferrum.invoke('window:create', {
@@ -195,7 +210,11 @@ window.ferrum.invoke('window:create', {
     title: 'Settings Dialog',
     width: 600,
     height: 450,
-    html_path: 'ui/index.html'
+    html_path: 'ui/index.html',
+    decorations: true,     // Default is true; will show native OS title bar and hide '#custom-titlebar'
+    transparent: false,
+    resizable: true,
+    fullscreen: false
 });
 ```
 

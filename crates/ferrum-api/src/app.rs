@@ -32,6 +32,9 @@ pub enum FerrumAppEvent {
         width: f64,
         height: f64,
         resizable: bool,
+        decorations: bool,
+        transparent: bool,
+        fullscreen: bool,
         html_path: String,
     },
     CloseWindow {
@@ -71,65 +74,92 @@ fn get_callbacks() -> &'static std::sync::Mutex<std::collections::HashMap<u32, S
     CALLBACKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-fn get_injected_js() -> String {
-    r#"(function() {
-        window.__ferrum_listeners = window.__ferrum_listeners || {};
-        window.__ferrum_binary_listeners = window.__ferrum_binary_listeners || {};
+fn get_injected_js(
+    label: &str,
+    decorations: bool,
+    transparent: bool,
+    fullscreen: bool,
+) -> String {
+    format!(
+        r#"(function() {{
+        window.__ferrum_listeners = window.__ferrum_listeners || {{}};
+        window.__ferrum_binary_listeners = window.__ferrum_binary_listeners || {{}};
         
-        window.ferrum = {
-            invoke: function(cmd, args) {
-                return new Promise((resolve, reject) => {
+        window.ferrum = {{
+            label: "{}",
+            decorations: {},
+            transparent: {},
+            fullscreen: {},
+            invoke: function(cmd, args) {{
+                return new Promise((resolve, reject) => {{
                     const callbackId = 'cb_' + Math.random().toString(36).substring(2, 11);
-                    window.__ferrum_callbacks = window.__ferrum_callbacks || {};
-                    window.__ferrum_callbacks[callbackId] = { resolve, reject };
-                    console.log('__ferrum_invoke:' + JSON.stringify({ id: callbackId, cmd: cmd, args: args || {} }));
-                });
-            },
-            listen: function(event, callback) {
-                if (!window.__ferrum_listeners[event]) {
+                    window.__ferrum_callbacks = window.__ferrum_callbacks || {{}};
+                    window.__ferrum_callbacks[callbackId] = {{ resolve, reject }};
+                    console.log('__ferrum_invoke:' + JSON.stringify({{ id: callbackId, cmd: cmd, args: args || {{}} }}));
+                }});
+            }},
+            listen: function(event, callback) {{
+                if (!window.__ferrum_listeners[event]) {{
                     window.__ferrum_listeners[event] = [];
-                }
+                }}
                 window.__ferrum_listeners[event].push(callback);
-                return () => {
+                return () => {{
                     window.__ferrum_listeners[event] = window.__ferrum_listeners[event].filter(cb => cb !== callback);
-                };
-            },
-            listen_binary: function(event, callback) {
-                if (!window.__ferrum_binary_listeners[event]) {
+                }};
+            }},
+            listen_binary: function(event, callback) {{
+                if (!window.__ferrum_binary_listeners[event]) {{
                     window.__ferrum_binary_listeners[event] = [];
-                }
+                }}
                 window.__ferrum_binary_listeners[event].push(callback);
-                return () => {
+                return () => {{
                     window.__ferrum_binary_listeners[event] = window.__ferrum_binary_listeners[event].filter(cb => cb !== callback);
-                };
-            },
-            emit: function(event, payload) {
-                return window.ferrum.invoke('event:emit', { event: event, payload: payload });
-            }
-        };
+                }};
+            }},
+            emit: function(event, payload) {{
+                return window.ferrum.invoke('event:emit', {{ event: event, payload: payload }});
+            }}
+        }};
         
-        window.addEventListener('ferrum-event', function(e) {
-            const detail = e.detail || {};
+        window.addEventListener('ferrum-event', function(e) {{
+            const detail = e.detail || {{}};
             const eventName = detail.event;
             const data = detail.data;
-            if (window.__ferrum_listeners[eventName]) {
-                window.__ferrum_listeners[eventName].forEach(cb => {
-                    try { cb(data); } catch(err) { console.error(err); }
-                });
-            }
-        });
+            if (window.__ferrum_listeners[eventName]) {{
+                window.__ferrum_listeners[eventName].forEach(cb => {{
+                    try {{ cb(data); }} catch(err) {{ console.error(err); }}
+                }});
+            }}
+        }});
         
-        window.addEventListener('ferrum-binary-event', function(e) {
-            const detail = e.detail || {};
+        window.addEventListener('ferrum-binary-event', function(e) {{
+            const detail = e.detail || {{}};
             const eventName = detail.event;
             const data = detail.data;
-            if (window.__ferrum_binary_listeners[eventName]) {
-                window.__ferrum_binary_listeners[eventName].forEach(cb => {
-                    try { cb(data); } catch(err) { console.error(err); }
-                });
-            }
-        });
-    })();"#.to_string()
+            if (window.__ferrum_binary_listeners[eventName]) {{
+                window.__ferrum_binary_listeners[eventName].forEach(cb => {{
+                    try {{ cb(data); }} catch(err) {{ console.error(err); }}
+                }});
+            }}
+        }});
+
+        if ({}) {{
+            function hideCustomTitlebar() {{
+                const tb = document.getElementById("custom-titlebar");
+                if (tb) {{
+                    tb.style.display = "none";
+                }}
+                document.body.style.paddingTop = "0px";
+            }}
+            if (document.readyState === "loading") {{
+                document.addEventListener("DOMContentLoaded", hideCustomTitlebar);
+            }} else {{
+                hideCustomTitlebar();
+            }}
+        }}
+    }})();"#,
+        label, decorations, transparent, fullscreen, decorations
+    )
 }
 
 struct FerrumWebViewDelegate {
@@ -271,6 +301,13 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     let title = args.get("title").and_then(|v| v.as_str()).unwrap_or("Ferrumite Child").to_string();
                                     let w = args.get("width").and_then(|v| v.as_f64()).unwrap_or(800.0);
                                     let h = args.get("height").and_then(|v| v.as_f64()).unwrap_or(600.0);
+                                    let resizable = args.get("resizable").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let decorations = args.get("decorations")
+                                        .or_else(|| args.get("decoration"))
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(true); // Default native title window!
+                                    let transparent = args.get("transparent").and_then(|v| v.as_bool()).unwrap_or(false);
+                                    let fullscreen = args.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(false);
                                     let html_path = args.get("html_path").and_then(|v| v.as_str()).unwrap_or("ui/index.html").to_string();
 
                                     let _ = event_loop_proxy.send_event(FerrumAppEvent::SpawnWindow {
@@ -278,7 +315,10 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                         title,
                                         width: w,
                                         height: h,
-                                        resizable: true,
+                                        resizable,
+                                        decorations,
+                                        transparent,
+                                        fullscreen,
                                         html_path,
                                     });
                                     Ok(serde_json::Value::Null)
@@ -933,7 +973,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     });
 
                     let user_content_manager = Rc::new(UserContentManager::new(servo));
-                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js())));
+                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js(&label, win_config.decorations, win_config.transparent, win_config.fullscreen))));
 
                     let baseline_css = "/* Native Preloaded Baseline CSS Styles */\n\
                                          .card, .grid-item { min-height: 0; min-width: 0; }".to_string();
@@ -997,15 +1037,25 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     }
                 }
             }
-            FerrumAppEvent::SpawnWindow { label, title, width, height, resizable, html_path } => {
+            FerrumAppEvent::SpawnWindow {
+                label,
+                title,
+                width,
+                height,
+                resizable,
+                decorations,
+                transparent,
+                fullscreen,
+                html_path,
+            } => {
                 println!("[App] Spawning dynamic child window: '{}' (Title: '{}')", label, title);
                 
                 let config = self.core.config();
                 let win_config_opt = config.windows.iter().find(|w| w.label == label);
 
-                let actual_decorations = win_config_opt.map(|c| c.decorations).unwrap_or(true);
-                let actual_transparent = win_config_opt.map(|c| c.transparent).unwrap_or(false);
-                let actual_fullscreen = win_config_opt.map(|c| c.fullscreen).unwrap_or(false);
+                let actual_decorations = win_config_opt.map(|c| c.decorations).unwrap_or(decorations);
+                let actual_transparent = win_config_opt.map(|c| c.transparent).unwrap_or(transparent);
+                let actual_fullscreen = win_config_opt.map(|c| c.fullscreen).unwrap_or(fullscreen);
                 let actual_resizable = win_config_opt.map(|c| c.resizable).unwrap_or(resizable);
                 let actual_width = win_config_opt.map(|c| c.width).unwrap_or(width);
                 let actual_height = win_config_opt.map(|c| c.height).unwrap_or(height);
@@ -1058,7 +1108,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     });
                     
                     let user_content_manager = Rc::new(UserContentManager::new(self.servo.as_ref().unwrap()));
-                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js())));
+                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js(&label, actual_decorations, actual_transparent, actual_fullscreen))));
                     
                     let webview = WebViewBuilder::new(self.servo.as_ref().unwrap(), rendering_context.clone())
                         .url(url)
@@ -1426,6 +1476,20 @@ mod tests {
         assert!(result.is_some());
         let res_val = result.unwrap();
         assert!(res_val.is_ok());
+    }
+
+    #[test]
+    fn test_get_injected_js_generation() {
+        let js = get_injected_js("dashboard", true, false, true);
+        assert!(js.contains("label: \"dashboard\""));
+        assert!(js.contains("decorations: true"));
+        assert!(js.contains("transparent: false"));
+        assert!(js.contains("fullscreen: true"));
+        assert!(js.contains("hideCustomTitlebar"));
+
+        let js_no_dec = get_injected_js("dashboard", false, false, true);
+        assert!(js_no_dec.contains("decorations: false"));
+        assert!(js_no_dec.contains("if (false) {"));
     }
 }
 
