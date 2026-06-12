@@ -10,4 +10,10 @@ pub trait FerrumPlugin: Send + Sync {
 
     /// Fired right before the host unloads or purges the plugin linear memory space.
     fn on_unload(&self, ctx: PluginContext);
+
+    /// Optional hook for responding to events broadcasted by the Renderer process.
+    fn on_renderer_event(&self, _ctx: PluginContext, _event: &str, _payload: &[u8]) {}
+
+    /// Optional hook for responding to events broadcasted by the GPU process.
+    fn on_gpu_event(&self, _ctx: PluginContext, _event: &str, _payload: &[u8]) {}
 }
