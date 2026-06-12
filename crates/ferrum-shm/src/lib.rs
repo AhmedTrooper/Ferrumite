@@ -11,6 +11,45 @@ pub enum ShmState {
     ReadyToRead = 2,
 }
 
+/// Identifies the purpose of a shared memory segment
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ShmSegmentType {
+    /// Main → Renderer: Configuration updates, window state
+    ConfigUpdate,
+    /// Renderer → GPU: Rendered frame buffer for compositing
+    FrameBuffer {
+        width: u32,
+        height: u32,
+        stride: u32,
+    },
+    /// GPU → Renderer: Composited result for pixel readback (headless mode)
+    CompositeResult,
+}
+
+/// A named shared memory segment with atomic header for synchronization
+pub struct ShmChannel {
+    pub segment_type: ShmSegmentType,
+    pub segment: FerrumShm,
+}
+
+impl ShmChannel {
+    pub fn create(os_handle_id: &str, segment_type: ShmSegmentType, size: usize) -> Result<Self, ShmemError> {
+        let segment = FerrumShm::create(os_handle_id, size)?;
+        Ok(Self {
+            segment_type,
+            segment,
+        })
+    }
+
+    pub fn attach(os_handle_id: &str, segment_type: ShmSegmentType) -> Result<Self, ShmemError> {
+        let segment = FerrumShm::attach(os_handle_id)?;
+        Ok(Self {
+            segment_type,
+            segment,
+        })
+    }
+}
+
 /// A highly optimized, zero-copy Shared Memory ring buffer allocation block.
 pub struct FerrumShm {
     shmem: Shmem,

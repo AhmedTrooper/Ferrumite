@@ -14,21 +14,29 @@ pub enum SandboxError {
     DropPrivilegesFailed,
 }
 
-/// Structural container configuration parameters governing the child execution context limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SandboxConfig {
-    pub deny_network: bool,
-    pub isolate_pid: bool,
-    pub restrict_filesystem: bool,
+pub enum SandboxProfile {
+    Renderer,
+    Gpu,
+    PluginBroker,
+    PluginWorker,
 }
 
-impl SandboxConfig {
-    /// Returns an airtight, default-deny baseline configuration profile.
-    pub const fn production_default() -> Self {
-        Self {
-            deny_network: true,
-            isolate_pid: true,
-            restrict_filesystem: true,
-        }
+pub fn apply_sandbox(profile: SandboxProfile) -> Result<(), SandboxError> {
+    #[cfg(target_os = "linux")]
+    {
+        unsafe { linux::apply_linux_sandbox(profile) }
+    }
+    #[cfg(target_os = "macos")]
+    {
+        unsafe { macos::enforce_macos_sandbox(profile) }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        unsafe { windows::enforce_windows_sandbox(profile) }
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+    {
+        Err(SandboxError::UnimplementedPlatform)
     }
 }

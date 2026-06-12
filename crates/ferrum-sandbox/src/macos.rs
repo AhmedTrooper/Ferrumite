@@ -1,7 +1,7 @@
 // Inside /crates/ferrum-sandbox/src/macos.rs
-use crate::{SandboxConfig, SandboxError};
+use crate::{SandboxProfile, SandboxError};
 
-pub unsafe fn enforce_macos_sandbox(_config: &SandboxConfig) -> Result<(), SandboxError> {
+pub unsafe fn enforce_macos_sandbox(_profile: SandboxProfile) -> Result<(), SandboxError> {
     // Stubs cleanly out for alternative compilation profiles
     Ok(())
 }

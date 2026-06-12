@@ -1,6 +1,6 @@
 // Inside /crates/ferrum-sandbox/src/windows.rs
-use crate::{SandboxConfig, SandboxError};
+use crate::{SandboxProfile, SandboxError};
 
-pub unsafe fn enforce_windows_sandbox(_config: &SandboxConfig) -> Result<(), SandboxError> {
+pub unsafe fn enforce_windows_sandbox(_profile: SandboxProfile) -> Result<(), SandboxError> {
     Ok(())
 }
