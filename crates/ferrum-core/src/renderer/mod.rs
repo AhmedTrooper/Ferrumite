@@ -197,7 +197,75 @@ impl ServoRenderer {
     }
 }
 
-pub async fn run_renderer_loop() -> Result<(), Box<dyn std::error::Error>> {
+use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, HandshakeMessage};
+use ipc_channel::ipc::{self, IpcSender, IpcReceiver};
+
+pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
+    println!("[Renderer Node] Starting isolated Servo Renderer process.");
+
+    // 1. Connect to main via IpcSender::connect(bootstrap_token)
+    let broker_sender: IpcSender<HandshakeMessage> = IpcSender::connect(bootstrap_token.to_string())?;
+    
+    // Create our receiving channel
+    let (my_sender, my_receiver) = ipc::channel()?;
+    let (reply_tx, reply_rx) = ipc::channel()?;
+    
+    broker_sender.send(HandshakeMessage { 
+        sender: my_sender,
+        reply_sender: reply_tx,
+    })?;
+
+    // Get the sender back from Main
+    let main_sender = reply_rx.recv()?;
+    println!("[Renderer Node] Handshake complete.");
+
+    // 3. Create ShmChannel
+    // let shm = ferrum_shm::ShmChannel::create("ferrum_frame", ferrum_shm::ShmSegmentType::FrameBuffer { width: 800, height: 600, stride: 800 * 4 }, 800 * 600 * 4)?;
+
+    // 4. Create ServoRenderer with SoftwareRenderingContext
+    // let mut renderer = ServoRenderer::new(800, 600, "<html><body>Hello Servo</body></html>".to_string())?;
+
+    // 5. Enter event loop
+    loop {
+        // In a real implementation we would poll the IPC receiver with a timeout,
+        // so we can continually spin the Servo event loop and render frames.
+        let packet = match my_receiver.recv() {
+            Ok(p) => p,
+            Err(_) => break, // Disconnected
+        };
+
+        let header_size = std::mem::size_of::<MessageHeader>();
+        if packet.len() < header_size { continue; }
+
+        if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+            match header.msg_type {
+                MessageType::InitializeRenderer => {
+                    println!("[Renderer Node] Received InitializeRenderer.");
+                }
+                MessageType::ResizeRenderer => {
+                    println!("[Renderer Node] Received ResizeRenderer.");
+                }
+                MessageType::MouseEvent => {
+                    // renderer.handle_mouse_click(...)
+                }
+                MessageType::KeyboardEvent => {
+                    // renderer.handle_keyboard_event(...)
+                }
+                MessageType::Shutdown => {
+                    println!("[Renderer Node] Shutting down.");
+                    break;
+                }
+                _ => {}
+            }
+        }
+        
+        // After processing IPC, we would call:
+        // renderer.render_frame(shm.segment.as_mut_slice(), 800, 600);
+        // And then notify GPU
+        // let composite = GpuCompositeFramePayload { shm_segment_id: "ferrum_frame".to_string(), frame_id: 1 };
+        // serialize and send to Main (who routes to GPU)
+    }
+
     Ok(())
 }
 
