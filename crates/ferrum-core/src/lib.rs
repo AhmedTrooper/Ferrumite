@@ -3,6 +3,7 @@
 pub mod host;
 pub mod ipc;
 pub mod plugin_host;
+pub mod plugin_worker;
 pub mod renderer;
 pub mod gpu;
 

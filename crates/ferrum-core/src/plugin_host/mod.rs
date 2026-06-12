@@ -1,5 +1,3 @@
-pub mod host_calls;
-
 use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, PluginSpawnPayload, HandshakeMessage, ChannelGrantPayload};
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender, IpcReceiver};
 use std::collections::HashMap;
