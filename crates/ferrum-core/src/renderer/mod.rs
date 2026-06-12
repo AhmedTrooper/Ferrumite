@@ -161,7 +161,7 @@ impl ServoRenderer {
     }
 
     /// Renders a frame using Servo's output into the provided RGBA buffer.
-    pub fn render_frame(&mut self, buffer: &mut [u8], width: u32, height: u32) {
+    pub fn render_frame(&mut self, buffer: &mut [u8], width: u32, height: u32) -> bool {
         self.servo.spin_event_loop();
 
         let is_resized = width != self.size.width || height != self.size.height;
@@ -172,7 +172,7 @@ impl ServoRenderer {
         let should_render =
             is_resized || self.delegate.take_frame_ready() || self.webview.clone().animating();
         if !should_render {
-            return;
+            return false;
         }
 
         self.rendering_context.prepare_for_rendering();
@@ -194,11 +194,13 @@ impl ServoRenderer {
         }
 
         self.rendering_context.present();
+        true
     }
 }
 
-use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, HandshakeMessage};
+use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, HandshakeMessage, InitializeRendererPayload, ResizeRendererPayload, MouseEventPayload, KeyboardEventPayload, GpuCompositeFramePayload, ScrollEventPayload, HoverEventPayload};
 use ipc_channel::ipc::{self, IpcSender, IpcReceiver};
+use ferrum_shm::{ShmChannel, ShmSegmentType};
 
 pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
     println!("[Renderer Node] Starting isolated Servo Renderer process.");
@@ -219,51 +221,113 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
     let main_sender = reply_rx.recv()?;
     println!("[Renderer Node] Handshake complete.");
 
-    // 3. Create ShmChannel
-    // let shm = ferrum_shm::ShmChannel::create("ferrum_frame", ferrum_shm::ShmSegmentType::FrameBuffer { width: 800, height: 600, stride: 800 * 4 }, 800 * 600 * 4)?;
-
-    // 4. Create ServoRenderer with SoftwareRenderingContext
-    // let mut renderer = ServoRenderer::new(800, 600, "<html><body>Hello Servo</body></html>".to_string())?;
+    let mut renderer: Option<ServoRenderer> = None;
+    let mut shm: Option<ShmChannel> = None;
+    let mut width: u32 = 800;
+    let mut height: u32 = 600;
+    let mut frame_id: u64 = 0;
 
     // 5. Enter event loop
     loop {
-        // In a real implementation we would poll the IPC receiver with a timeout,
-        // so we can continually spin the Servo event loop and render frames.
-        let packet = match my_receiver.recv() {
-            Ok(p) => p,
-            Err(_) => break, // Disconnected
-        };
+        // Poll the IPC receiver without blocking forever, allowing Servo to render
+        let packet_res = my_receiver.try_recv();
 
-        let header_size = std::mem::size_of::<MessageHeader>();
-        if packet.len() < header_size { continue; }
+        if let Ok(packet) = packet_res {
+            let header_size = std::mem::size_of::<MessageHeader>();
+            if packet.len() >= header_size {
+                if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+                    let payload = &packet[header_size..];
+                    match header.msg_type {
+                        MessageType::InitializeRenderer => {
+                            if let Ok(init) = serde_json::from_slice::<InitializeRendererPayload>(payload) {
+                                println!("[Renderer Node] Received InitializeRenderer. OS ID: {}", init.shm_info.os_id);
+                                width = init.shm_info.width;
+                                height = init.shm_info.height;
+                                
+                                // Create ShmChannel
+                                match ShmChannel::create(&init.shm_info.os_id, ShmSegmentType::FrameBuffer { width, height, stride: width * 4 }, init.shm_info.size) {
+                                    Ok(s) => shm = Some(s),
+                                    Err(e) => eprintln!("[Renderer Node] Failed to create ShmChannel: {:?}", e),
+                                }
 
-        if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
-            match header.msg_type {
-                MessageType::InitializeRenderer => {
-                    println!("[Renderer Node] Received InitializeRenderer.");
+                                // Create ServoRenderer
+                                match ServoRenderer::new(width, height, init.shm_info.html_content) {
+                                    Ok(r) => renderer = Some(r),
+                                    Err(e) => eprintln!("[Renderer Node] Failed to create ServoRenderer: {:?}", e),
+                                }
+                            }
+                        }
+                        MessageType::ResizeRenderer => {
+                            if let Ok(resize) = serde_json::from_slice::<ResizeRendererPayload>(payload) {
+                                println!("[Renderer Node] Received ResizeRenderer: {}x{}", resize.width, resize.height);
+                                width = resize.width;
+                                height = resize.height;
+                                if let Some(r) = renderer.as_mut() {
+                                    r.resize(width, height);
+                                }
+                            }
+                        }
+                        MessageType::MouseEvent => {
+                            if let Ok(mouse) = serde_json::from_slice::<MouseEventPayload>(payload) {
+                                if let Some(r) = renderer.as_mut() {
+                                    // simple mapping: if state == 1 (Down), else Up (handled via click for now)
+                                    r.handle_mouse_click(mouse.x, mouse.y);
+                                }
+                            }
+                        }
+                        MessageType::KeyboardEvent => {
+                            if let Ok(kb) = serde_json::from_slice::<KeyboardEventPayload>(payload) {
+                                if let Some(r) = renderer.as_mut() {
+                                    r.handle_keyboard_event(kb.is_backspace, kb.text);
+                                }
+                            }
+                        }
+                        MessageType::HoverEvent => {
+                            if let Ok(hover) = serde_json::from_slice::<HoverEventPayload>(payload) {
+                                if let Some(r) = renderer.as_mut() {
+                                    r.handle_hover(hover.x, hover.y);
+                                }
+                            }
+                        }
+                        MessageType::ScrollEvent => {
+                            if let Ok(scroll) = serde_json::from_slice::<ScrollEventPayload>(payload) {
+                                if let Some(r) = renderer.as_mut() {
+                                    r.handle_scroll(scroll.dx, scroll.dy);
+                                }
+                            }
+                        }
+                        MessageType::Shutdown => {
+                            println!("[Renderer Node] Shutting down.");
+                            break;
+                        }
+                        _ => {}
+                    }
                 }
-                MessageType::ResizeRenderer => {
-                    println!("[Renderer Node] Received ResizeRenderer.");
-                }
-                MessageType::MouseEvent => {
-                    // renderer.handle_mouse_click(...)
-                }
-                MessageType::KeyboardEvent => {
-                    // renderer.handle_keyboard_event(...)
-                }
-                MessageType::Shutdown => {
-                    println!("[Renderer Node] Shutting down.");
-                    break;
-                }
-                _ => {}
             }
+        } else if let Err(ipc_channel::ipc::TryRecvError::IpcError(ipc_channel::ipc::IpcError::Disconnected)) = packet_res {
+            break;
         }
-        
-        // After processing IPC, we would call:
-        // renderer.render_frame(shm.segment.as_mut_slice(), 800, 600);
-        // And then notify GPU
-        // let composite = GpuCompositeFramePayload { shm_segment_id: "ferrum_frame".to_string(), frame_id: 1 };
-        // serialize and send to Main (who routes to GPU)
+
+        // After processing IPC (or if none), render the frame
+        if let (Some(r), Some(s)) = (renderer.as_mut(), shm.as_mut()) {
+            let buffer = unsafe { s.segment.as_mut_slice() };
+            if r.render_frame(buffer, width, height) {
+                frame_id += 1;
+                // Notify GPU via Main
+                let composite = GpuCompositeFramePayload { 
+                    shm_segment_id: s.segment.get_os_id().to_string(), 
+                    frame_id 
+                };
+                let payload_bytes = serde_json::to_vec(&composite).unwrap_or_default();
+                let out_header = MessageHeader::new(MessageType::GpuCompositeFrame, 0, 0, 0, payload_bytes.len() as u32);
+                let mut out_packet = ferrum_ipc_protocol::codec::serialize_header(&out_header).to_vec();
+                out_packet.extend_from_slice(&payload_bytes);
+                let _ = main_sender.send(out_packet);
+            }
+        } else {
+            // Sleep briefly if we haven't initialized yet to avoid 100% CPU
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
     }
 
     Ok(())

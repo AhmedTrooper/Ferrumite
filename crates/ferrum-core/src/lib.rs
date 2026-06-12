@@ -168,6 +168,7 @@ impl FerrumEngineCore {
                                 }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
+                                    crate::ipc::wake_event_loop();
                                 }
                             }
                         }

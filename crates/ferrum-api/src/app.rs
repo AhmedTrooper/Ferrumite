@@ -3,17 +3,20 @@ use crate::window::WindowBuilder;
 use ferrum_core::FerrumEngineCore;
 use ferrum_core::host::window::FerrumWindowBridge;
 use std::collections::HashMap;
-use std::path::PathBuf;
 use std::sync::Arc;
-use std::rc::Rc;
+use std::path::PathBuf;
 use winit::application::ApplicationHandler;
-use winit::event::WindowEvent;
-use winit::event_loop::{ControlFlow, EventLoop};
+use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
+use winit::event_loop::{ActiveEventLoop, EventLoop, ControlFlow, EventLoopProxy};
 use winit::window::Window;
+use softbuffer::{Context, Surface};
+use ferrum_shm::{ShmChannel, ShmSegmentType};
+use std::rc::Rc;
 
 use servo::{
     DevicePoint, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent,
-    MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
+    MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
     Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
     WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
     RenderingContext, ConsoleLogLevel, UserContentManager, UserScript,
@@ -741,6 +744,9 @@ impl App {
             webviews: HashMap::new(),
             rendering_contexts: HashMap::new(),
             window_bridges: HashMap::new(),
+            soft_contexts: HashMap::new(),
+            soft_surfaces: HashMap::new(),
+            shm_readers: HashMap::new(),
         };
 
         event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
@@ -769,6 +775,9 @@ struct AppRunner {
     webviews: HashMap<winit::window::WindowId, WebView>,
     rendering_contexts: HashMap<winit::window::WindowId, Rc<WindowRenderingContext>>,
     window_bridges: HashMap<winit::window::WindowId, FerrumWindowBridge>,
+    soft_contexts: HashMap<winit::window::WindowId, Arc<softbuffer::Context<Arc<Window>>>>,
+    soft_surfaces: HashMap<winit::window::WindowId, softbuffer::Surface<Arc<Window>, Arc<Window>>>,
+    shm_readers: HashMap<winit::window::WindowId, ShmChannel>,
 }
 
 impl AppRunner {
@@ -933,6 +942,14 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         self.window = Some(Arc::clone(&window_arc));
                         self.window_bridge = Some(bridge.clone());
                     }
+                    if let Ok(context) = softbuffer::Context::new(Arc::clone(&window_arc)) {
+                        let context_arc = Arc::new(context);
+                        if let Ok(surface) = softbuffer::Surface::new(&context_arc, Arc::clone(&window_arc)) {
+                            self.soft_contexts.insert(window_id, context_arc);
+                            self.soft_surfaces.insert(window_id, surface);
+                        }
+                    }
+
                     self.window_id_to_label.insert(window_id, label);
                     self.window_bridges.insert(window_id, bridge);
                 }
@@ -949,6 +966,14 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     event_loop.exit();
                     return;
                 }
+                
+                // Wake all windows to redraw
+                for (id, _label) in &self.window_id_to_label {
+                    if let Some(window) = self.registry.get_by_id(id) {
+                        window.request_redraw();
+                    }
+                }
+
                 if let Some(ref servo) = self.servo {
                     servo.spin_event_loop();
                 }
@@ -1105,7 +1130,44 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::RedrawRequested => {
-                // Redraw is now handled by the GPU process via IPC
+                if let Some(surface) = self.soft_surfaces.get_mut(&window_id) {
+                    if let Some(window) = self.registry.get_by_id(&window_id) {
+                        let size = window.inner_size();
+                        if size.width > 0 && size.height > 0 {
+                            let _ = surface.resize(
+                                std::num::NonZeroU32::new(size.width).unwrap(),
+                                std::num::NonZeroU32::new(size.height).unwrap(),
+                            );
+                            if let Ok(mut buffer) = surface.buffer_mut() {
+                                // Find or attach ShmChannel
+                                if !self.shm_readers.contains_key(&window_id) {
+                                    let os_id = format!("ferrum_frame_{:?}", window_id);
+                                    if let Ok(shm) = ShmChannel::attach(&os_id, ShmSegmentType::CompositeResult) {
+                                        self.shm_readers.insert(window_id, shm);
+                                    }
+                                }
+                                
+                                if let Some(shm) = self.shm_readers.get(&window_id) {
+                                    let slice = shm.segment.as_slice();
+                                    // softbuffer expects ARGB 0RGB format, while Servo provides RGBA.
+                                    // Let's do a fast byte-swizzle copy
+                                    let expected_bytes = (size.width * size.height * 4) as usize;
+                                    if slice.len() >= expected_bytes {
+                                        for (i, pixel) in buffer.iter_mut().enumerate() {
+                                            let src_idx = i * 4;
+                                            let r = slice[src_idx] as u32;
+                                            let g = slice[src_idx + 1] as u32;
+                                            let b = slice[src_idx + 2] as u32;
+                                            // let a = slice[src_idx + 3] as u32;
+                                            *pixel = (r << 16) | (g << 8) | b;
+                                        }
+                                    }
+                                }
+                                let _ = buffer.present();
+                            }
+                        }
+                    }
+                }
             }
             WindowEvent::Resized(physical_size) => {
                 if let Some(window) = self.registry.get_by_id(&window_id) {
