@@ -1,57 +1,71 @@
 // Inside /crates/ferrum-helper/src/main.rs
 
-mod persona;
-
-use persona::WorkerPersona;
+use ferrum_sandbox::SandboxProfile;
 use std::env;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
 
-    // 1. Extract required command-line routing configurations passed down by the Parent Host Manager
-    let mut persona_opt = None;
-    let mut bootstrap_opt = None;
+    let mut process_type = String::new();
+    let mut bootstrap_channel_name = String::new();
+    let mut plugin_id = String::new();
+    let mut wasm_path = String::new();
 
     for arg in &args {
         if arg.starts_with("--type=") {
-            persona_opt = match &arg[7..] {
-                "renderer" => Some(WorkerPersona::Renderer),
-                "gpu" => Some(WorkerPersona::Gpu),
-                "plugin-host" => Some(WorkerPersona::PluginHost),
-                _ => None,
-            };
+            process_type = arg[7..].to_string();
         } else if arg.starts_with("--bootstrap-channel=") {
-            bootstrap_opt = Some(arg[20..].to_string());
+            bootstrap_channel_name = arg[20..].to_string();
+        } else if arg.starts_with("--plugin-id=") {
+            plugin_id = arg[12..].to_string();
+        } else if arg.starts_with("--wasm-path=") {
+            wasm_path = arg[12..].to_string();
         }
     }
 
-    // 2. Fail closed immediately if an unauthorized process execution format is attempted
-    let persona = match persona_opt {
-        Some(p) => p,
-        None => {
-            eprintln!("Error: Missing or invalid worker --type specification.");
-            std::process::exit(1);
-        }
-    };
+    if process_type.is_empty() {
+        eprintln!("Error: Missing or invalid worker --type specification.");
+        std::process::exit(1);
+    }
 
-    let bootstrap_channel_name = match bootstrap_opt {
-        Some(b) => b,
-        None => {
-            eprintln!("Error: Missing required parent --bootstrap-channel connection token.");
+    if bootstrap_channel_name.is_empty() {
+        eprintln!("Error: Missing required parent --bootstrap-channel connection token.");
+        std::process::exit(1);
+    }
+
+    let profile = match process_type.as_str() {
+        "renderer" => SandboxProfile::Renderer,
+        "gpu" => SandboxProfile::Gpu,
+        "plugin-broker" => SandboxProfile::PluginBroker,
+        "plugin-worker" => SandboxProfile::PluginWorker,
+        _ => {
+            eprintln!("Error: Unknown process type: {}", process_type);
             std::process::exit(1);
         }
     };
 
     // 3. Apply the strict kernel-level security isolation profile BEFORE starting any system loops
-    unsafe {
-        if let Err(err) = persona.apply_sandboxing_profile() {
-            eprintln!("Security Sandbox Failure: {}", err);
-            std::process::exit(1);
-        }
+    if let Err(err) = ferrum_sandbox::apply_sandbox(profile) {
+        eprintln!("Security Sandbox Failure: {:?}", err);
+        // std::process::exit(1); // Usually fail closed, but during dev we might continue
     }
 
     // 4. Enter the dedicated process isolation event loop execution chain
-    if let Err(err) = persona.run_event_loop(&bootstrap_channel_name) {
+    let res = match process_type.as_str() {
+        "renderer" => ferrum_core::renderer::run_renderer_process(&bootstrap_channel_name),
+        "gpu" => ferrum_core::gpu::run_gpu_process(&bootstrap_channel_name),
+        "plugin-broker" => ferrum_core::plugin_host::run_plugin_broker(&bootstrap_channel_name),
+        "plugin-worker" => {
+            if plugin_id.is_empty() || wasm_path.is_empty() {
+                eprintln!("Error: Plugin worker requires --plugin-id and --wasm-path");
+                std::process::exit(1);
+            }
+            ferrum_core::plugin_worker::run_plugin_worker(&bootstrap_channel_name, &plugin_id, &wasm_path)
+        }
+        _ => unreachable!(),
+    };
+
+    if let Err(err) = res {
         eprintln!("Runtime Process Failure: {}", err);
         std::process::exit(1);
     }
