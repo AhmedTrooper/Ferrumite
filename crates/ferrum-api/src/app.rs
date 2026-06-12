@@ -469,7 +469,7 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                 payload.len() as u32
                             );
                             let _ = router.dispatch_packet(
-                                ferrum_core::ipc::ProcessIdentity::PluginHost,
+                                ferrum_core::ipc::ProcessIdentity::PluginBroker,
                                 &header,
                                 &payload
                             ).await;
@@ -708,79 +708,8 @@ impl App {
         // ────────────────────────────────────────────────────────────────────
 
         let core_clone = Arc::clone(&self.core);
-        let router = core_clone.router();
-        
-        // Create an IPC channel for the Renderer (WebView)
-        let (tx, rx) = ipc_channel::ipc::channel::<Vec<u8>>().unwrap();
-        
-        // Register the Renderer node with the central router
-        let router_clone = Arc::clone(&router);
         tokio::spawn(async move {
-            router_clone.register_node(ferrum_core::ipc::ProcessIdentity::Renderer, tx).await;
             core_clone.run_loop().await;
-        });
-
-        // Spawn a task to listen for packets sent to the Renderer
-        tokio::spawn(async move {
-            while let Ok(packet) = rx.recv() {
-                let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
-                if packet.len() >= header_size {
-                    if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
-                        let payload = &packet[header_size..];
-                        if header.msg_type == ferrum_ipc_protocol::messages::MessageType::CommandResponse {
-                            let response_str = String::from_utf8_lossy(payload).to_string();
-                            let response_json = if serde_json::from_str::<serde_json::Value>(&response_str).is_ok() {
-                                response_str
-                            } else {
-                                serde_json::to_string(&response_str).unwrap_or_else(|_| "null".to_string())
-                            };
-                            
-                            // Lookup the original callback ID
-                            let callback_id = get_callbacks().lock().unwrap().remove(&header.sequence_id);
-                            if let Some(cb_id) = callback_id {
-                                let callback_script = if let Ok(val) = serde_json::from_str::<serde_json::Value>(&response_json) {
-                                    if let Some(ok_val) = val.get("ok") {
-                                        let ok_str = serde_json::to_string(ok_val).unwrap_or_else(|_| "null".to_string());
-                                        format!(
-                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
-                                                window.__ferrum_callbacks['{}'].resolve({}); \
-                                                delete window.__ferrum_callbacks['{}']; \
-                                            }}",
-                                            cb_id, cb_id, ok_str, cb_id
-                                        )
-                                    } else if let Some(err_val) = val.get("err") {
-                                        let err_str = serde_json::to_string(err_val).unwrap_or_else(|_| "null".to_string());
-                                        format!(
-                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
-                                                window.__ferrum_callbacks['{}'].reject({}); \
-                                                delete window.__ferrum_callbacks['{}']; \
-                                            }}",
-                                            cb_id, cb_id, err_str, cb_id
-                                        )
-                                    } else {
-                                        format!(
-                                            "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
-                                                window.__ferrum_callbacks['{}'].resolve({}); \
-                                                delete window.__ferrum_callbacks['{}']; \
-                                            }}",
-                                            cb_id, cb_id, response_json, cb_id
-                                        )
-                                    }
-                                } else {
-                                    format!(
-                                        "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
-                                            window.__ferrum_callbacks['{}'].resolve({}); \
-                                            delete window.__ferrum_callbacks['{}']; \
-                                        }}",
-                                        cb_id, cb_id, response_json, cb_id
-                                    )
-                                };
-                                ferrum_core::ipc::push_js_script(callback_script);
-                            }
-                        }
-                    }
-                }
-            }
         });
 
         let proxy = event_loop.create_proxy();
@@ -965,96 +894,12 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     self.registry.register(label.clone(), Arc::clone(&window_arc));
                     let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
                     
-                    let display_handle = event_loop.display_handle().expect("Failed to get display handle");
-                    let window_handle = window_arc.window_handle().expect("Failed to get window handle");
-
-                    let rendering_context = Rc::new(
-                        WindowRenderingContext::new(display_handle, window_handle, window_arc.inner_size())
-                            .expect("Could not create WindowRenderingContext for window."),
-                    );
-
-                    rendering_context.make_current().expect("Failed to make rendering context current");
-
-                    // Instantiate Servo if this is the first window.
-                    if self.servo.is_none() {
-                        let mut preferences = servo::Preferences::default();
-                        preferences.layout_grid_enabled = true;
-                        preferences.layout_columns_enabled = true;
-                        preferences.layout_writing_mode_enabled = true;
-                        preferences.layout_container_queries_enabled = true;
-                        preferences.layout_css_attr_enabled = true;
-                        preferences.dom_visual_viewport_enabled = true;
-                        preferences.dom_adoptedstylesheet_enabled = true;
-
-                        let waker = RenderWaker(self.event_loop_proxy.clone());
-                        let servo = ServoBuilder::default()
-                            .event_loop_waker(Box::new(waker))
-                            .preferences(preferences)
-                            .build();
-                        servo.setup_logging();
-                        self.servo = Some(servo);
-                    }
-
-                    let servo = self.servo.as_ref().unwrap();
-
-                    // Resolve window URL via the embedded asset HTTP server.
-                    // Falls back gracefully if server hasn't started yet.
-                    let html_path_str = win_config.html_path.as_deref()
-                        .unwrap_or_else(|| self.html_path.as_ref()
-                            .and_then(|p| p.to_str())
-                            .unwrap_or("index.html"));
-                    let url = asset_server::resolve_window_url(html_path_str);
-
-                    let delegate = Rc::new(FerrumWebViewDelegate {
-                        label: label.clone(),
-                        window: Arc::clone(&window_arc),
-                        frame_ready: Arc::clone(&self.frame_ready),
-                        core: Arc::clone(&self.core),
-                        event_loop_proxy: self.event_loop_proxy.clone(),
-                        visible: if has_splash && label == "main" { true } else { win_config.visible },
-                    });
-
-                    let user_content_manager = Rc::new(UserContentManager::new(servo));
-                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js(&label, win_config.decorations, win_config.transparent, win_config.fullscreen))));
-
-                    let baseline_css = "/* Native Preloaded Baseline CSS Styles */\n\
-                                         .card, .grid-item { min-height: 0; min-width: 0; }".to_string();
-                    let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
-                        baseline_css,
-                        Url::parse("about:ferrum-default-style").unwrap(),
-                    ));
-                    user_content_manager.add_stylesheet(user_stylesheet);
-
-                    for (idx_css, css_string) in self.preloaded_css.iter().enumerate() {
-                        let user_stylesheet = Rc::new(servo::user_contents::UserStyleSheet::new(
-                            css_string.clone(),
-                            Url::parse(&format!("about:ferrum-user-style-{}", idx_css)).unwrap(),
-                        ));
-                        user_content_manager.add_stylesheet(user_stylesheet);
-                    }
-
-                    let webview = WebViewBuilder::new(servo, rendering_context.clone())
-                        .url(url)
-                        .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
-                        .delegate(delegate)
-                        .user_content_manager(user_content_manager)
-                        .build();
-
-                    webview.show();
-                    webview.resize(window_arc.inner_size());
-                    servo.spin_event_loop();
-
                     // If this is the first (main) window, store main window properties
                     if idx == 0 {
                         self.window = Some(Arc::clone(&window_arc));
                         self.window_bridge = Some(bridge.clone());
-                        self.rendering_context = Some(rendering_context.clone());
-                        self.webview = Some(webview.clone());
                     }
-
                     self.window_id_to_label.insert(window_id, label);
-                    self.webviews.insert(window_id, webview);
-                    self.rendering_contexts.insert(window_id, rendering_context);
                     self.window_bridges.insert(window_id, bridge);
                 }
             }

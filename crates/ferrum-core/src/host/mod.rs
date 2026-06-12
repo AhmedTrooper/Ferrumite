@@ -64,7 +64,7 @@ impl FerrumHostManager {
         let persona_flag = match persona {
             ProcessIdentity::Renderer => "--type=renderer",
             ProcessIdentity::Gpu => "--type=gpu",
-            ProcessIdentity::PluginHost => "--type=plugin-host",
+            ProcessIdentity::PluginBroker => "--type=plugin-broker",
             ProcessIdentity::Main => return Err(HostManagerError::BinarySpawnFailed),
         };
 

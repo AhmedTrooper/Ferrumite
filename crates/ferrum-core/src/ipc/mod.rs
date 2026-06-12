@@ -20,7 +20,7 @@ pub enum ProcessIdentity {
     Main = 0,
     Renderer = 1,
     Gpu = 2,
-    PluginHost = 3,
+    PluginBroker = 3,
 }
 
 pub type CommandHandler = Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;

@@ -45,13 +45,13 @@ impl FerrumEngineCore {
         &self,
         helper_binary_path: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        // We no longer spawn the Renderer and GPU workers separately because we render directly on-screen using Servo's native GPU context in the Main process.
+        println!("[Main Process] Bootstrapping isolated child processes...");
         
-        // Fire up the isolated WebAssembly runtime Plugin Host context
-        self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginHost).await?;
+        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer).await?;
+        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu).await?;
+        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginBroker).await?;
 
-        println!("[Main Process] Isolated Wasm Plugin Host sandbox initialized and tracking cleanly.");
+        println!("[Main Process] All 3 isolated process sandboxes initialized securely.");
         Ok(())
     }
 
@@ -137,7 +137,7 @@ impl FerrumEngineCore {
                                                 &response_payload
                                             ).await;
                                         } else {
-                                            println!("[Main Process] Command '{}' not found in Main, delegating to PluginHost...", req.name);
+                                            println!("[Main Process] Command '{}' not found in Main, delegating to PluginBroker...", req.name);
                                             let plugin_header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                 ferrum_ipc_protocol::messages::MessageType::PluginCommand,
                                                 header.sequence_id,
@@ -146,7 +146,7 @@ impl FerrumEngineCore {
                                             );
 
                                             let _ = router.dispatch_packet(
-                                                ProcessIdentity::PluginHost,
+                                                ProcessIdentity::PluginBroker,
                                                 &plugin_header,
                                                 payload
                                             ).await;
