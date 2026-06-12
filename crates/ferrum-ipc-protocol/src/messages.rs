@@ -18,9 +18,8 @@ pub struct PluginId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapabilityToken(pub u64);
 
-/// Explicit transaction block mapping cross-process message variations.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[repr(u8)]
+#[repr(u16)]
 pub enum MessageType {
     InvokeCommand = 0,
     CommandResponse = 1,
@@ -38,6 +37,143 @@ pub enum MessageType {
     PluginCommand = 13,
     GpuCommand = 14,
     EmitEvent = 15,
+
+    // ── NEW: GPU Process Messages ──
+    GpuInit = 16,
+    GpuCompositeFrame = 17,
+    GpuFramePresented = 18,
+    GpuReadyForFrame = 19,
+    GpuResize = 20,
+    GpuError = 21,
+
+    // ── NEW: Plugin Broker Messages ──
+    PluginSpawn = 22,
+    PluginSpawned = 23,
+    PluginCrashed = 24,
+    PluginKill = 25,
+    PluginShutdownAll = 26,
+    PluginResponse = 27,
+
+    // ── NEW: Plugin Worker ↔ Broker Messages ──
+    PluginWorkerReady = 28,
+    PluginWorkerExec = 29,
+    PluginWorkerResult = 30,
+    PluginToRenderer = 31,
+    PluginToGpu = 32,
+    PluginBridgeResponse = 33,
+
+    // ── NEW: Inter-process channel passing ──
+    ChannelGrant = 34,
+    Shutdown = 35,
+}
+
+// ── NEW PAYLOAD STRUCTS ──
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GpuInitPayload {
+    pub window_handle_raw: u64,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GpuCompositeFramePayload {
+    pub shm_segment_id: String,
+    pub frame_id: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GpuFramePresentedPayload {
+    pub frame_id: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GpuResizePayload {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct GpuErrorPayload {
+    pub code: u32,
+    pub description: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginSpawnPayload {
+    pub plugin_id: String,
+    pub wasm_path: String,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginSpawnedPayload {
+    pub plugin_id: String,
+    pub pid: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginCrashedPayload {
+    pub plugin_id: String,
+    pub exit_code: Option<i32>,
+    pub error: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginKillPayload {
+    pub plugin_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginCommandPayload {
+    pub plugin_id: String,
+    pub command: String,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginResponsePayload {
+    pub plugin_id: String,
+    pub request_id: u64,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginWorkerReadyPayload {
+    pub plugin_id: String,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginWorkerExecPayload {
+    pub command: String,
+    pub payload: Vec<u8>,
+    pub request_id: u64,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginWorkerResultPayload {
+    pub request_id: u64,
+    pub success: bool,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginBridgeRequestPayload {
+    pub request_id: u64,
+    pub action: String,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct PluginBridgeResponsePayload {
+    pub request_id: u64,
+    pub payload: Vec<u8>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct ChannelGrantPayload {
+    pub renderer_endpoint: Option<IpcSender<Vec<u8>>>,
+    pub gpu_endpoint: Option<IpcSender<Vec<u8>>>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

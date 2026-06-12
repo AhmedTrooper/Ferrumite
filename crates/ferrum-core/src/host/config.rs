@@ -8,6 +8,33 @@ pub struct AppConfig {
     pub version: String,
 }
 
+fn default_serve_dir() -> String {
+    "ui/".to_string()
+}
+
+/// Framework-level asset serving configuration.
+/// Controls how Ferrumite serves HTML/CSS/JS assets to all WebView windows.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BuildConfig {
+    /// Directory to serve as static assets (default: "ui/").
+    /// For React/Solid/Svelte: point this to your `dist/` build output.
+    #[serde(default = "default_serve_dir")]
+    pub serve_dir: String,
+    /// If set, Ferrumite skips starting its own server and proxies all
+    /// WebView windows directly to this URL (e.g. Vite HMR dev server).
+    #[serde(default)]
+    pub dev_server: Option<String>,
+}
+
+impl Default for BuildConfig {
+    fn default() -> Self {
+        Self {
+            serve_dir: default_serve_dir(),
+            dev_server: None,
+        }
+    }
+}
+
 fn default_label() -> String {
     "main".to_string()
 }
@@ -53,6 +80,8 @@ pub struct PermissionsConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FerrumConfig {
     pub app: AppConfig,
+    #[serde(default)]
+    pub build: BuildConfig,
     #[serde(default)]
     pub window: WindowConfig,
     #[serde(default)]
@@ -109,6 +138,7 @@ impl Default for FerrumConfig {
 
         Self {
             app: AppConfig::default(),
+            build: BuildConfig::default(),
             window: WindowConfig::default(),
             windows: Vec::new(),
             shortcuts,

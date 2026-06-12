@@ -51,3 +51,7 @@ quote = "1.0.36"
 proc-macro2 = "1.0.86"
 serde = { version = "1.0.203", features = ["derive"] }
 serde_json = "1.0.120"
+
+# Embedded Asset HTTP Server
+axum = "0.8.9"
+tower-http = { version = "0.6", features = ["fs", "cors"] }

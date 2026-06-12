@@ -1229,100 +1229,113 @@
             }
 
             // ==========================================
-            // 3. Chart.js Initialization
+            // 3. Chart.js Initialization (Safe offline loading)
             // ==========================================
 
-            // Helper to get CSS variables for charts
-            const getCSSVar = (name) =>
-                getComputedStyle(document.documentElement)
-                    .getPropertyValue(name)
-                    .trim();
+            let revenueChart;
+            let trafficChart;
 
-            // Revenue Chart (Line)
-            const ctxRevenue = document
-                .getElementById("revenueChart")
-                .getContext("2d");
-            let revenueChart = new Chart(ctxRevenue, {
-                type: "line",
-                data: {
-                    labels: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"],
-                    datasets: [
-                        {
-                            label: "Revenue",
-                            data: [65, 78, 60, 92, 115, 105, 130],
-                            borderColor: "#4f46e5",
-                            backgroundColor: "rgba(79, 70, 229, 0.1)",
-                            borderWidth: 3,
-                            tension: 0.4,
-                            fill: true,
-                            pointBackgroundColor: "#ffffff",
-                            pointBorderColor: "#4f46e5",
-                            pointBorderWidth: 2,
-                            pointRadius: 4,
-                        },
-                    ],
-                },
-                options: {
-                    responsive: true,
-                    plugins: { legend: { display: false } },
-                    scales: {
-                        y: {
-                            beginAtZero: true,
-                            grid: { color: getCSSVar("--border-color") },
-                            ticks: { color: getCSSVar("--text-secondary") },
-                        },
-                        x: {
-                            grid: { display: false },
-                            ticks: { color: getCSSVar("--text-secondary") },
-                        },
+            if (typeof Chart !== "undefined") {
+                // Helper to get CSS variables for charts
+                const getCSSVar = (name) =>
+                    getComputedStyle(document.documentElement)
+                        .getPropertyValue(name)
+                        .trim();
+
+                // Revenue Chart (Line)
+                const ctxRevenue = document
+                    .getElementById("revenueChart")
+                    .getContext("2d");
+                revenueChart = new Chart(ctxRevenue, {
+                    type: "line",
+                    data: {
+                        labels: ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul"],
+                        datasets: [
+                            {
+                                label: "Revenue",
+                                data: [65, 78, 60, 92, 115, 105, 130],
+                                borderColor: "#4f46e5",
+                                backgroundColor: "rgba(79, 70, 229, 0.1)",
+                                borderWidth: 3,
+                                tension: 0.4,
+                                fill: true,
+                                pointBackgroundColor: "#ffffff",
+                                pointBorderColor: "#4f46e5",
+                                pointBorderWidth: 2,
+                                pointRadius: 4,
+                            },
+                        ],
                     },
-                },
-            });
-
-            // Traffic Chart (Doughnut)
-            const ctxTraffic = document
-                .getElementById("trafficChart")
-                .getContext("2d");
-            let trafficChart = new Chart(ctxTraffic, {
-                type: "doughnut",
-                data: {
-                    labels: ["Direct", "Social", "Referral"],
-                    datasets: [
-                        {
-                            data: [55, 30, 15],
-                            backgroundColor: ["#4f46e5", "#0ea5e9", "#10b981"],
-                            borderWidth: 0,
-                            hoverOffset: 4,
-                        },
-                    ],
-                },
-                options: {
-                    responsive: true,
-                    cutout: "75%",
-                    plugins: {
-                        legend: {
-                            position: "bottom",
-                            labels: {
-                                color: getCSSVar("--text-secondary"),
-                                padding: 20,
+                    options: {
+                        responsive: true,
+                        plugins: { legend: { display: false } },
+                        scales: {
+                            y: {
+                                beginAtZero: true,
+                                grid: { color: getCSSVar("--border-color") },
+                                ticks: { color: getCSSVar("--text-secondary") },
+                            },
+                            x: {
+                                grid: { display: false },
+                                ticks: { color: getCSSVar("--text-secondary") },
                             },
                         },
                     },
-                },
-            });
+                });
+
+                // Traffic Chart (Doughnut)
+                const ctxTraffic = document
+                    .getElementById("trafficChart")
+                    .getContext("2d");
+                trafficChart = new Chart(ctxTraffic, {
+                    type: "doughnut",
+                    data: {
+                        labels: ["Direct", "Social", "Referral"],
+                        datasets: [
+                            {
+                                data: [55, 30, 15],
+                                backgroundColor: ["#4f46e5", "#0ea5e9", "#10b981"],
+                                borderWidth: 0,
+                                hoverOffset: 4,
+                            },
+                        ],
+                    },
+                    options: {
+                        responsive: true,
+                        cutout: "75%",
+                        plugins: {
+                            legend: {
+                                position: "bottom",
+                                labels: {
+                                    color: getCSSVar("--text-secondary"),
+                                    padding: 20,
+                                },
+                            },
+                        },
+                    },
+                });
+            } else {
+                console.warn("Chart.js is not loaded (running offline). Skipping chart rendering.");
+                const containers = document.querySelectorAll(".chart-container");
+                containers.forEach(container => {
+                    container.innerHTML = "<div style='display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-secondary);font-size:0.9rem;'>Chart.js loading bypassed (Offline Mode)</div>";
+                });
+            }
 
             // Dynamically update chart text/grid colors when theme changes
             function updateChartsTheme(theme) {
-                const textColor = theme === "dark" ? "#94a3b8" : "#64748b"; // text-secondary
-                const gridColor = theme === "dark" ? "#334155" : "#e2e8f0"; // border-color
+                if (typeof Chart !== "undefined" && revenueChart && trafficChart) {
+                    const textColor = theme === "dark" ? "#94a3b8" : "#64748b"; // text-secondary
+                    const gridColor = theme === "dark" ? "#334155" : "#e2e8f0"; // border-color
 
-                revenueChart.options.scales.y.grid.color = gridColor;
-                revenueChart.options.scales.y.ticks.color = textColor;
-                revenueChart.options.scales.x.ticks.color = textColor;
-                revenueChart.update();
+                    revenueChart.options.scales.y.grid.color = gridColor;
+                    revenueChart.options.scales.y.ticks.color = textColor;
+                    revenueChart.options.scales.x.ticks.color = textColor;
+                    revenueChart.update();
 
-                trafficChart.options.plugins.legend.labels.color = textColor;
-                trafficChart.update();
+                    trafficChart.options.plugins.legend.labels.color = textColor;
+                    trafficChart.update();
+                }
             }
 
             // Custom Glassmorphic Titlebar Drag and Actions IPC Hooks

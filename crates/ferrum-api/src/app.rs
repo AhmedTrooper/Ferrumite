@@ -23,6 +23,7 @@ use url::Url;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use crate::asset_server;
 
 #[derive(Debug, Clone)]
 pub enum FerrumAppEvent {
@@ -690,6 +691,22 @@ impl App {
         let event_loop = self.event_loop.take().expect("Event loop already consumed");
         event_loop.set_control_flow(ControlFlow::Wait);
 
+        // ── Embedded Asset Server ────────────────────────────────────────────
+        // Start the axum static file server before the event loop begins.
+        // All WebView windows will load via http://127.0.0.1:PORT/<html_path>
+        // instead of file:// — enabling React/Solid/Svelte dist/ output and
+        // making CDN crashes a non-issue (Vite bundles everything offline).
+        let build_config = self.core.config().build.clone();
+        tokio::spawn(async move {
+            asset_server::start_asset_server(
+                &build_config.serve_dir,
+                build_config.dev_server,
+            ).await;
+        });
+        // Give the server a brief moment to bind before the first window loads
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        // ────────────────────────────────────────────────────────────────────
+
         let core_clone = Arc::clone(&self.core);
         let router = core_clone.router();
         
@@ -980,14 +997,13 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
 
                     let servo = self.servo.as_ref().unwrap();
 
-                    // Retrieve entry HTML path
-                    let html_path_buf = win_config.html_path.as_ref().map(PathBuf::from)
-                        .unwrap_or_else(|| self.html_path.clone().unwrap_or_else(|| PathBuf::from("ui/index.html")));
-                    
-                    let absolute_path = std::fs::canonicalize(&html_path_buf)
-                        .unwrap_or_else(|_| html_path_buf);
-                    let url = Url::from_file_path(absolute_path)
-                        .expect("Failed to create file URL for HTML path");
+                    // Resolve window URL via the embedded asset HTTP server.
+                    // Falls back gracefully if server hasn't started yet.
+                    let html_path_str = win_config.html_path.as_deref()
+                        .unwrap_or_else(|| self.html_path.as_ref()
+                            .and_then(|p| p.to_str())
+                            .unwrap_or("index.html"));
+                    let url = asset_server::resolve_window_url(html_path_str);
 
                     let delegate = Rc::new(FerrumWebViewDelegate {
                         label: label.clone(),
@@ -1118,11 +1134,8 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     
                     rendering_context.make_current().expect("Failed to make rendering context current");
                     
-                    let html_path_buf = PathBuf::from(html_path);
-                    let absolute_path = std::fs::canonicalize(&html_path_buf)
-                        .unwrap_or_else(|_| html_path_buf);
-                    let url = Url::from_file_path(absolute_path)
-                        .expect("Failed to create file URL for HTML path");
+                    // Resolve URL via the embedded asset HTTP server
+                    let url = asset_server::resolve_window_url(&html_path);
                     
                     let delegate = Rc::new(FerrumWebViewDelegate {
                         label: label.clone(),
