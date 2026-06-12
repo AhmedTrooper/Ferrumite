@@ -21,27 +21,82 @@ impl FerrumWindowBridge {
         }
     }
 
-    /// Dispatches a multi-process frame resize packet down to the isolated Servo renderer loop.
+    pub async fn dispatch_gpu_init(
+        &self,
+        window_handle_raw: u64,
+        width: u32,
+        height: u32,
+    ) -> Result<(), crate::ipc::IpcRouterError> {
+        let payload_struct = ferrum_ipc_protocol::messages::GpuInitPayload { window_handle_raw, width, height };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::GpuInit, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Gpu, &header, &payload).await
+    }
+
+    pub async fn dispatch_renderer_init(
+        &self,
+        shm_info: ferrum_ipc_protocol::messages::ShmInfo,
+    ) -> Result<(), crate::ipc::IpcRouterError> {
+        let payload_struct = ferrum_ipc_protocol::messages::InitializeRendererPayload { shm_info };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::InitializeRenderer, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Renderer, &header, &payload).await
+    }
+
     pub async fn dispatch_resize_event(
         &self,
         width: u32,
         height: u32,
     ) -> Result<(), crate::ipc::IpcRouterError> {
-        // Construct the authentic header seamlessly using your native, pre-built layout constructor
-        let header = MessageHeader::new(
-            MessageType::ResizeRenderer, // Specific resize tracker
-            0,                          // Sequence identifier
-            0,                          // Plugin identifier bound
-            0,                          // Capability validation authorization bits
-            8,                          // Exact footprint length of the u32 width + height payload
-        );
+        let payload_struct = ferrum_ipc_protocol::messages::ResizeRendererPayload { width, height };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::ResizeRenderer, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Renderer, &header, &payload).await
+    }
 
-        let mut payload = Vec::with_capacity(8);
-        payload.extend_from_slice(&width.to_ne_bytes());
-        payload.extend_from_slice(&height.to_ne_bytes());
+    pub async fn dispatch_mouse_event(
+        &self,
+        x: u32,
+        y: u32,
+        state: u8,
+        button: u8,
+    ) -> Result<(), crate::ipc::IpcRouterError> {
+        let payload_struct = ferrum_ipc_protocol::messages::MouseEventPayload { x, y, state, button };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::MouseEvent, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Renderer, &header, &payload).await
+    }
 
-        self.router
-            .dispatch_packet(ProcessIdentity::Renderer, &header, &payload)
-            .await
+    pub async fn dispatch_hover_event(
+        &self,
+        x: u32,
+        y: u32,
+    ) -> Result<(), crate::ipc::IpcRouterError> {
+        let payload_struct = ferrum_ipc_protocol::messages::HoverEventPayload { x, y };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::HoverEvent, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Renderer, &header, &payload).await
+    }
+
+    pub async fn dispatch_scroll_event(
+        &self,
+        dx: i32,
+        dy: i32,
+    ) -> Result<(), crate::ipc::IpcRouterError> {
+        let payload_struct = ferrum_ipc_protocol::messages::ScrollEventPayload { dx, dy };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::ScrollEvent, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Renderer, &header, &payload).await
+    }
+
+    pub async fn dispatch_keyboard_event(
+        &self,
+        is_backspace: bool,
+        text: String,
+    ) -> Result<(), crate::ipc::IpcRouterError> {
+        let payload_struct = ferrum_ipc_protocol::messages::KeyboardEventPayload { is_backspace, text };
+        let payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+        let header = MessageHeader::new(MessageType::KeyboardEvent, 0, 0, 0, payload.len() as u32);
+        self.router.dispatch_packet(ProcessIdentity::Renderer, &header, &payload).await
     }
 }

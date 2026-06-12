@@ -894,7 +894,41 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     self.registry.register(label.clone(), Arc::clone(&window_arc));
                     let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
                     
-                    // If this is the first (main) window, store main window properties
+                    let html_path_str = win_config.html_path.as_deref()
+                        .unwrap_or_else(|| self.html_path.as_ref()
+                            .and_then(|p| p.to_str())
+                            .unwrap_or("index.html"));
+                    let url = asset_server::resolve_window_url(html_path_str);
+
+                    let bridge_clone = bridge.clone();
+                    let w_id = window_id;
+                    let width = win_config.width as u32;
+                    let height = win_config.height as u32;
+                    let url_str = url.to_string();
+                    
+                    // We extract raw window handle (if available) to send to GPU
+                    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                    let raw_handle = window_arc.window_handle().ok().map(|h| h.as_raw());
+                    let window_handle_raw = match raw_handle {
+                        Some(RawWindowHandle::Xlib(h)) => h.window,
+                        Some(RawWindowHandle::Wayland(h)) => h.surface.as_ptr() as u64,
+                        Some(RawWindowHandle::Win32(h)) => h.hwnd.get() as u64,
+                        Some(RawWindowHandle::AppKit(h)) => h.ns_view.as_ptr() as u64,
+                        _ => 0, // Fallback
+                    };
+
+                    tokio::spawn(async move {
+                        let _ = bridge_clone.dispatch_gpu_init(window_handle_raw, width, height).await;
+                        
+                        let shm_info = ferrum_ipc_protocol::messages::ShmInfo {
+                            os_id: format!("ferrum_frame_{:?}", w_id),
+                            size: (width * height * 4) as usize,
+                            width,
+                            height,
+                            html_content: url_str,
+                        };
+                        let _ = bridge_clone.dispatch_renderer_init(shm_info).await;
+                    });
                     if idx == 0 {
                         self.window = Some(Arc::clone(&window_arc));
                         self.window_bridge = Some(bridge.clone());
@@ -1071,41 +1105,11 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 self.modifiers = modifiers.state();
             }
             WindowEvent::RedrawRequested => {
-                if let (Some(webview), Some(context)) = (webview, context) {
-                    let _ = context.make_current();
-                    if let Some(ref servo) = self.servo {
-                        servo.spin_event_loop();
-                    }
-                    context.prepare_for_rendering();
-                    webview.paint();
-                    context.present();
-                }
+                // Redraw is now handled by the GPU process via IPC
             }
             WindowEvent::Resized(physical_size) => {
-                if let (Some(webview), Some(context)) = (webview, context) {
-                    let _ = context.make_current();
-                    self.frame_ready.store(false, Ordering::Release);
-                    webview.resize(physical_size);
-                    
-                    if let Some(ref servo) = self.servo {
-                        servo.spin_event_loop();
-                        
-                        let start = std::time::Instant::now();
-                        while !self.frame_ready.load(Ordering::Acquire) {
-                            if start.elapsed().as_millis() > 50 {
-                                break;
-                            }
-                            servo.spin_event_loop();
-                            std::thread::sleep(std::time::Duration::from_millis(1));
-                        }
-                    }
-                    
-                    context.prepare_for_rendering();
-                    webview.paint();
-                    context.present();
-                    if let Some(window) = self.registry.get_by_id(&window_id) {
-                        window.request_redraw();
-                    }
+                if let Some(window) = self.registry.get_by_id(&window_id) {
+                    window.request_redraw();
                 }
                 if let Some(bridge) = self.window_bridges.get(&window_id) {
                     let bridge_clone = bridge.clone();
@@ -1118,27 +1122,31 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_pos = (position.x, position.y);
-                if let Some(webview) = webview {
-                    let point = DevicePoint::new(position.x as f32, position.y as f32);
-                    webview.notify_input_event(InputEvent::MouseMove(MouseMoveEvent::new(point.into())));
+                if let Some(bridge) = self.window_bridges.get(&window_id) {
+                    let bridge_clone = bridge.clone();
+                    let x = position.x as u32;
+                    let y = position.y as u32;
+                    tokio::spawn(async move {
+                        let _ = bridge_clone.dispatch_hover_event(x, y).await;
+                    });
                 }
             }
             WindowEvent::MouseWheel { delta, .. } => {
-                if let Some(webview) = webview {
-                    let (dx, dy, mode) = match delta {
-                        winit::event::MouseScrollDelta::LineDelta(x, y) => (x as f64 * 38.0, y as f64 * 38.0, WheelMode::DeltaLine),
-                        winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.x, pos.y, WheelMode::DeltaPixel),
+                if let Some(bridge) = self.window_bridges.get(&window_id) {
+                    let (dx, dy) = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(x, y) => (x as i32 * 38, y as i32 * 38),
+                        winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.x as i32, pos.y as i32),
                     };
-                    let point = DevicePoint::new(self.cursor_pos.0 as f32, self.cursor_pos.1 as f32);
-                    webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(
-                        WheelDelta { x: dx, y: dy, z: 0.0, mode },
-                        point.into(),
-                    )));
+                    let bridge_clone = bridge.clone();
+                    tokio::spawn(async move {
+                        let _ = bridge_clone.dispatch_scroll_event(dx, dy).await;
+                    });
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                if let Some(webview) = webview {
-                    let point = DevicePoint::new(self.cursor_pos.0 as f32, self.cursor_pos.1 as f32);
+                if let Some(bridge) = self.window_bridges.get(&window_id) {
+                    let x = self.cursor_pos.0 as u32;
+                    let y = self.cursor_pos.1 as u32;
                     
                     if state == winit::event::ElementState::Pressed {
                         if let Some(window) = self.registry.get_by_id(&window_id) {
@@ -1148,20 +1156,20 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         }
                     }
 
-                    let device_point: WebViewPoint = point.into();
-                    let button_action = match state {
-                        winit::event::ElementState::Pressed => MouseButtonAction::Down,
-                        winit::event::ElementState::Released => MouseButtonAction::Up,
+                    let btn_state = match state {
+                        winit::event::ElementState::Pressed => 1,
+                        winit::event::ElementState::Released => 0,
                     };
-                    let button_type = match button {
-                        winit::event::MouseButton::Left => MouseButton::Left,
-                        winit::event::MouseButton::Right => MouseButton::Right,
-                        winit::event::MouseButton::Middle => MouseButton::Middle,
+                    let btn_type = match button {
+                        winit::event::MouseButton::Left => 0,
+                        winit::event::MouseButton::Right => 1,
+                        winit::event::MouseButton::Middle => 2,
                         _ => return,
                     };
-                    webview.notify_input_event(InputEvent::MouseButton(
-                        MouseButtonEvent::new(button_action, button_type, device_point),
-                    ));
+                    let bridge_clone = bridge.clone();
+                    tokio::spawn(async move {
+                        let _ = bridge_clone.dispatch_mouse_event(x, y, btn_state, btn_type).await;
+                    });
                 }
             }
             WindowEvent::KeyboardInput { event, .. } => {
@@ -1220,35 +1228,33 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     }
 
                     if !should_reload {
-                        let key = if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
-                            Key::Named(servo::NamedKey::Backspace)
-                        } else if let Some(t) = event.text {
-                            Key::Character(t.to_string())
+                        let is_backspace = if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
+                            true
                         } else {
-                            return;
+                            false
                         };
-
-                        let key_state = match event.state {
-                            winit::event::ElementState::Pressed => KeyState::Down,
-                            winit::event::ElementState::Released => KeyState::Up,
-                        };
-
-                        let keyboard_event = KeyboardEvent::from_state_and_key(key_state, key);
-                        webview.notify_input_event(InputEvent::Keyboard(keyboard_event));
+                        
+                        let text = event.text.map(|s| s.to_string()).unwrap_or_default();
+                        
+                        // Only forward pressed events for now to avoid double processing, or send both
+                        if event.state == winit::event::ElementState::Pressed {
+                            if let Some(bridge) = self.window_bridges.get(&window_id) {
+                                let bridge_clone = bridge.clone();
+                                tokio::spawn(async move {
+                                    let _ = bridge_clone.dispatch_keyboard_event(is_backspace, text).await;
+                                });
+                            }
+                        }
                     }
                 }
 
                 if should_reload {
                     self.hot_reload_config();
-                    if let Some(ref webview) = webview {
-                        webview.reload();
-                    }
+                    // Webview reload is now handled by IPC if needed, or by reloading the renderer process
                 }
             }
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(webview) = webview {
-                    webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
-                }
+                // Scale factor change forwarding can be implemented via IPC
             }
             WindowEvent::CloseRequested => {
                 println!("[App] Window CloseRequested for {:?}", window_id);

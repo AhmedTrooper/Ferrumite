@@ -191,6 +191,43 @@ pub struct ShmInfo {
     pub html_content: String,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct InitializeRendererPayload {
+    pub shm_info: ShmInfo,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ResizeRendererPayload {
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MouseEventPayload {
+    pub x: u32,
+    pub y: u32,
+    pub state: u8, // 0 = Up, 1 = Down
+    pub button: u8, // 0 = Left, 1 = Right, 2 = Middle
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct HoverEventPayload {
+    pub x: u32,
+    pub y: u32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ScrollEventPayload {
+    pub dx: i32,
+    pub dy: i32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct KeyboardEventPayload {
+    pub is_backspace: bool,
+    pub text: String,
+}
+
 /// The immutable header appended to every binary transport packet inside Ferrumite.
 /// We use explicit C representation to maintain exact multi-process network byte ordering.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
