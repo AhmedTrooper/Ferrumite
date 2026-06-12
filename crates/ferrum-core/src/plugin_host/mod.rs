@@ -1,39 +1,67 @@
 pub mod host_calls;
 
-use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
-use ferrum_ipc_protocol::messages::{MessageHeader, MessageType};
-use std::sync::Arc;
-use wasmtime::{Config, Engine};
+use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, PluginSpawnPayload, HandshakeMessage, ChannelGrantPayload};
+use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender, IpcReceiver};
+use std::collections::HashMap;
 
-pub async fn run_plugin_host_loop(router: Arc<FerrumIpcRouter>) -> Result<(), Box<dyn std::error::Error>> {
-    println!("Plugin Process: Initializing Wasmtime execution engine...");
+/// Called by ferrum-helper when --type=plugin-broker
+/// This runs in the Plugin Broker child process.
+pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
+    println!("[Plugin Broker] Starting isolated Plugin Broker process.");
+
+    // 1. Connect to main via IpcSender::connect(bootstrap_token)
+    let main_bootstrap_sender: IpcSender<HandshakeMessage> = IpcSender::connect(bootstrap_token.to_string())?;
     
-    // 1. Setup Wasmtime Engine
-    let mut config = Config::new();
-    config.async_support(true);
-    let _engine = Engine::new(&config)?;
+    // Create our receiving channel
+    let (my_sender, my_receiver) = ipc::channel()?;
+    let (reply_tx, reply_rx) = ipc::channel()?;
     
-    // 2. Main Event Loop
-    while let Some((_identity, packet)) = router.next_message().await {
+    main_bootstrap_sender.send(HandshakeMessage { 
+        sender: my_sender,
+        reply_sender: reply_tx,
+    })?;
+
+    // Get the sender back from Main
+    let main_sender = reply_rx.recv()?;
+
+    println!("[Plugin Broker] Handshake complete, entering event loop.");
+
+    // We manage a list of plugin workers.
+    // In a real implementation, we would store PIDs and IpcSenders to each worker here.
+    let mut workers: HashMap<String, u32> = HashMap::new();
+    let mut renderer_endpoint: Option<IpcSender<Vec<u8>>> = None;
+    let mut gpu_endpoint: Option<IpcSender<Vec<u8>>> = None;
+
+    // 3. Enter broker event loop:
+    loop {
+        let packet = my_receiver.recv()?;
         let header_size = std::mem::size_of::<MessageHeader>();
         if packet.len() < header_size { continue; }
-        
+
         if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
-            let payload = &packet[header_size..];
-            
             match header.msg_type {
-                MessageType::LoadPlugin => {
-                    println!("[Plugin Host] Received LoadPlugin request (len: {} bytes)", payload.len());
-                    // In a real framework, we'd compile and instantiate the Wasm module here.
-                    // For now, we simulate success back to Main process.
-                    let response_header = MessageHeader::new(MessageType::CommandResponse, header.sequence_id, 0, 0, 15);
-                    let _ = router.dispatch_packet(ProcessIdentity::Main, &response_header, b"PLUGIN_LOAD_ACK").await;
+                MessageType::ChannelGrant => {
+                    println!("[Plugin Broker] Received ChannelGrant.");
+                    // Extract payload
+                }
+                MessageType::PluginSpawn => {
+                    println!("[Plugin Broker] Spawning PluginWorker child process...");
+                    // Extract payload and spawn a new process (simulated)
+                    // Let's assume we spawned it. Send response back.
+                    let response_header = MessageHeader::new(MessageType::PluginSpawned, header.sequence_id, header.plugin_id, 0, 0);
+                    let response_bytes = ferrum_ipc_protocol::codec::serialize_header(&response_header);
+                    let _ = main_sender.send(response_bytes.to_vec());
                 }
                 MessageType::PluginCommand => {
-                    println!("[Plugin Host] Executing Plugin Command...");
-                    // Run Wasm function here
-                    let response_header = MessageHeader::new(MessageType::CommandResponse, header.sequence_id, 0, 0, 18);
-                    let _ = router.dispatch_packet(ProcessIdentity::Main, &response_header, b"Wasm Result: 42.0").await;
+                    println!("[Plugin Broker] Routing PluginCommand to Worker.");
+                    // Route to specific worker...
+                }
+                MessageType::PluginKill => {
+                    println!("[Plugin Broker] Killing specific PluginWorker.");
+                }
+                MessageType::Shutdown => {
+                    println!("[Plugin Broker] Shutting down all workers and exiting.");
+                    break;
                 }
                 _ => {}
             }
