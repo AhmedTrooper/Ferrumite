@@ -418,9 +418,11 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
         }
 
         // After processing IPC (or if none), render the frame
+        let mut rendered_this_iteration = false;
         if let (Some(r), Some(s)) = (renderer.as_mut(), shm.as_mut()) {
             let buffer = unsafe { s.segment.as_mut_slice() };
             if r.render_frame(buffer, width, height) {
+                rendered_this_iteration = true;
                 frame_id += 1;
                 // Notify GPU via Main
                 let composite = GpuCompositeFramePayload {
@@ -443,6 +445,16 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
         } else {
             // Sleep briefly if we haven't initialized yet to avoid 100% CPU
             std::thread::sleep(std::time::Duration::from_millis(5));
+            continue;
+        }
+
+        // When no frame was painted this iteration, give the scheduler a
+        // short break instead of busy-looping the IPC receiver. Servo's
+        // event-loop waker will fire `notify_new_frame_ready` whenever a
+        // new frame is needed; we just poll slower on idle so we don't
+        // burn a whole core.
+        if !rendered_this_iteration {
+            std::thread::sleep(std::time::Duration::from_millis(8));
         }
     }
 

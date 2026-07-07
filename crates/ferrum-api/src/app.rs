@@ -595,6 +595,7 @@ impl App {
             soft_surfaces: HashMap::new(),
             shm_readers: HashMap::new(),
             shm_paint_size: HashMap::new(),
+            last_dispatched_resize: HashMap::new(),
         };
 
         event_loop
@@ -633,6 +634,13 @@ struct AppRunner {
     /// `min(window_size, painted_size)` rows from the SHM rather than
     /// reading past the painted region into zeros.
     shm_paint_size: HashMap<winit::window::WindowId, (u32, u32)>,
+    /// Last size that was actually forwarded to the renderer via
+    /// `dispatch_resize_event`. Dragging a window emits tens of `Resized`
+    /// events per second, each one currently spawning a tokio task + IPC
+    /// to the renderer. The renderer early-returns on identical sizes, but
+    /// the IPC cost itself is wasted work. We deduplicate here so only
+    /// genuinely new dimensions cross the process boundary.
+    last_dispatched_resize: HashMap<winit::window::WindowId, (u32, u32)>,
 }
 
 /// Maximum physical pixel dimensions the embedded SHM is sized for. Big
@@ -961,6 +969,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     self.soft_surfaces.remove(&id);
                     self.shm_readers.remove(&id);
                     self.shm_paint_size.remove(&id);
+                    self.last_dispatched_resize.remove(&id);
 
                     if self.window.as_ref().map(|w| w.id()) == Some(id) {
                         self.window = None;
@@ -1114,23 +1123,31 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 // never recreated, so we keep the cached attach across resizes.
                 // Only the sub-region painted by the renderer changes, which
                 // is tracked below.
-                self.shm_paint_size.insert(
-                    window_id,
-                    (
-                        physical_size.width.min(MAX_FRAME_W),
-                        physical_size.height.min(MAX_FRAME_H),
-                    ),
+                let new_paint_size = (
+                    physical_size.width.min(MAX_FRAME_W),
+                    physical_size.height.min(MAX_FRAME_H),
                 );
-                if let Some(window) = self.registry.get_by_id(&window_id) {
-                    window.request_redraw();
-                }
-                if let Some(bridge) = self.window_bridges.get(&window_id) {
-                    let bridge_clone = bridge.clone();
-                    let width = physical_size.width;
-                    let height = physical_size.height;
-                    tokio::spawn(async move {
-                        let _ = bridge_clone.dispatch_resize_event(width, height).await;
-                    });
+                self.shm_paint_size.insert(window_id, new_paint_size);
+                let is_new_size = self
+                    .last_dispatched_resize
+                    .get(&window_id)
+                    .copied()
+                    .map(|last| last != new_paint_size)
+                    .unwrap_or(true);
+                if is_new_size {
+                    self.last_dispatched_resize
+                        .insert(window_id, new_paint_size);
+                    if let Some(window) = self.registry.get_by_id(&window_id) {
+                        window.request_redraw();
+                    }
+                    if let Some(bridge) = self.window_bridges.get(&window_id) {
+                        let bridge_clone = bridge.clone();
+                        let width = physical_size.width;
+                        let height = physical_size.height;
+                        tokio::spawn(async move {
+                            let _ = bridge_clone.dispatch_resize_event(width, height).await;
+                        });
+                    }
                 }
             }
             WindowEvent::CursorMoved { position, .. } => {
@@ -1282,6 +1299,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 self.soft_surfaces.remove(&window_id);
                 self.shm_readers.remove(&window_id);
                 self.shm_paint_size.remove(&window_id);
+                self.last_dispatched_resize.remove(&window_id);
 
                 if self.window.as_ref().map(|w| w.id()) == Some(window_id) {
                     self.window = None;
