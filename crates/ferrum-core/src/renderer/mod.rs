@@ -29,7 +29,15 @@ pub struct ServoRenderer {
     rendering_context: Rc<dyn RenderingContext>,
     webview: WebView,
     delegate: Rc<FrameDelegate>,
+    /// Internal Servo/GL framebuffer size. Updated by `resize()`. The
+    /// underlying swap chain is recreated on change which clears the
+    /// framebuffer to zero.
     size: PhysicalSize<u32>,
+    /// Size of the most recent successfully painted frame in SHM. Used by
+    /// `render_frame` to detect "the caller wants a different size than the
+    /// SHM still holds" so we trigger a repaint even when `is_resized` would
+    /// compare equal (Servo's internal framebuffer already matches).
+    last_painted_size: PhysicalSize<u32>,
     cursor_pos: (u32, u32),
     /// Counts frames actually painted. Used by `render_frame` to force a
     /// warm-up of the first one or two frames so the user always sees
@@ -88,6 +96,7 @@ impl ServoRenderer {
             webview,
             delegate,
             size,
+            last_painted_size: PhysicalSize::new(0, 0),
             cursor_pos: (0, 0),
             frame_count: 0,
         })
@@ -174,17 +183,26 @@ impl ServoRenderer {
     pub fn render_frame(&mut self, buffer: &mut [u8], width: u32, height: u32) -> bool {
         self.servo.spin_event_loop();
 
-        let is_resized = width != self.size.width || height != self.size.height;
-        if is_resized {
+        let is_servo_resize = width != self.size.width || height != self.size.height;
+        if is_servo_resize {
             self.resize(width, height);
         }
 
+        // The SHM backing this buffer may have been recreated by the Main
+        // side at a new size; in that case the bytes are fresh (zeros). Track
+        // what we most recently wrote into the SHM separately from Servo's
+        // internal framebuffer size so we can detect "SHM was just recreated,
+        // need to repaint" independently of "Servo framebuffer just resized".
+        let is_buffer_resize =
+            width != self.last_painted_size.width || height != self.last_painted_size.height;
+
         // Render on resize, when Servo has signaled a new frame, when an
-        // animation is in flight, OR on the very first call so the user sees
-        // something immediately (handles a static data: URL where neither
-        // delegate nor animating() reports true for the warm-up frames).
+        // animation is in flight, on the first two frames (warmup), or when
+        // the SHM we are about to write into doesn't yet hold the size we
+        // expect.
         let frame_warmup = self.frame_count < 2;
-        let should_render = is_resized
+        let should_render = is_servo_resize
+            || is_buffer_resize
             || self.delegate.take_frame_ready()
             || self.webview.clone().animating()
             || frame_warmup;
@@ -216,6 +234,7 @@ impl ServoRenderer {
                 let copy_len = raw.len().min(buffer.len());
                 buffer[..copy_len].copy_from_slice(&raw[..copy_len]);
             }
+            self.last_painted_size = PhysicalSize::new(width, height);
         } else {
             // Surface this so future silent-failure cases are diagnosable.
             eprintln!(
