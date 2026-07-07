@@ -182,6 +182,37 @@ pub struct CommandRequest {
     pub args: serde_json::Value,
 }
 
+/// Reply to `CommandRequest`. Main produces one of these for every
+/// invoke that comes from JS (forwarded by the renderer or app
+/// process) and echoes it back carrying the same `sequence_id` so
+/// the caller can correlate the result to the originating Promise.
+/// Exactly one of `ok` or `err` is populated; the other is `None`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CommandResponse {
+    pub sequence_id: u32,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub ok: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub err: Option<serde_json::Value>,
+}
+
+impl CommandResponse {
+    pub fn ok(sequence_id: u32, value: serde_json::Value) -> Self {
+        Self {
+            sequence_id,
+            ok: Some(value),
+            err: None,
+        }
+    }
+    pub fn err(sequence_id: u32, value: serde_json::Value) -> Self {
+        Self {
+            sequence_id,
+            ok: None,
+            err: Some(value),
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ShmInfo {
     pub os_id: String,
