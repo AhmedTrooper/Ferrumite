@@ -1,71 +1,60 @@
 // Inside /crates/ferrum-core/src/lib.rs
 
 pub mod app_process;
-pub mod gpu;
 pub mod host;
 pub mod ipc;
 pub mod plugin_host;
 pub mod plugin_worker;
-pub mod renderer;
 
-use crate::host::FerrumHostManager;
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
 use std::sync::Arc;
 use tokio::sync::Notify;
 
 /// Global Engine Framework Core Orchestrator running inside the Main process block.
+///
+/// In the production "Tauri model" architecture, Main is a pure daemon:
+/// the OS window lives in a separate `ferrum-helper --type=app`
+/// process, and the GPU compositing happens inside Servo's GL context
+/// bound to that window. Main handles only the asset server, the
+/// command router, the plugin broker supervisor, and the heartbeat
+/// event loop. It does NOT touch winit, Servo, or surfman/EGL.
 pub struct FerrumEngineCore {
     router: Arc<FerrumIpcRouter>,
     enforcer: Arc<CentralizedCapabilityEnforcer>,
-    host_manager: FerrumHostManager,
     shutdown_notifier: Arc<Notify>,
     config: Arc<crate::host::config::FerrumConfig>,
 }
 
 impl FerrumEngineCore {
-    /// Bootstraps the complete multi-process asynchronous engine architecture.
+    /// Bootstraps the main-process state. The app process is spawned
+    /// separately via `AppBuilder::app_process_mode` and the
+    /// `ferrum-helper --type=app` binary; this function just
+    /// initialises the in-process router + enforcer + config.
     pub fn bootstrap() -> Result<Self, Box<dyn std::error::Error>> {
         let router = Arc::new(FerrumIpcRouter::new());
         let config = Arc::new(crate::host::config::FerrumConfig::load());
         let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(
             config.permissions.clone(),
         ));
-        let host_manager = FerrumHostManager::new(Arc::clone(&router), Arc::clone(&enforcer));
         let shutdown_notifier = Arc::new(Notify::new());
 
         Ok(Self {
             router,
             enforcer,
-            host_manager,
             shutdown_notifier,
             config,
         })
     }
 
-    /// Spawns the standard 3 isolated process architecture layers securely.
-    pub async fn launch_sandboxed_workers(
-        &self,
-        helper_binary_path: &str,
-    ) -> Result<(), Box<dyn std::error::Error>> {
-        println!("[Main Process] Bootstrapping isolated child processes...");
-
-        self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer)
-            .await?;
-        self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu)
-            .await?;
-        self.host_manager
-            .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginBroker)
-            .await?;
-
-        println!("[Main Process] All 3 isolated process sandboxes initialized securely.");
-        Ok(())
-    }
-
-    /// Runs the underlying asynchronous engine loop thread, keeping the process mesh active
-    /// until an explicit termination event is triggered.
+    /// Runs the underlying asynchronous engine loop, keeping the
+    /// process mesh active until an explicit termination event is
+    /// triggered. Drives:
+    ///   - the periodic heartbeat event broadcast (Main → app
+    ///     process → WebView);
+    ///   - the periodic zero-copy binary colour-pulse event broadcast;
+    ///   - the routing of `InvokeCommand` / `CommandResponse` packets
+    ///     between the app process and the plugin broker.
     pub async fn run_loop(&self) {
         println!("[Main Process] High-frequency framework event matrix active.");
 
@@ -141,8 +130,10 @@ impl FerrumEngineCore {
                                                 response_payload.len() as u32
                                             );
 
+                                            // Send reply back to the originator
+                                            // (app process or plugin broker).
                                             let _ = router.dispatch_packet(
-                                                ProcessIdentity::Renderer,
+                                                identity,
                                                 &response_header,
                                                 &response_payload
                                             ).await;
@@ -164,33 +155,15 @@ impl FerrumEngineCore {
                                     }
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse => {
-                                    println!("[Main Process] Routing response from PluginHost back to Renderer...");
+                                    // Forward response from plugin broker
+                                    // back to the originating process
+                                    // (app process).
                                     let router_clone = Arc::clone(&router);
                                     let header_clone = header;
                                     let payload_vec = payload.to_vec();
                                     tokio::spawn(async move {
                                         let _ = router_clone.dispatch_packet(
-                                            ProcessIdentity::Renderer,
-                                            &header_clone,
-                                            &payload_vec
-                                        ).await;
-                                    });
-                                }
-                                ferrum_ipc_protocol::messages::MessageType::GpuCompositeFrame => {
-                                    // Forward the renderer's composite
-                                    // notification to the GPU helper
-                                    // process so it can profile / read
-                                    // the SHM. The GPU's reply
-                                    // (`GpuFramePresented`) is a
-                                    // protocol-level ack so Main's
-                                    // run_loop doesn't block on the
-                                    // GPU peer.
-                                    let router_clone = Arc::clone(&router);
-                                    let header_clone = header;
-                                    let payload_vec = payload.to_vec();
-                                    tokio::spawn(async move {
-                                        let _ = router_clone.dispatch_packet(
-                                            ProcessIdentity::Gpu,
+                                            identity,
                                             &header_clone,
                                             &payload_vec
                                         ).await;
@@ -208,31 +181,29 @@ impl FerrumEngineCore {
         }
     }
 
-    /// Triggers immediate engine termination, cleanly killing all tracking sandboxes.
+    /// Triggers immediate engine termination, cleanly killing all
+    /// tracking sandboxes.
     #[inline]
     pub fn trigger_shutdown(&self) {
         self.shutdown_notifier.notify_one();
     }
 
-    /// Exposes a public shared hook handle to the centralized host lifecycle manager.
-    #[inline]
-    pub fn host_manager(&self) -> &FerrumHostManager {
-        &self.host_manager
-    }
-
-    /// Clones and exposes a shared atomic handle instance of the centralized IPC router mesh network.
+    /// Clones and exposes a shared atomic handle instance of the
+    /// centralized IPC router mesh network.
     #[inline]
     pub fn router(&self) -> Arc<FerrumIpcRouter> {
         Arc::clone(&self.router)
     }
 
-    /// Exposes a shared hook handle to the centralized capability enforcer matrix.
+    /// Exposes a shared hook handle to the centralized capability
+    /// enforcer matrix.
     #[inline]
     pub fn enforcer(&self) -> &CentralizedCapabilityEnforcer {
         &self.enforcer
     }
 
-    /// Exposes a shared atomic handle instance of the centralized application configuration.
+    /// Exposes a shared atomic handle instance of the centralized
+    /// application configuration.
     #[inline]
     pub fn config(&self) -> Arc<crate::host::config::FerrumConfig> {
         Arc::clone(&self.config)

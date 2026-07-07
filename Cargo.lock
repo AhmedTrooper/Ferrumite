@@ -2058,17 +2058,12 @@ name = "ferrum-api"
 version = "0.1.0"
 dependencies = [
  "axum",
- "bincode",
- "euclid",
  "ferrum-core",
  "ferrum-ipc-protocol",
- "ferrum-shm",
  "ipc-channel 0.18.3",
  "raw-window-handle",
  "serde",
  "serde_json",
- "servo",
- "softbuffer",
  "thiserror 2.0.18",
  "tokio",
  "tower-http",

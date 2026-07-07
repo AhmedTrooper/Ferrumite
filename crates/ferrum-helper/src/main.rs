@@ -34,8 +34,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let profile = match process_type.as_str() {
-        "renderer" => SandboxProfile::Renderer,
-        "gpu" => SandboxProfile::Gpu,
+        "renderer" => SandboxProfile::Renderer, // legacy (no longer used)
+        "gpu" => SandboxProfile::Gpu,           // legacy (no longer used)
         "plugin-broker" => SandboxProfile::PluginBroker,
         "plugin-worker" => SandboxProfile::PluginWorker,
         "app" => SandboxProfile::Renderer, // app process is renderer-grade
@@ -53,8 +53,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // 4. Enter the dedicated process isolation event loop execution chain
     let res = match process_type.as_str() {
-        "renderer" => ferrum_core::renderer::run_renderer_process(&bootstrap_channel_name),
-        "gpu" => ferrum_core::gpu::run_gpu_process(&bootstrap_channel_name),
+        "renderer" | "gpu" => {
+            eprintln!(
+                "Error: --type={} is no longer supported. The framework \
+                 now uses --type=app for the application process; \
+                 Main spawns the helper directly.",
+                process_type
+            );
+            std::process::exit(1);
+        }
         "plugin-broker" => ferrum_core::plugin_host::run_plugin_broker(&bootstrap_channel_name),
         "plugin-worker" => {
             if plugin_id.is_empty() || wasm_path.is_empty() {
