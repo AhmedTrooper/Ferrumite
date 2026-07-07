@@ -1200,7 +1200,53 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                                     for row in 0..copy_h as usize {
                                         let src_offset = row * src_stride;
                                         let dst_offset = row * (visible_w as usize);
-                                        for px in 0..copy_w as usize {
+                                        // Process 4 pixels (16 bytes of
+                                        // RGBA = 4 u32s of softbuffer) per
+                                        // iteration. Reading a `&[u8]` as
+                                        // a `&[u32]` via `bytemuck`-style
+                                        // alignment is unsafe and
+                                        // platform-fragile, so we keep the
+                                        // `from_ne_bytes` per-pixel call
+                                        // but unroll by 4 to keep the index
+                                        // arithmetic amortised and let the
+                                        // compiler keep 4 u32s in registers.
+                                        let src =
+                                            &slice[src_offset..src_offset + copy_w as usize * 4];
+                                        let mut px = 0usize;
+                                        while px + 4 <= copy_w as usize {
+                                            let p0 = u32::from_ne_bytes([
+                                                src[px * 4],
+                                                src[px * 4 + 1],
+                                                src[px * 4 + 2],
+                                                src[px * 4 + 3],
+                                            ]) & 0x00FF_FFFF;
+                                            let p1 = u32::from_ne_bytes([
+                                                src[px * 4 + 4],
+                                                src[px * 4 + 5],
+                                                src[px * 4 + 6],
+                                                src[px * 4 + 7],
+                                            ]) & 0x00FF_FFFF;
+                                            let p2 = u32::from_ne_bytes([
+                                                src[px * 4 + 8],
+                                                src[px * 4 + 9],
+                                                src[px * 4 + 10],
+                                                src[px * 4 + 11],
+                                            ]) & 0x00FF_FFFF;
+                                            let p3 = u32::from_ne_bytes([
+                                                src[px * 4 + 12],
+                                                src[px * 4 + 13],
+                                                src[px * 4 + 14],
+                                                src[px * 4 + 15],
+                                            ]) & 0x00FF_FFFF;
+                                            let dst = dst_offset + px;
+                                            buffer[dst] = p0;
+                                            buffer[dst + 1] = p1;
+                                            buffer[dst + 2] = p2;
+                                            buffer[dst + 3] = p3;
+                                            px += 4;
+                                        }
+                                        // Tail: 0..3 leftover pixels
+                                        while px < copy_w as usize {
                                             let so = src_offset + px * 4;
                                             let rgba = u32::from_ne_bytes([
                                                 slice[so],
@@ -1209,6 +1255,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                                                 slice[so + 3],
                                             ]);
                                             buffer[dst_offset + px] = rgba & 0x00FF_FFFF;
+                                            px += 1;
                                         }
                                     }
                                 } else {
