@@ -261,8 +261,10 @@ impl ApplicationHandler<AppEvent> for AppProcess {
         webview.show();
 
         self.delegate.attach_webview(webview.clone());
+        let window_arc = Arc::new(window);
+        self.delegate.attach_window(window_arc.clone());
         self.servo = Some(servo);
-        self.window = Some(Arc::new(window));
+        self.window = Some(window_arc);
         self.rendering_context = Some(rendering_context);
         self.webview = Some(webview);
     }
@@ -397,6 +399,11 @@ struct AppDelegate {
     next_seq_id: std::sync::atomic::AtomicU32,
     pending: std::sync::Mutex<std::collections::HashMap<u32, String>>,
     webview: std::sync::Mutex<Option<WebView>>,
+    /// The OS winit Window. `notify_new_frame_ready` calls
+    /// `request_redraw()` on it so the `RedrawRequested` event
+    /// arrives and we paint+present. Without this, the window stays
+    /// blank because winit never schedules a redraw on its own.
+    window: std::sync::Mutex<Option<Arc<Window>>>,
 }
 
 impl AppDelegate {
@@ -406,11 +413,16 @@ impl AppDelegate {
             next_seq_id: std::sync::atomic::AtomicU32::new(1),
             pending: std::sync::Mutex::new(std::collections::HashMap::new()),
             webview: std::sync::Mutex::new(None),
+            window: std::sync::Mutex::new(None),
         }
     }
 
     fn attach_webview(&self, webview: WebView) {
         *self.webview.lock().unwrap() = Some(webview);
+    }
+
+    fn attach_window(&self, window: Arc<Window>) {
+        *self.window.lock().unwrap() = Some(window);
     }
 
     /// Forward an `EmitEvent` payload from Main to a JS dispatch on
@@ -532,8 +544,18 @@ impl AppDelegate {
 
 impl WebViewDelegate for AppDelegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
-        // `WindowEvent::RedrawRequested` from winit already drives
-        // `webview.paint()`; we don't need a separate redraw pump.
+        // Servo calls this whenever a new frame is ready to be
+        // presented on the GPU surface. Forward the redraw to winit
+        // by asking the OS window to repaint — winit then enqueues a
+        // `RedrawRequested` event which our `window_event` handler
+        // services by calling `webview.paint()` + `present()`.
+        //
+        // This is the canonical Servo embed pattern (see
+        // `servo-0.3.0/examples/winit_minimal.rs`). Without it, no
+        // redraws ever fire and the window stays blank.
+        if let Some(window) = self.window.lock().unwrap().as_ref() {
+            window.request_redraw();
+        }
     }
 
     fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, message: String) {
