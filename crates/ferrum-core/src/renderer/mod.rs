@@ -2,7 +2,6 @@ pub mod constellation;
 
 use dpi::PhysicalSize;
 use euclid::Scale;
-use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use servo::{
     DeviceIntPoint, DeviceIntRect, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState,
     KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, Preferences,
@@ -65,6 +64,11 @@ impl ServoRenderer {
         preferences.layout_css_attr_enabled = true;
         preferences.dom_visual_viewport_enabled = true;
         preferences.dom_adoptedstylesheet_enabled = true;
+        // Servo defaults to honoring system proxy env vars which can break
+        // localhost fetches from the embedded asset server. Match the
+        // pattern used in servo-0.3.0 tests/common/mod.rs.
+        preferences.network_http_proxy_uri = String::new();
+        preferences.network_https_proxy_uri = String::new();
 
         let waker = RenderWaker::default();
         let servo = ServoBuilder::default()
@@ -74,8 +78,13 @@ impl ServoRenderer {
         servo.setup_logging();
 
         let delegate = Rc::new(FrameDelegate::default());
-        let url = html_to_data_url(&html_content)
-            .map_err(|e| format!("Failed to build data URL: {e}"))?;
+        // `html_content` is the resolved URL string from the embedded axum
+        // asset server (e.g. http://127.0.0.1:34821/index.html). Servo can
+        // fetch and parse it directly. We must NOT wrap it in a `data:`
+        // scheme — that would percent-encode the URL into the page body,
+        // which is why the rendered output looked like dotted garbage.
+        let url = Url::parse(&html_content)
+            .map_err(|e| format!("Failed to parse window URL '{}': {e}", html_content))?;
 
         let webview = WebViewBuilder::new(&servo, rendering_context.clone())
             .url(url)
@@ -96,9 +105,10 @@ impl ServoRenderer {
         })
     }
 
-    /// Loads and parses HTML content using Servo's Script and Layout threads.
+    /// Reload the WebView with a different URL (e.g. a new asset-server
+    /// URL after configuration changes).
     pub fn set_content(&mut self, content: String) {
-        if let Ok(url) = html_to_data_url(&content) {
+        if let Ok(url) = Url::parse(&content) {
             self.webview.load(url);
         }
     }
@@ -460,9 +470,4 @@ impl WebViewDelegate for FrameDelegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
         self.frame_ready.store(true, Ordering::Release);
     }
-}
-
-fn html_to_data_url(html: &str) -> Result<Url, url::ParseError> {
-    let encoded = utf8_percent_encode(html, NON_ALPHANUMERIC).to_string();
-    Url::parse(&format!("data:text/html;charset=utf-8,{}", encoded))
 }
