@@ -78,7 +78,7 @@ impl servo::EventLoopWaker for Waker {
 }
 
 pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
-    println!("[App] Starting production-grade app process.");
+    println!("[App] Starting production-grade app process."); // initial banner; tracing init happens after this point
 
     // Initialise TLS / crypto provider before Servo engages.
     rustls::crypto::aws_lc_rs::default_provider()

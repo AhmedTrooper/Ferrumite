@@ -4,6 +4,17 @@ use ferrum_sandbox::SandboxProfile;
 use std::env;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // No tracing subscriber in the helper. `tracing_subscriber::fmt`
+    // pulls in `tracing-log` which calls `log::set_logger` at
+    // construction time — that conflicts with Servo's own
+    // `log::set_logger` inside `ServoBuilder::build()` and panics
+    // with `Failed to set logger: SetLoggerError(())`. The
+    // `tracing::info!` etc. macros in the helper become silent
+    // no-ops; the helper's stdout is forwarded to Main so its
+    // own println!() output still surfaces in the same log
+    // stream. The Main process (`ferrum-api`) installs the proper
+    // `tracing_subscriber` for its own output.
+
     let args: Vec<String> = env::args().collect();
 
     let mut process_type = String::new();
