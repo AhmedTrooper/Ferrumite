@@ -32,7 +32,8 @@ async fn main() -> ferrum_api::error::Result<()> {
                 serde_json::json!([])
             }
         })
-        .build().await?;
+        .build()
+        .await?;
 
     println!("[Ecosystem Setup] Running application loop...");
     app.run()

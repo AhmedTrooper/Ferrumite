@@ -1,6 +1,6 @@
 // Inside /crates/ferrum-sandbox/src/linux.rs
 
-use crate::{SandboxProfile, SandboxError};
+use crate::{SandboxError, SandboxProfile};
 use libc::c_int;
 
 /// Master function to apply Linux sandbox based on profile
@@ -58,6 +58,6 @@ pub unsafe fn activate_seccomp_filter(profile: SandboxProfile) -> Result<(), San
         SandboxProfile::PluginBroker => { /* Needs fork, waitpid, IPC */ }
         SandboxProfile::PluginWorker => { /* Needs mmap, futex, but extremely restricted */ }
     }
-    
+
     Ok(())
 }

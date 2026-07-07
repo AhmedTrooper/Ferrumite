@@ -1,4 +1,4 @@
-use std::sync::mpsc::{Sender, Receiver, channel};
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 
 /// The central coordinator for a Servo-based renderer.
@@ -16,11 +16,11 @@ pub enum PipelineMessage {
 impl Constellation {
     pub fn new() -> Self {
         let (tx, rx) = channel();
-        
+
         // In a real Servo embedding, we would initialize the Servo instance here.
         // let opts = EmbedderOptions::default();
         // let servo = Servo::new(opts);
-        
+
         // Spawn the constellation event loop
         thread::spawn(move || {
             Self::run_event_loop(rx);
@@ -36,23 +36,33 @@ impl Constellation {
     }
 
     pub fn resize(&self, width: u32, height: u32) {
-        let _ = self.pipeline_tx.send(PipelineMessage::Resize(width, height));
+        let _ = self
+            .pipeline_tx
+            .send(PipelineMessage::Resize(width, height));
     }
 
     fn run_event_loop(rx: Receiver<PipelineMessage>) {
         println!("[Servo Constellation] Event loop active. Monitoring pipelines...");
-        
+
         while let Ok(msg) = rx.recv() {
             match msg {
                 PipelineMessage::LoadHtml(html) => {
-                    println!("[Servo Constellation] INGESTING HTML: Parsing content ({} bytes)", html.len());
+                    println!(
+                        "[Servo Constellation] INGESTING HTML: Parsing content ({} bytes)",
+                        html.len()
+                    );
                     // 1. Initialize Script Thread (JS Engine)
                     // 2. Initialize Layout Thread (CSS/Flow)
                     // 3. Create Pipeline
-                    println!("[Servo Constellation] Pipeline established. Engine is now processing your UI/ folder.");
+                    println!(
+                        "[Servo Constellation] Pipeline established. Engine is now processing your UI/ folder."
+                    );
                 }
                 PipelineMessage::Resize(w, h) => {
-                    println!("[Servo Constellation] Propagating viewport resize: {}x{}", w, h);
+                    println!(
+                        "[Servo Constellation] Propagating viewport resize: {}x{}",
+                        w, h
+                    );
                 }
                 PipelineMessage::Exit => break,
             }

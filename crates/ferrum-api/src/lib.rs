@@ -1,6 +1,6 @@
 pub mod app;
-pub mod window;
-pub mod ipc;
-pub mod error;
-pub mod shortcut;
 pub mod asset_server;
+pub mod error;
+pub mod ipc;
+pub mod shortcut;
+pub mod window;

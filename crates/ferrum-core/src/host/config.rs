@@ -122,9 +122,7 @@ impl Default for WindowConfig {
 
 impl Default for PermissionsConfig {
     fn default() -> Self {
-        Self {
-            rules: Vec::new(),
-        }
+        Self { rules: Vec::new() }
     }
 }
 
@@ -150,7 +148,8 @@ impl Default for FerrumConfig {
 
 impl FerrumConfig {
     pub fn load() -> Self {
-        let mut search_path = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
+        let mut search_path =
+            std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
         let mut config_path = None;
         for _ in 0..5 {
             let candidate = search_path.join("ferrum.config.json");
@@ -166,7 +165,9 @@ impl FerrumConfig {
         let config_file_path = match config_path {
             Some(p) => p,
             None => {
-                println!("[Config] ferrum.config.json not found (searched upwards), using default configuration.");
+                println!(
+                    "[Config] ferrum.config.json not found (searched upwards), using default configuration."
+                );
                 return Self::default();
             }
         };
@@ -179,12 +180,18 @@ impl FerrumConfig {
                     config
                 }
                 Err(err) => {
-                    eprintln!("[Config] Error parsing {:?}: {:?}. Using defaults.", config_file_path, err);
+                    eprintln!(
+                        "[Config] Error parsing {:?}: {:?}. Using defaults.",
+                        config_file_path, err
+                    );
                     Self::default()
                 }
             },
             Err(err) => {
-                eprintln!("[Config] Error reading {:?}: {:?}. Using defaults.", config_file_path, err);
+                eprintln!(
+                    "[Config] Error reading {:?}: {:?}. Using defaults.",
+                    config_file_path, err
+                );
                 Self::default()
             }
         }
@@ -271,7 +278,7 @@ mod tests {
 
         assert_eq!(config.shortcuts.get("F5").unwrap(), "Reload");
         assert_eq!(config.permissions.rules[0].identifier, "fs:read");
-        
+
         let first_allow = &config.permissions.rules[0].allow[0];
         match first_allow {
             PermissionScope::Simple(path) => assert_eq!(path, "/tmp/*"),
@@ -281,10 +288,12 @@ mod tests {
         let first_deny = &config.permissions.rules[0].deny[0];
         match first_deny {
             PermissionScope::Detailed(map) => {
-                assert_eq!(map.get("path").unwrap().as_str().unwrap(), "/tmp/secret.key");
+                assert_eq!(
+                    map.get("path").unwrap().as_str().unwrap(),
+                    "/tmp/secret.key"
+                );
             }
             _ => panic!("Expected detailed object"),
         }
     }
 }
-

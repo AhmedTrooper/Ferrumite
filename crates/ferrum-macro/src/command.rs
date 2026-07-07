@@ -2,7 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, ItemFn};
+use syn::{ItemFn, parse_macro_input};
 
 /// Automatically injects raw binary marshalling and unmanaged slice pointers directly into standard functions.
 pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStream {

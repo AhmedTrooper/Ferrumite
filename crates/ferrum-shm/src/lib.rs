@@ -33,7 +33,11 @@ pub struct ShmChannel {
 }
 
 impl ShmChannel {
-    pub fn create(os_handle_id: &str, segment_type: ShmSegmentType, size: usize) -> Result<Self, ShmemError> {
+    pub fn create(
+        os_handle_id: &str,
+        segment_type: ShmSegmentType,
+        size: usize,
+    ) -> Result<Self, ShmemError> {
         let segment = FerrumShm::create(os_handle_id, size)?;
         Ok(Self {
             segment_type,

@@ -2,7 +2,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, ItemStruct};
+use syn::{ItemStruct, parse_macro_input};
 
 /// Automatically implements structural lifecycle tracking constraints onto custom third-party plugins.
 pub fn expand_ferrum_plugin(_attr: TokenStream, item: TokenStream) -> TokenStream {

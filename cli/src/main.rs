@@ -1,7 +1,7 @@
 use std::env;
 use std::fs;
 use std::path::Path;
-use std::process::{exit, Command};
+use std::process::{Command, exit};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
@@ -530,7 +530,10 @@ fn build_project(release: bool) -> Result<(), Box<dyn std::error::Error>> {
     let status = child.wait()?;
 
     if !status.success() {
-        eprintln!("Error: Cargo command failed with exit code {:?}", status.code());
+        eprintln!(
+            "Error: Cargo command failed with exit code {:?}",
+            status.code()
+        );
         exit(status.code().unwrap_or(1));
     }
 

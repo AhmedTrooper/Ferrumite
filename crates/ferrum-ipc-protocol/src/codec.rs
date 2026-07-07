@@ -24,11 +24,7 @@ pub fn deserialize_header(bytes: &[u8]) -> Result<MessageHeader, CodecError> {
     // Safely copy the bytes into a new header instance to bypass alignment requirements
     let mut header = std::mem::MaybeUninit::<MessageHeader>::uninit();
     unsafe {
-        std::ptr::copy_nonoverlapping(
-            bytes.as_ptr(),
-            header.as_mut_ptr() as *mut u8,
-            header_size,
-        );
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), header.as_mut_ptr() as *mut u8, header_size);
         let h = header.assume_init();
 
         if !h.is_valid() {

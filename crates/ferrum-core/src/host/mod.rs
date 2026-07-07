@@ -1,9 +1,8 @@
 // Inside /crates/ferrum-core/src/host/mod.rs
 
+pub mod config;
 pub mod enforcer;
 pub mod window;
-pub mod config;
-
 
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
@@ -80,12 +79,20 @@ impl FerrumHostManager {
         println!("[Main Process] Waiting for handshake from {:?}...", persona);
         let handshake = tokio::task::spawn_blocking(move || {
             let (_, handshake) = server.accept().map_err(|e| {
-                eprintln!("[Main Process] Error accepting handshake for {:?}: {:?}", persona, e);
+                eprintln!(
+                    "[Main Process] Error accepting handshake for {:?}: {:?}",
+                    persona, e
+                );
                 HostManagerError::BootstrapLinkFailed
             })?;
             Ok::<ferrum_ipc_protocol::messages::HandshakeMessage, HostManagerError>(handshake)
-        }).await.map_err(|e| {
-            eprintln!("[Main Process] Panic/Join error during handshake for {:?}: {:?}", persona, e);
+        })
+        .await
+        .map_err(|e| {
+            eprintln!(
+                "[Main Process] Panic/Join error during handshake for {:?}: {:?}",
+                persona, e
+            );
             HostManagerError::BootstrapLinkFailed
         })??;
 
@@ -94,15 +101,23 @@ impl FerrumHostManager {
         let reply_sender = handshake.reply_sender;
 
         // 6. Create the parent receiver for this specific child node
-        let (parent_tx, parent_rx): (ipc_channel::ipc::IpcSender<Vec<u8>>, ipc_channel::ipc::IpcReceiver<Vec<u8>>) = 
-            ipc_channel::ipc::channel().map_err(|e| {
-                eprintln!("[Main Process] Error creating parent channel for {:?}: {:?}", persona, e);
-                HostManagerError::BootstrapLinkFailed
-            })?;
+        let (parent_tx, parent_rx): (
+            ipc_channel::ipc::IpcSender<Vec<u8>>,
+            ipc_channel::ipc::IpcReceiver<Vec<u8>>,
+        ) = ipc_channel::ipc::channel().map_err(|e| {
+            eprintln!(
+                "[Main Process] Error creating parent channel for {:?}: {:?}",
+                persona, e
+            );
+            HostManagerError::BootstrapLinkFailed
+        })?;
 
         // 7. Send our parent sender back to the child so it can talk to us
         reply_sender.send(parent_tx).map_err(|e| {
-            eprintln!("[Main Process] Error sending parent sender back to {:?}: {:?}", persona, e);
+            eprintln!(
+                "[Main Process] Error sending parent sender back to {:?}: {:?}",
+                persona, e
+            );
             HostManagerError::BootstrapLinkFailed
         })?;
 

@@ -1,5 +1,5 @@
-use ferrum_plugin_api::plugin::FerrumPlugin;
 use ferrum_plugin_api::context::PluginContext;
+use ferrum_plugin_api::plugin::FerrumPlugin;
 
 pub struct FsPlugin;
 

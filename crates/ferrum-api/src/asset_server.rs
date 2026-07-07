@@ -13,7 +13,6 @@
 /// - Offline-safe CDN: Vite vendors all deps into the bundle, no CDN needed
 /// - Dev mode HMR: point `dev_server` at Vite's localhost and get full HMR
 /// - Multiple simultaneous windows from one port (different URL paths)
-
 use axum::Router;
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -63,7 +62,10 @@ pub fn resolve_window_url(html_path: &str) -> Url {
 
     let full = format!("{}/{}", base, clean_path);
     Url::parse(&full).unwrap_or_else(|_| {
-        panic!("[AssetServer] Failed to construct window URL from '{}': '{}'", html_path, full)
+        panic!(
+            "[AssetServer] Failed to construct window URL from '{}': '{}'",
+            html_path, full
+        )
     })
 }
 
@@ -78,9 +80,7 @@ pub fn resolve_window_url(html_path: &str) -> Url {
 /// * `dev_server` — optional dev server URL (from `config.build.dev_server`)
 pub async fn start_asset_server(serve_dir: &str, dev_server: Option<String>) {
     // Store dev_server preference globally regardless
-    FERRUM_DEV_SERVER
-        .set(dev_server.clone())
-        .ok();
+    FERRUM_DEV_SERVER.set(dev_server.clone()).ok();
 
     if let Some(ref url) = dev_server {
         println!(
@@ -108,9 +108,7 @@ pub async fn start_asset_server(serve_dir: &str, dev_server: Option<String>) {
         .expect("[AssetServer] Failed to get local address")
         .port();
 
-    FERRUM_ASSET_PORT
-        .set(actual_port)
-        .ok();
+    FERRUM_ASSET_PORT.set(actual_port).ok();
 
     println!(
         "[AssetServer] Embedded HTTP asset server running on http://127.0.0.1:{}",
@@ -163,26 +161,43 @@ mod tests {
 
         // ── Test 1: server binds and stores port ─────────────────────────────
         start_asset_server(tmp.to_str().unwrap(), None).await;
-        let port = *FERRUM_ASSET_PORT.get().expect("port should be set after start");
+        let port = *FERRUM_ASSET_PORT
+            .get()
+            .expect("port should be set after start");
         assert!(port > 0, "port should be a valid ephemeral port");
         assert!(port >= 1024, "port should be in non-privileged range");
 
         // ── Test 2: URL resolution strips ui/ and dist/ prefixes ─────────────
         // FERRUM_DEV_SERVER is None (set by start_asset_server above)
         let url1 = resolve_window_url("ui/index.html");
-        assert_eq!(url1.as_str(), format!("http://127.0.0.1:{}/index.html", port));
+        assert_eq!(
+            url1.as_str(),
+            format!("http://127.0.0.1:{}/index.html", port)
+        );
 
         let url2 = resolve_window_url("dist/assets/main.js");
-        assert_eq!(url2.as_str(), format!("http://127.0.0.1:{}/assets/main.js", port));
+        assert_eq!(
+            url2.as_str(),
+            format!("http://127.0.0.1:{}/assets/main.js", port)
+        );
 
         let url3 = resolve_window_url("settings.html");
-        assert_eq!(url3.as_str(), format!("http://127.0.0.1:{}/settings.html", port));
+        assert_eq!(
+            url3.as_str(),
+            format!("http://127.0.0.1:{}/settings.html", port)
+        );
 
         // ── Test 3: dev_server bypass overrides the HTTP server ──────────────
         // OnceLock won't overwrite an existing value, so we test get_asset_base_url
         // logic by checking the current state directly.
         let base = get_asset_base_url();
-        assert!(base.starts_with("http://127.0.0.1:"), "base URL should use localhost");
-        assert!(base.contains(&port.to_string()), "base URL should contain bound port");
+        assert!(
+            base.starts_with("http://127.0.0.1:"),
+            "base URL should use localhost"
+        );
+        assert!(
+            base.contains(&port.to_string()),
+            "base URL should contain bound port"
+        );
     }
 }

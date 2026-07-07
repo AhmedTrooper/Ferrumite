@@ -23,7 +23,8 @@ pub enum ProcessIdentity {
     PluginBroker = 3,
 }
 
-pub type CommandHandler = Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;
+pub type CommandHandler =
+    Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;
 
 /// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
 pub struct FerrumIpcRouter {
@@ -48,7 +49,10 @@ impl FerrumIpcRouter {
     /// Registers a command handler for JS-to-Rust calls.
     pub async fn register_command<F>(&self, name: String, handler: F)
     where
-        F: Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync + 'static,
+        F: Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value>
+            + Send
+            + Sync
+            + 'static,
     {
         let mut handlers = self.handlers.lock().await;
         handlers.insert(name, Box::new(handler));
@@ -61,7 +65,11 @@ impl FerrumIpcRouter {
     }
 
     /// Invokes a registered command handler.
-    pub async fn invoke_command(&self, name: &str, args: serde_json::Value) -> Option<Result<serde_json::Value, serde_json::Value>> {
+    pub async fn invoke_command(
+        &self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> Option<Result<serde_json::Value, serde_json::Value>> {
         let handlers = self.handlers.lock().await;
         handlers.get(name).map(|handler| handler(args))
     }
@@ -110,21 +118,25 @@ impl FerrumIpcRouter {
     }
 
     /// Broadcasts an asynchronous event to the UI (Renderer).
-    pub async fn emit_event(&self, name: String, payload: serde_json::Value) -> Result<(), IpcRouterError> {
+    pub async fn emit_event(
+        &self,
+        name: String,
+        payload: serde_json::Value,
+    ) -> Result<(), IpcRouterError> {
         let event_data = serde_json::json!({
             "event": name,
             "data": payload,
         });
-        
-        let payload_bytes = serde_json::to_vec(&event_data).map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
-        
-        let header = MessageHeader::new(
-            MessageType::EmitEvent,
-            0, 0, 0,
-            payload_bytes.len() as u32
-        );
 
-        let _ = self.dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes).await;
+        let payload_bytes = serde_json::to_vec(&event_data)
+            .map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
+
+        let header =
+            MessageHeader::new(MessageType::EmitEvent, 0, 0, 0, payload_bytes.len() as u32);
+
+        let _ = self
+            .dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes)
+            .await;
 
         // Also compile a JavaScript evaluation string and push it to the queue
         let script = format!(
@@ -138,22 +150,25 @@ impl FerrumIpcRouter {
     }
 
     /// Broadcasts an asynchronous binary event to the UI (Renderer) with zero-copy binary optimizations.
-    pub async fn emit_binary_event(&self, name: String, payload: Vec<u8>) -> Result<(), IpcRouterError> {
+    pub async fn emit_binary_event(
+        &self,
+        name: String,
+        payload: Vec<u8>,
+    ) -> Result<(), IpcRouterError> {
         let name_bytes = name.as_bytes();
         let name_len = name_bytes.len() as u32;
-        
+
         let mut payload_bytes = Vec::with_capacity(4 + name_bytes.len() + payload.len());
         payload_bytes.extend_from_slice(&name_len.to_be_bytes());
         payload_bytes.extend_from_slice(name_bytes);
         payload_bytes.extend_from_slice(&payload);
-        
-        let header = MessageHeader::new(
-            MessageType::EmitEvent,
-            0, 0, 0,
-            payload_bytes.len() as u32
-        );
 
-        let _ = self.dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes).await;
+        let header =
+            MessageHeader::new(MessageType::EmitEvent, 0, 0, 0, payload_bytes.len() as u32);
+
+        let _ = self
+            .dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes)
+            .await;
 
         // Also compile a JavaScript evaluation string using hex compression to pipe the raw ArrayBuffer to JS
         let hex_string: String = payload.iter().map(|b| format!("{:02x}", b)).collect();
@@ -186,9 +201,16 @@ impl FerrumIpcRouter {
     }
 
     /// Bootstraps a temporary, secure one-shot OS server token.
-    pub fn create_bootstrap_link() -> Result<(String, IpcOneShotServer<ferrum_ipc_protocol::messages::HandshakeMessage>), IpcRouterError> {
-        let (server, server_name) = IpcOneShotServer::<ferrum_ipc_protocol::messages::HandshakeMessage>::new()
-            .map_err(|_| IpcRouterError::ChannelCreationConnectionFailed)?;
+    pub fn create_bootstrap_link() -> Result<
+        (
+            String,
+            IpcOneShotServer<ferrum_ipc_protocol::messages::HandshakeMessage>,
+        ),
+        IpcRouterError,
+    > {
+        let (server, server_name) =
+            IpcOneShotServer::<ferrum_ipc_protocol::messages::HandshakeMessage>::new()
+                .map_err(|_| IpcRouterError::ChannelCreationConnectionFailed)?;
 
         Ok((server_name, server))
     }
@@ -200,11 +222,14 @@ impl Default for FerrumIpcRouter {
     }
 }
 
-static JS_QUEUE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<String>>> = std::sync::OnceLock::new();
-static WAKE_CALLBACK: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync + 'static>>> = std::sync::Mutex::new(None);
+static JS_QUEUE: std::sync::OnceLock<std::sync::Mutex<std::collections::VecDeque<String>>> =
+    std::sync::OnceLock::new();
+static WAKE_CALLBACK: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync + 'static>>> =
+    std::sync::Mutex::new(None);
 
 pub fn push_js_script(script: String) {
-    JS_QUEUE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+    JS_QUEUE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
         .lock()
         .unwrap()
         .push_back(script);
@@ -212,7 +237,8 @@ pub fn push_js_script(script: String) {
 }
 
 pub fn pop_js_script() -> Option<String> {
-    JS_QUEUE.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+    JS_QUEUE
+        .get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
         .lock()
         .unwrap()
         .pop_front()

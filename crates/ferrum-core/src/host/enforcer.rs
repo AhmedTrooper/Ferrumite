@@ -1,5 +1,5 @@
-use ferrum_ipc_protocol::messages::MessageHeader;
 use crate::host::config::PermissionsConfig;
+use ferrum_ipc_protocol::messages::MessageHeader;
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
@@ -68,7 +68,7 @@ impl CentralizedCapabilityEnforcer {
     pub fn verify_path_permission(&self, identifier: &str, target_path: &str) -> bool {
         let config = self.config.read().unwrap();
         let rules = &config.rules;
-        
+
         // 1. Locate the rules matching this identifier (e.g., "fs:read")
         let rule = match rules.iter().find(|r| r.identifier == identifier) {
             Some(r) => r,
@@ -83,7 +83,10 @@ impl CentralizedCapabilityEnforcer {
                 crate::host::config::PermissionScope::Simple(pattern) => {
                     let pattern_normalized = expand_variables(pattern);
                     if match_wildcard(&pattern_normalized, &target_path_normalized) {
-                        println!("[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'", target_path, pattern);
+                        println!(
+                            "[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'",
+                            target_path, pattern
+                        );
                         return false;
                     }
                 }
@@ -92,7 +95,10 @@ impl CentralizedCapabilityEnforcer {
                         if let Some(pattern) = pattern_val.as_str() {
                             let pattern_normalized = expand_variables(pattern);
                             if match_wildcard(&pattern_normalized, &target_path_normalized) {
-                                println!("[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'", target_path, pattern);
+                                println!(
+                                    "[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'",
+                                    target_path, pattern
+                                );
                                 return false;
                             }
                         }
@@ -127,10 +133,15 @@ impl CentralizedCapabilityEnforcer {
     }
 
     /// Dynamically scrutinizes a network fetch request against the parsed allow/deny permission rules.
-    pub fn verify_network_permission(&self, identifier: &str, target_url: &str, method: &str) -> bool {
+    pub fn verify_network_permission(
+        &self,
+        identifier: &str,
+        target_url: &str,
+        method: &str,
+    ) -> bool {
         let config = self.config.read().unwrap();
         let rules = &config.rules;
-        
+
         // 1. Locate the rules matching this identifier (e.g., "network:fetch")
         let rule = match rules.iter().find(|r| r.identifier == identifier) {
             Some(r) => r,
@@ -147,7 +158,10 @@ impl CentralizedCapabilityEnforcer {
                 crate::host::config::PermissionScope::Simple(pattern) => {
                     let pattern_normalized = pattern.trim().to_lowercase();
                     if match_wildcard(&pattern_normalized, &target_url_normalized) {
-                        println!("[Enforcer] Network fetch to '{}' explicitly BLOCKED by deny pattern '{}'", target_url, pattern);
+                        println!(
+                            "[Enforcer] Network fetch to '{}' explicitly BLOCKED by deny pattern '{}'",
+                            target_url, pattern
+                        );
                         return false;
                     }
                 }
@@ -160,16 +174,26 @@ impl CentralizedCapabilityEnforcer {
                                 if let Some(methods_val) = map.get("methods") {
                                     if let Some(methods) = methods_val.as_array() {
                                         let matches_method = methods.iter().any(|m| {
-                                            m.as_str().map(|s| s.trim().to_uppercase() == method_normalized).unwrap_or(false)
+                                            m.as_str()
+                                                .map(|s| {
+                                                    s.trim().to_uppercase() == method_normalized
+                                                })
+                                                .unwrap_or(false)
                                         });
                                         if matches_method {
-                                            println!("[Enforcer] Network fetch [{}]: '{}' explicitly BLOCKED by detailed deny rules", method, target_url);
+                                            println!(
+                                                "[Enforcer] Network fetch [{}]: '{}' explicitly BLOCKED by detailed deny rules",
+                                                method, target_url
+                                            );
                                             return false;
                                         }
                                     }
                                 } else {
                                     // No specific methods defined -> blocks all methods for this URL
-                                    println!("[Enforcer] Network fetch to '{}' explicitly BLOCKED by detailed deny rules", target_url);
+                                    println!(
+                                        "[Enforcer] Network fetch to '{}' explicitly BLOCKED by detailed deny rules",
+                                        target_url
+                                    );
                                     return false;
                                 }
                             }
@@ -197,7 +221,11 @@ impl CentralizedCapabilityEnforcer {
                                 if let Some(methods_val) = map.get("methods") {
                                     if let Some(methods) = methods_val.as_array() {
                                         let matches_method = methods.iter().any(|m| {
-                                            m.as_str().map(|s| s.trim().to_uppercase() == method_normalized).unwrap_or(false)
+                                            m.as_str()
+                                                .map(|s| {
+                                                    s.trim().to_uppercase() == method_normalized
+                                                })
+                                                .unwrap_or(false)
                                         });
                                         if matches_method {
                                             return true; // Authorized!
@@ -220,7 +248,9 @@ impl CentralizedCapabilityEnforcer {
     pub fn verify_generic_permission(&self, identifier: &str) -> bool {
         let config = self.config.read().unwrap();
         let rules = &config.rules;
-        rules.iter().any(|r| r.identifier == identifier || r.identifier == "window:all")
+        rules
+            .iter()
+            .any(|r| r.identifier == identifier || r.identifier == "window:all")
     }
 }
 
@@ -230,7 +260,7 @@ fn match_wildcard(pattern: &str, target: &str) -> bool {
     if parts.len() == 1 {
         return pattern == target;
     }
-    
+
     let mut current = target;
     for (i, part) in parts.iter().enumerate() {
         if part.is_empty() {
@@ -240,7 +270,7 @@ fn match_wildcard(pattern: &str, target: &str) -> bool {
                 return true;
             }
         }
-        
+
         if let Some(pos) = current.find(part) {
             if i == 0 && pos != 0 {
                 return false;
@@ -321,24 +351,20 @@ mod tests {
 
     #[test]
     fn test_dynamic_path_permission_verification() {
-        let rules = vec![
-            PermissionRule {
-                identifier: "fs:read".to_string(),
-                allow: vec![
-                    PermissionScope::Simple("$APP_DATA/*".to_string()),
-                    PermissionScope::Simple("/tmp/ferrumite/*".to_string()),
-                ],
-                deny: vec![
-                    PermissionScope::Simple("$APP_DATA/secret.key".to_string()),
-                ],
-            }
-        ];
+        let rules = vec![PermissionRule {
+            identifier: "fs:read".to_string(),
+            allow: vec![
+                PermissionScope::Simple("$APP_DATA/*".to_string()),
+                PermissionScope::Simple("/tmp/ferrumite/*".to_string()),
+            ],
+            deny: vec![PermissionScope::Simple("$APP_DATA/secret.key".to_string())],
+        }];
         let config = PermissionsConfig { rules };
         let enforcer = CentralizedCapabilityEnforcer::new(config);
 
         // 1. Authorized simple wildcard match
         assert!(enforcer.verify_path_permission("fs:read", "/tmp/ferrumite/test.txt"));
-        
+
         // 2. Unauthorized path (outside permitted rules)
         assert!(!enforcer.verify_path_permission("fs:read", "/etc/passwd"));
 
@@ -354,40 +380,68 @@ mod tests {
 
     #[test]
     fn test_dynamic_network_permission_verification() {
-        let rules = vec![
-            PermissionRule {
-                identifier: "network:fetch".to_string(),
-                allow: vec![
-                    PermissionScope::Simple("https://*.github.com".to_string()),
-                    PermissionScope::Detailed({
-                        let mut map = HashMap::new();
-                        map.insert("url".to_string(), serde_json::json!("https://api.ferrumite.dev"));
-                        map.insert("methods".to_string(), serde_json::json!(vec!["GET", "POST"]));
-                        map
-                    }),
-                ],
-                deny: vec![
-                    PermissionScope::Simple("https://bad.github.com".to_string()),
-                ],
-            }
-        ];
+        let rules = vec![PermissionRule {
+            identifier: "network:fetch".to_string(),
+            allow: vec![
+                PermissionScope::Simple("https://*.github.com".to_string()),
+                PermissionScope::Detailed({
+                    let mut map = HashMap::new();
+                    map.insert(
+                        "url".to_string(),
+                        serde_json::json!("https://api.ferrumite.dev"),
+                    );
+                    map.insert(
+                        "methods".to_string(),
+                        serde_json::json!(vec!["GET", "POST"]),
+                    );
+                    map
+                }),
+            ],
+            deny: vec![PermissionScope::Simple(
+                "https://bad.github.com".to_string(),
+            )],
+        }];
         let config = PermissionsConfig { rules };
         let enforcer = CentralizedCapabilityEnforcer::new(config);
 
         // 1. Authorized simple wildcard domain (methods unrestricted)
-        assert!(enforcer.verify_network_permission("network:fetch", "https://api.github.com", "GET"));
-        assert!(enforcer.verify_network_permission("network:fetch", "https://assets.github.com", "DELETE"));
-        
+        assert!(enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.github.com",
+            "GET"
+        ));
+        assert!(enforcer.verify_network_permission(
+            "network:fetch",
+            "https://assets.github.com",
+            "DELETE"
+        ));
+
         // 2. Explicitly denied wildcard override (Deny takes precedence)
-        assert!(!enforcer.verify_network_permission("network:fetch", "https://bad.github.com", "GET"));
+        assert!(!enforcer.verify_network_permission(
+            "network:fetch",
+            "https://bad.github.com",
+            "GET"
+        ));
 
         // 3. Detailed authorized URL with valid method
-        assert!(enforcer.verify_network_permission("network:fetch", "https://api.ferrumite.dev", "GET"));
-        assert!(enforcer.verify_network_permission("network:fetch", "https://api.ferrumite.dev", "POST"));
+        assert!(enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.ferrumite.dev",
+            "GET"
+        ));
+        assert!(enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.ferrumite.dev",
+            "POST"
+        ));
 
         // 4. Detailed authorized URL with invalid method (Default Denied)
-        assert!(!enforcer.verify_network_permission("network:fetch", "https://api.ferrumite.dev", "DELETE"));
-        
+        assert!(!enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.ferrumite.dev",
+            "DELETE"
+        ));
+
         // 5. Completely unauthorized URL (Default Denied)
         assert!(!enforcer.verify_network_permission("network:fetch", "https://google.com", "GET"));
     }
@@ -404,7 +458,7 @@ mod tests {
                 identifier: "window:all".to_string(),
                 allow: vec![],
                 deny: vec![],
-            }
+            },
         ];
         let config = PermissionsConfig { rules };
         let enforcer = CentralizedCapabilityEnforcer::new(config);

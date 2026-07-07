@@ -60,7 +60,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 eprintln!("Error: Plugin worker requires --plugin-id and --wasm-path");
                 std::process::exit(1);
             }
-            ferrum_core::plugin_worker::run_plugin_worker(&bootstrap_channel_name, &plugin_id, &wasm_path)
+            ferrum_core::plugin_worker::run_plugin_worker(
+                &bootstrap_channel_name,
+                &plugin_id,
+                &wasm_path,
+            )
         }
         _ => unreachable!(),
     };

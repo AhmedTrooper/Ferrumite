@@ -2,7 +2,7 @@
 #                      FERRUMITE — 4-PROCESS ARCHITECTURE MODEL               #
 #                                                                              #
 #  Competitor to Tauri v2 & Electron.js                                        #
-#  Powered by servo 0.1.0 (native Rust WebView — no system webview, no        #
+#  Powered by servo 0.3.0 (native Rust WebView — no system webview, no        #
 #  Chromium overhead)                                                          #
 #                                                                              #
 #  THIS FILE IS THE SINGLE SOURCE OF TRUTH FOR THE PROCESS ARCHITECTURE.       #
@@ -16,7 +16,7 @@
 
   Crate              Version     Docs URL (use THESE versions)
   ─────              ───────     ─────────────────────────────
-  servo              0.1.0       https://docs.rs/servo/0.1.0
+  servo              0.3.0       https://docs.rs/servo/0.3.0
   winit              0.30.0      https://docs.rs/winit/0.30.0
   webrender          0.68.0      https://docs.rs/webrender/0.68.0
   raw-window-handle  0.6.2       https://docs.rs/raw-window-handle/0.6.2
@@ -68,7 +68,7 @@
   │  RENDERER   │      │  GPU PROCESS  │     │  PLUGIN BROKER PROCESS          │
   │  PROCESS    │      │               │     │  (Plugin Message Supervisor)    │
   │             │◄────►│               │     │                                 │
-  │ servo 0.1.0 │ shm  │ webrender     │     │  Receives plugin commands from  │
+  │ servo 0.3.0 │ shm  │ webrender     │     │  Receives plugin commands from  │
   │ ServoBuilder│ frame │ compositing   │     │  Main, Renderer, GPU.          │
   │ WebView API │ buf  │               │     │  Spawns each plugin as an       │
   │             │      │               │     │  ISOLATED CHILD PROCESS.        │
@@ -378,7 +378,7 @@
     resize, sluggish keyboard/mouse response.
   - GPU device loss (driver crash) in main process kills the entire app.
     In a separate process, we can restart GPU without killing anything else.
-  - Servo's own architecture (servo 0.1.0) is designed for multi-process
+  - Servo's own architecture (servo 0.3.0) is designed for multi-process
     compositing — we should match it.
 
   4c. CONVERT PLUGIN HOST TO BROKER PATTERN:
@@ -878,7 +878,7 @@
                 - ferrum-shm (for ShmChannel, ShmSegmentType)
                 - ipc-channel = "0.18.0"
                 - shared_memory = "0.12.4"
-                - servo = "0.1.0"
+                - servo = "0.3.0"
                 - webrender = "0.68.0"
                 - wasmtime = "21.0.0"
                 - wasmtime-wasi = "21.0.0"
@@ -1212,7 +1212,7 @@
   │          Never referenced from any active code path.                        │
   │                                                                            │
   │ FIX: Either:                                                               │
-  │   a) DELETE it (servo 0.1.0 has its own internal constellation), OR        │
+  │   a) DELETE it (servo 0.3.0 has its own internal constellation), OR        │
   │   b) REPURPOSE it as the Renderer process's internal pipeline             │
   │      coordinator that manages the servo frame production → SHM write       │
   │      → GPU signal pipeline. If repurposing, rename to RendererPipeline.   │

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use winit::keyboard::{Key, NamedKey, ModifiersState};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ShortcutAction {
@@ -97,9 +97,7 @@ fn parse_key(s: &str) -> Option<Key> {
         "arrowdown" | "down" => Some(Key::Named(NamedKey::ArrowDown)),
         "arrowleft" | "left" => Some(Key::Named(NamedKey::ArrowLeft)),
         "arrowright" | "right" => Some(Key::Named(NamedKey::ArrowRight)),
-        character if character.chars().count() == 1 => {
-            Some(Key::Character(character.into()))
-        }
+        character if character.chars().count() == 1 => Some(Key::Character(character.into())),
         _ => None,
     }
 }
@@ -149,7 +147,7 @@ impl Default for ShortcutManager {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use winit::keyboard::{Key, NamedKey, ModifiersState};
+    use winit::keyboard::{Key, ModifiersState, NamedKey};
 
     #[test]
     fn test_shortcut_parsing() {
@@ -176,7 +174,9 @@ mod tests {
     fn test_shortcut_matching() {
         let mut manager = ShortcutManager::new();
         manager.register("Ctrl+R", ShortcutAction::Reload).unwrap();
-        manager.register("Escape", ShortcutAction::ExitFullscreen).unwrap();
+        manager
+            .register("Escape", ShortcutAction::ExitFullscreen)
+            .unwrap();
 
         // Match Ctrl+R
         let modifiers = ModifiersState::CONTROL;
@@ -192,8 +192,8 @@ mod tests {
         assert_eq!(action_other, None);
 
         // Escape with no modifiers
-        let action_esc = manager.get_action(&Key::Named(NamedKey::Escape), &ModifiersState::empty());
+        let action_esc =
+            manager.get_action(&Key::Named(NamedKey::Escape), &ModifiersState::empty());
         assert_eq!(action_esc, Some(&ShortcutAction::ExitFullscreen));
     }
 }
-

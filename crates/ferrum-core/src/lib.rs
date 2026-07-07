@@ -1,11 +1,11 @@
 // Inside /crates/ferrum-core/src/lib.rs
 
+pub mod gpu;
 pub mod host;
 pub mod ipc;
 pub mod plugin_host;
 pub mod plugin_worker;
 pub mod renderer;
-pub mod gpu;
 
 use crate::host::FerrumHostManager;
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
@@ -27,7 +27,9 @@ impl FerrumEngineCore {
     pub fn bootstrap() -> Result<Self, Box<dyn std::error::Error>> {
         let router = Arc::new(FerrumIpcRouter::new());
         let config = Arc::new(crate::host::config::FerrumConfig::load());
-        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(config.permissions.clone()));
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(
+            config.permissions.clone(),
+        ));
         let host_manager = FerrumHostManager::new(Arc::clone(&router), Arc::clone(&enforcer));
         let shutdown_notifier = Arc::new(Notify::new());
 
@@ -46,10 +48,16 @@ impl FerrumEngineCore {
         helper_binary_path: &str,
     ) -> Result<(), Box<dyn std::error::Error>> {
         println!("[Main Process] Bootstrapping isolated child processes...");
-        
-        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer).await?;
-        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu).await?;
-        self.host_manager.spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginBroker).await?;
+
+        self.host_manager
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Renderer)
+            .await?;
+        self.host_manager
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::Gpu)
+            .await?;
+        self.host_manager
+            .spawn_isolated_node(helper_binary_path, ProcessIdentity::PluginBroker)
+            .await?;
 
         println!("[Main Process] All 3 isolated process sandboxes initialized securely.");
         Ok(())
@@ -70,10 +78,12 @@ impl FerrumEngineCore {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 count += 1;
-                let _ = router_heartbeat.emit_event(
-                    "heartbeat".to_string(),
-                    serde_json::json!({ "tick": count, "uptime": count * 2 })
-                ).await;
+                let _ = router_heartbeat
+                    .emit_event(
+                        "heartbeat".to_string(),
+                        serde_json::json!({ "tick": count, "uptime": count * 2 }),
+                    )
+                    .await;
             }
         });
 
@@ -81,21 +91,20 @@ impl FerrumEngineCore {
         let router_binary = Arc::clone(&self.router);
         tokio::spawn(async move {
             let colors = vec![
-                vec![67, 97, 238],   // HSL tailored primary blue: #4361ee
-                vec![247, 37, 133],  // Hot pink: #f72585
-                vec![114, 9, 183],   // Deep purple: #7209b7
-                vec![58, 12, 163],   // Royal indigo: #3a0ca3
-                vec![76, 201, 240],  // Neon cyan: #4cc9f0
-                vec![241, 90, 34],   // Vibrant orange: #f15a22
+                vec![67, 97, 238],  // HSL tailored primary blue: #4361ee
+                vec![247, 37, 133], // Hot pink: #f72585
+                vec![114, 9, 183],  // Deep purple: #7209b7
+                vec![58, 12, 163],  // Royal indigo: #3a0ca3
+                vec![76, 201, 240], // Neon cyan: #4cc9f0
+                vec![241, 90, 34],  // Vibrant orange: #f15a22
             ];
             let mut index = 0;
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let color = &colors[index % colors.len()];
-                let _ = router_binary.emit_binary_event(
-                    "color_pulse".to_string(),
-                    color.clone()
-                ).await;
+                let _ = router_binary
+                    .emit_binary_event("color_pulse".to_string(), color.clone())
+                    .await;
                 index += 1;
             }
         });
@@ -110,7 +119,7 @@ impl FerrumEngineCore {
                     if packet.len() >= header_size {
                         if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
                             let payload = &packet[header_size..];
-                            
+
                             match header.msg_type {
                                 ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
                                     if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
@@ -123,14 +132,14 @@ impl FerrumEngineCore {
                                                 Err(err) => serde_json::json!({ "err": err }),
                                             };
                                             let response_payload = serde_json::to_vec(&transport_val).unwrap_or_default();
-                                            
+
                                             let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse,
                                                 header.sequence_id,
                                                 0, 0,
                                                 response_payload.len() as u32
                                             );
-                                            
+
                                             let _ = router.dispatch_packet(
                                                 ProcessIdentity::Renderer,
                                                 &response_header,

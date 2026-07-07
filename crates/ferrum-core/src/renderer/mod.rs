@@ -1,20 +1,18 @@
 pub mod constellation;
 
-
 use dpi::PhysicalSize;
 use euclid::Scale;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use servo::{
-    DeviceIntPoint, DeviceIntRect, DevicePoint, EventLoopWaker, InputEvent,
-    Key, KeyState, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
-    MouseMoveEvent, RenderingContext, Servo, ServoBuilder, WebView, WebViewBuilder,
+    DeviceIntPoint, DeviceIntRect, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState,
+    KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, Preferences,
+    RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView, WebViewBuilder,
     WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
-    SoftwareRenderingContext, Preferences,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use url::Url;
-use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 
 pub struct InteractiveRegion {
     pub x: u32,
@@ -126,12 +124,18 @@ impl ServoRenderer {
     pub fn handle_mouse_click(&mut self, _x: u32, _y: u32) -> Option<(String, u32)> {
         let point = DevicePoint::new(_x as f32, _y as f32);
         let device_point: WebViewPoint = point.into();
-        self.webview.notify_input_event(InputEvent::MouseButton(
-            MouseButtonEvent::new(MouseButtonAction::Down, MouseButton::Left, device_point),
-        ));
-        self.webview.notify_input_event(InputEvent::MouseButton(
-            MouseButtonEvent::new(MouseButtonAction::Up, MouseButton::Left, device_point),
-        ));
+        self.webview
+            .notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                MouseButtonAction::Down,
+                MouseButton::Left,
+                device_point,
+            )));
+        self.webview
+            .notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
+                MouseButtonAction::Up,
+                MouseButton::Left,
+                device_point,
+            )));
         None
     }
 
@@ -149,7 +153,8 @@ impl ServoRenderer {
 
         self.webview
             .notify_input_event(InputEvent::Keyboard(key_down));
-        self.webview.notify_input_event(InputEvent::Keyboard(key_up));
+        self.webview
+            .notify_input_event(InputEvent::Keyboard(key_up));
     }
 
     pub fn handle_response(&mut self, data: String) {
@@ -198,21 +203,26 @@ impl ServoRenderer {
     }
 }
 
-use ferrum_ipc_protocol::messages::{MessageHeader, MessageType, HandshakeMessage, InitializeRendererPayload, ResizeRendererPayload, MouseEventPayload, KeyboardEventPayload, GpuCompositeFramePayload, ScrollEventPayload, HoverEventPayload};
-use ipc_channel::ipc::{self, IpcSender, IpcReceiver};
+use ferrum_ipc_protocol::messages::{
+    GpuCompositeFramePayload, HandshakeMessage, HoverEventPayload, InitializeRendererPayload,
+    KeyboardEventPayload, MessageHeader, MessageType, MouseEventPayload, ResizeRendererPayload,
+    ScrollEventPayload,
+};
 use ferrum_shm::{ShmChannel, ShmSegmentType};
+use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 
 pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
     println!("[Renderer Node] Starting isolated Servo Renderer process.");
 
     // 1. Connect to main via IpcSender::connect(bootstrap_token)
-    let broker_sender: IpcSender<HandshakeMessage> = IpcSender::connect(bootstrap_token.to_string())?;
-    
+    let broker_sender: IpcSender<HandshakeMessage> =
+        IpcSender::connect(bootstrap_token.to_string())?;
+
     // Create our receiving channel
     let (my_sender, my_receiver) = ipc::channel()?;
     let (reply_tx, reply_rx) = ipc::channel()?;
-    
-    broker_sender.send(HandshakeMessage { 
+
+    broker_sender.send(HandshakeMessage {
         sender: my_sender,
         reply_sender: reply_tx,
     })?;
@@ -235,31 +245,58 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
         if let Ok(packet) = packet_res {
             let header_size = std::mem::size_of::<MessageHeader>();
             if packet.len() >= header_size {
-                if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+                if let Ok(header) =
+                    ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size])
+                {
                     let payload = &packet[header_size..];
                     match header.msg_type {
                         MessageType::InitializeRenderer => {
-                            if let Ok(init) = serde_json::from_slice::<InitializeRendererPayload>(payload) {
-                                println!("[Renderer Node] Received InitializeRenderer. OS ID: {}", init.shm_info.os_id);
+                            if let Ok(init) =
+                                serde_json::from_slice::<InitializeRendererPayload>(payload)
+                            {
+                                println!(
+                                    "[Renderer Node] Received InitializeRenderer. OS ID: {}",
+                                    init.shm_info.os_id
+                                );
                                 width = init.shm_info.width;
                                 height = init.shm_info.height;
-                                
+
                                 // Create ShmChannel
-                                match ShmChannel::create(&init.shm_info.os_id, ShmSegmentType::FrameBuffer { width, height, stride: width * 4 }, init.shm_info.size) {
+                                match ShmChannel::create(
+                                    &init.shm_info.os_id,
+                                    ShmSegmentType::FrameBuffer {
+                                        width,
+                                        height,
+                                        stride: width * 4,
+                                    },
+                                    init.shm_info.size,
+                                ) {
                                     Ok(s) => shm = Some(s),
-                                    Err(e) => eprintln!("[Renderer Node] Failed to create ShmChannel: {:?}", e),
+                                    Err(e) => eprintln!(
+                                        "[Renderer Node] Failed to create ShmChannel: {:?}",
+                                        e
+                                    ),
                                 }
 
                                 // Create ServoRenderer
-                                match ServoRenderer::new(width, height, init.shm_info.html_content) {
+                                match ServoRenderer::new(width, height, init.shm_info.html_content)
+                                {
                                     Ok(r) => renderer = Some(r),
-                                    Err(e) => eprintln!("[Renderer Node] Failed to create ServoRenderer: {:?}", e),
+                                    Err(e) => eprintln!(
+                                        "[Renderer Node] Failed to create ServoRenderer: {:?}",
+                                        e
+                                    ),
                                 }
                             }
                         }
                         MessageType::ResizeRenderer => {
-                            if let Ok(resize) = serde_json::from_slice::<ResizeRendererPayload>(payload) {
-                                println!("[Renderer Node] Received ResizeRenderer: {}x{}", resize.width, resize.height);
+                            if let Ok(resize) =
+                                serde_json::from_slice::<ResizeRendererPayload>(payload)
+                            {
+                                println!(
+                                    "[Renderer Node] Received ResizeRenderer: {}x{}",
+                                    resize.width, resize.height
+                                );
                                 width = resize.width;
                                 height = resize.height;
                                 if let Some(r) = renderer.as_mut() {
@@ -268,7 +305,8 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                             }
                         }
                         MessageType::MouseEvent => {
-                            if let Ok(mouse) = serde_json::from_slice::<MouseEventPayload>(payload) {
+                            if let Ok(mouse) = serde_json::from_slice::<MouseEventPayload>(payload)
+                            {
                                 if let Some(r) = renderer.as_mut() {
                                     // simple mapping: if state == 1 (Down), else Up (handled via click for now)
                                     r.handle_mouse_click(mouse.x, mouse.y);
@@ -276,21 +314,25 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                             }
                         }
                         MessageType::KeyboardEvent => {
-                            if let Ok(kb) = serde_json::from_slice::<KeyboardEventPayload>(payload) {
+                            if let Ok(kb) = serde_json::from_slice::<KeyboardEventPayload>(payload)
+                            {
                                 if let Some(r) = renderer.as_mut() {
                                     r.handle_keyboard_event(kb.is_backspace, kb.text);
                                 }
                             }
                         }
                         MessageType::HoverEvent => {
-                            if let Ok(hover) = serde_json::from_slice::<HoverEventPayload>(payload) {
+                            if let Ok(hover) = serde_json::from_slice::<HoverEventPayload>(payload)
+                            {
                                 if let Some(r) = renderer.as_mut() {
                                     r.handle_hover(hover.x, hover.y);
                                 }
                             }
                         }
                         MessageType::ScrollEvent => {
-                            if let Ok(scroll) = serde_json::from_slice::<ScrollEventPayload>(payload) {
+                            if let Ok(scroll) =
+                                serde_json::from_slice::<ScrollEventPayload>(payload)
+                            {
                                 if let Some(r) = renderer.as_mut() {
                                     r.handle_scroll(scroll.dx, scroll.dy);
                                 }
@@ -304,7 +346,10 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                     }
                 }
             }
-        } else if let Err(ipc_channel::ipc::TryRecvError::IpcError(ipc_channel::ipc::IpcError::Disconnected)) = packet_res {
+        } else if let Err(ipc_channel::ipc::TryRecvError::IpcError(
+            ipc_channel::ipc::IpcError::Disconnected,
+        )) = packet_res
+        {
             break;
         }
 
@@ -314,13 +359,20 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
             if r.render_frame(buffer, width, height) {
                 frame_id += 1;
                 // Notify GPU via Main
-                let composite = GpuCompositeFramePayload { 
-                    shm_segment_id: s.segment.get_os_id().to_string(), 
-                    frame_id 
+                let composite = GpuCompositeFramePayload {
+                    shm_segment_id: s.segment.get_os_id().to_string(),
+                    frame_id,
                 };
                 let payload_bytes = serde_json::to_vec(&composite).unwrap_or_default();
-                let out_header = MessageHeader::new(MessageType::GpuCompositeFrame, 0, 0, 0, payload_bytes.len() as u32);
-                let mut out_packet = ferrum_ipc_protocol::codec::serialize_header(&out_header).to_vec();
+                let out_header = MessageHeader::new(
+                    MessageType::GpuCompositeFrame,
+                    0,
+                    0,
+                    0,
+                    payload_bytes.len() as u32,
+                );
+                let mut out_packet =
+                    ferrum_ipc_protocol::codec::serialize_header(&out_header).to_vec();
                 out_packet.extend_from_slice(&payload_bytes);
                 let _ = main_sender.send(out_packet);
             }

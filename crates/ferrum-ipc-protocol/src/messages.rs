@@ -1,7 +1,7 @@
 // Inside /crates/ferrum-ipc-protocol/src/messages.rs
 
-use serde::{Deserialize, Serialize};
 use ipc_channel::ipc::IpcSender;
+use serde::{Deserialize, Serialize};
 
 /// The initial handshake message sent by a child process to register its communication channel.
 #[derive(Debug, Serialize, Deserialize)]
@@ -206,7 +206,7 @@ pub struct ResizeRendererPayload {
 pub struct MouseEventPayload {
     pub x: u32,
     pub y: u32,
-    pub state: u8, // 0 = Up, 1 = Down
+    pub state: u8,  // 0 = Up, 1 = Down
     pub button: u8, // 0 = Left, 1 = Right, 2 = Middle
 }
 

@@ -2,31 +2,30 @@ use crate::error::{FerrumError, Result};
 use crate::window::WindowBuilder;
 use ferrum_core::FerrumEngineCore;
 use ferrum_core::host::window::FerrumWindowBridge;
+use ferrum_shm::{ShmChannel, ShmSegmentType};
+use softbuffer::{Context, Surface};
 use std::collections::HashMap;
-use std::sync::Arc;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::Arc;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{DeviceEvent, ElementState, MouseButton, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop, ControlFlow, EventLoopProxy};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::Window;
-use softbuffer::{Context, Surface};
-use ferrum_shm::{ShmChannel, ShmSegmentType};
-use std::rc::Rc;
 
-use servo::{
-    DevicePoint, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent,
-    MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
-    Servo, ServoBuilder, WebView, WebViewBuilder, WebViewDelegate,
-    WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
-    RenderingContext, ConsoleLogLevel, UserContentManager, UserScript,
-};
 use euclid::Scale;
+use servo::{
+    ConsoleLogLevel, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState, KeyboardEvent,
+    MouseButtonAction, MouseButtonEvent, MouseMoveEvent, RenderingContext, Servo, ServoBuilder,
+    UserContentManager, UserScript, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint,
+    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+};
 use url::Url;
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use crate::asset_server;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Debug, Clone)]
 pub enum FerrumAppEvent {
@@ -71,19 +70,15 @@ where
     }
 }
 
-static CALLBACKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, String>>> = std::sync::OnceLock::new();
+static CALLBACKS: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<u32, String>>> =
+    std::sync::OnceLock::new();
 static NEXT_SEQUENCE_ID: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 fn get_callbacks() -> &'static std::sync::Mutex<std::collections::HashMap<u32, String>> {
     CALLBACKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-fn get_injected_js(
-    label: &str,
-    decorations: bool,
-    transparent: bool,
-    fullscreen: bool,
-) -> String {
+fn get_injected_js(label: &str, decorations: bool, transparent: bool, fullscreen: bool) -> String {
     format!(
         r#"(function() {{
         window.__ferrum_listeners = window.__ferrum_listeners || {{}};
@@ -184,16 +179,22 @@ impl WebViewDelegate for FerrumWebViewDelegate {
         if self.visible && !self.window.is_visible().unwrap_or(true) {
             self.window.set_visible(true);
             self.window.focus_window();
-            println!("[UI Engine] First frame ready. Automatically revealing window to prevent white flash.");
-            
+            println!(
+                "[UI Engine] First frame ready. Automatically revealing window to prevent white flash."
+            );
+
             // Zero-boilerplate Splash Screen auto-closer:
             // Whenever the window named "main" is revealed, automatically close the "splash" window!
             if self.label == "main" {
-                println!("[UI Engine] Main window revealed. Automatically tearing down splash screen window...");
-                let _ = self.event_loop_proxy.send_event(FerrumAppEvent::CloseWindow {
-                    label: Some("splash".to_string()),
-                    window_id: None,
-                });
+                println!(
+                    "[UI Engine] Main window revealed. Automatically tearing down splash screen window..."
+                );
+                let _ = self
+                    .event_loop_proxy
+                    .send_event(FerrumAppEvent::CloseWindow {
+                        label: Some("splash".to_string()),
+                        window_id: None,
+                    });
             }
         }
     }
@@ -210,19 +211,23 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                     let id = id.to_string();
                     let cmd = cmd.to_string();
                     let args = args.clone();
-                    
+
                     if cmd.starts_with("window:") {
                         let enforcer = self.core.enforcer();
                         let window = Arc::clone(&self.window);
                         let event_loop_proxy = self.event_loop_proxy.clone();
                         let core = Arc::clone(&self.core);
-                        
+
                         let has_perm = enforcer.verify_generic_permission(&cmd);
-                        
+
                         tokio::spawn(async move {
                             if !has_perm {
-                                let error_msg = format!("Permission denied: command '{}' is not authorized in ferrum.config.json rules", cmd);
-                                let error_str = serde_json::to_string(&error_msg).unwrap_or_else(|_| "null".to_string());
+                                let error_msg = format!(
+                                    "Permission denied: command '{}' is not authorized in ferrum.config.json rules",
+                                    cmd
+                                );
+                                let error_str = serde_json::to_string(&error_msg)
+                                    .unwrap_or_else(|_| "null".to_string());
                                 let callback_script = format!(
                                     "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
                                         window.__ferrum_callbacks['{}'].reject({}); \
@@ -233,34 +238,47 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                 ferrum_core::ipc::push_js_script(callback_script);
                                 return;
                             }
-                            
+
                             let result = match cmd.as_str() {
                                 "window:drag" => {
                                     let _ = window.drag_window();
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:minimize" => {
-                                    let val = args.get("minimized").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let val = args
+                                        .get("minimized")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(true);
                                     window.set_minimized(val);
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:maximize" => {
-                                    let val = args.get("maximized").and_then(|v| v.as_bool()).unwrap_or(!window.is_maximized());
+                                    let val = args
+                                        .get("maximized")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(!window.is_maximized());
                                     window.set_maximized(val);
                                     Ok(serde_json::json!(val))
                                 }
                                 "window:set_decorations" => {
-                                    let val = args.get("decorations").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let val = args
+                                        .get("decorations")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(true);
                                     window.set_decorations(val);
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:set_resizable" => {
-                                    let val = args.get("resizable").and_then(|v| v.as_bool()).unwrap_or(true);
+                                    let val = args
+                                        .get("resizable")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(true);
                                     window.set_resizable(val);
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:set_title" => {
-                                    if let Some(title) = args.get("title").and_then(|v| v.as_str()) {
+                                    if let Some(title) = args.get("title").and_then(|v| v.as_str())
+                                    {
                                         window.set_title(title);
                                         Ok(serde_json::Value::Null)
                                     } else {
@@ -268,9 +286,14 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     }
                                 }
                                 "window:set_fullscreen" => {
-                                    let val = args.get("fullscreen").and_then(|v| v.as_bool()).unwrap_or(window.fullscreen().is_none());
+                                    let val = args
+                                        .get("fullscreen")
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(window.fullscreen().is_none());
                                     if val {
-                                        window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                        window.set_fullscreen(Some(
+                                            winit::window::Fullscreen::Borderless(None),
+                                        ));
                                     } else {
                                         window.set_fullscreen(None);
                                     }
@@ -280,7 +303,8 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     let w = args.get("width").and_then(|v| v.as_f64());
                                     let h = args.get("height").and_then(|v| v.as_f64());
                                     if let (Some(w), Some(h)) = (w, h) {
-                                        let _ = window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+                                        let _ = window
+                                            .request_inner_size(winit::dpi::LogicalSize::new(w, h));
                                         Ok(serde_json::Value::Null)
                                     } else {
                                         Err("Missing 'width' or 'height' arguments".to_string())
@@ -302,77 +326,109 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     Ok(serde_json::json!(window.is_visible().unwrap_or(false)))
                                 }
                                 "window:create" => {
-                                    let label = args.get("label").and_then(|v| v.as_str()).unwrap_or("child").to_string();
-                                    
+                                    let label = args
+                                        .get("label")
+                                        .and_then(|v| v.as_str())
+                                        .unwrap_or("child")
+                                        .to_string();
+
                                     // Layered Priority Resolution Matrix
                                     let config = core.config();
-                                    let win_config_opt = config.windows.iter().find(|w| w.label == label);
+                                    let win_config_opt =
+                                        config.windows.iter().find(|w| w.label == label);
 
-                                    let title = args.get("title").and_then(|v| v.as_str()).map(|s| s.to_string())
+                                    let title = args
+                                        .get("title")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string())
                                         .or_else(|| win_config_opt.map(|c| c.title.clone()))
                                         .unwrap_or_else(|| "Ferrumite Child".to_string());
-                                        
-                                    let w = args.get("width").and_then(|v| v.as_f64())
+
+                                    let w = args
+                                        .get("width")
+                                        .and_then(|v| v.as_f64())
                                         .or_else(|| win_config_opt.map(|c| c.width))
                                         .unwrap_or(800.0);
-                                        
-                                    let h = args.get("height").and_then(|v| v.as_f64())
+
+                                    let h = args
+                                        .get("height")
+                                        .and_then(|v| v.as_f64())
                                         .or_else(|| win_config_opt.map(|c| c.height))
                                         .unwrap_or(600.0);
-                                        
-                                    let resizable = args.get("resizable").and_then(|v| v.as_bool())
+
+                                    let resizable = args
+                                        .get("resizable")
+                                        .and_then(|v| v.as_bool())
                                         .or_else(|| win_config_opt.map(|c| c.resizable))
                                         .unwrap_or(true);
-                                        
-                                    let decorations = args.get("decorations").or_else(|| args.get("decoration")).and_then(|v| v.as_bool())
+
+                                    let decorations = args
+                                        .get("decorations")
+                                        .or_else(|| args.get("decoration"))
+                                        .and_then(|v| v.as_bool())
                                         .or_else(|| win_config_opt.map(|c| c.decorations))
                                         .unwrap_or(true);
-                                        
-                                    let transparent = args.get("transparent").and_then(|v| v.as_bool())
+
+                                    let transparent = args
+                                        .get("transparent")
+                                        .and_then(|v| v.as_bool())
                                         .or_else(|| win_config_opt.map(|c| c.transparent))
                                         .unwrap_or(false);
-                                        
-                                    let fullscreen = args.get("fullscreen").and_then(|v| v.as_bool())
+
+                                    let fullscreen = args
+                                        .get("fullscreen")
+                                        .and_then(|v| v.as_bool())
                                         .or_else(|| win_config_opt.map(|c| c.fullscreen))
                                         .unwrap_or(false);
-                                        
-                                    let html_path = args.get("html_path").and_then(|v| v.as_str()).map(|s| s.to_string())
-                                        .or_else(|| win_config_opt.and_then(|c| c.html_path.clone()))
+
+                                    let html_path = args
+                                        .get("html_path")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string())
+                                        .or_else(|| {
+                                            win_config_opt.and_then(|c| c.html_path.clone())
+                                        })
                                         .unwrap_or_else(|| "ui/index.html".to_string());
 
-                                    let _ = event_loop_proxy.send_event(FerrumAppEvent::SpawnWindow {
-                                        label,
-                                        title,
-                                        width: w,
-                                        height: h,
-                                        resizable,
-                                        decorations,
-                                        transparent,
-                                        fullscreen,
-                                        html_path,
-                                    });
+                                    let _ =
+                                        event_loop_proxy.send_event(FerrumAppEvent::SpawnWindow {
+                                            label,
+                                            title,
+                                            width: w,
+                                            height: h,
+                                            resizable,
+                                            decorations,
+                                            transparent,
+                                            fullscreen,
+                                            html_path,
+                                        });
                                     Ok(serde_json::Value::Null)
                                 }
                                 "window:close" => {
-                                    let label = args.get("label").and_then(|v| v.as_str()).map(|s| s.to_string());
+                                    let label = args
+                                        .get("label")
+                                        .and_then(|v| v.as_str())
+                                        .map(|s| s.to_string());
                                     let window_id = if label.is_none() {
                                         Some(window.id())
                                     } else {
                                         None
                                     };
 
-                                    let _ = event_loop_proxy.send_event(FerrumAppEvent::CloseWindow {
-                                        label,
-                                        window_id,
-                                    });
+                                    let _ =
+                                        event_loop_proxy.send_event(FerrumAppEvent::CloseWindow {
+                                            label,
+                                            window_id,
+                                        });
                                     Ok(serde_json::Value::Null)
                                 }
                                 _ => Err(format!("Unknown window command: {}", cmd)),
                             };
-                            
+
                             match result {
                                 Ok(val) => {
-                                    let response_str = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+                                    let response_str = serde_json::to_string(&val)
+                                        .unwrap_or_else(|_| "null".to_string());
                                     let callback_script = format!(
                                         "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
                                             window.__ferrum_callbacks['{}'].resolve({}); \
@@ -383,7 +439,8 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                     ferrum_core::ipc::push_js_script(callback_script);
                                 }
                                 Err(err_msg) => {
-                                    let error_str = serde_json::to_string(&err_msg).unwrap_or_else(|_| "null".to_string());
+                                    let error_str = serde_json::to_string(&err_msg)
+                                        .unwrap_or_else(|_| "null".to_string());
                                     let callback_script = format!(
                                         "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
                                             window.__ferrum_callbacks['{}'].reject({}); \
@@ -399,21 +456,25 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                     }
 
                     let router = self.core.router();
-                    
+
                     let seq_id = NEXT_SEQUENCE_ID.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     get_callbacks().lock().unwrap().insert(seq_id, id.clone());
-                    
+
                     let enforcer = self.core.enforcer();
                     let has_perm = if cmd == "event:emit" {
                         enforcer.verify_generic_permission(&cmd)
                     } else {
                         true
                     };
-                    
+
                     tokio::spawn(async move {
                         if !has_perm {
-                            let error_msg = format!("Permission denied: command '{}' is not authorized in ferrum.config.json rules", cmd);
-                            let error_str = serde_json::to_string(&error_msg).unwrap_or_else(|_| "null".to_string());
+                            let error_msg = format!(
+                                "Permission denied: command '{}' is not authorized in ferrum.config.json rules",
+                                cmd
+                            );
+                            let error_str = serde_json::to_string(&error_msg)
+                                .unwrap_or_else(|_| "null".to_string());
                             let callback_script = format!(
                                 "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
                                     window.__ferrum_callbacks['{}'].reject({}); \
@@ -431,10 +492,11 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                             if let Some(result) = router.invoke_command(&cmd, args).await {
                                 // Remove callback from map since we respond instantly
                                 get_callbacks().lock().unwrap().remove(&seq_id);
-                                
+
                                 match result {
                                     Ok(val) => {
-                                        let response_str = serde_json::to_string(&val).unwrap_or_else(|_| "null".to_string());
+                                        let response_str = serde_json::to_string(&val)
+                                            .unwrap_or_else(|_| "null".to_string());
                                         let callback_script = format!(
                                             "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
                                                 window.__ferrum_callbacks['{}'].resolve({}); \
@@ -445,7 +507,8 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                                         ferrum_core::ipc::push_js_script(callback_script);
                                     }
                                     Err(err) => {
-                                        let error_str = serde_json::to_string(&err).unwrap_or_else(|_| "null".to_string());
+                                        let error_str = serde_json::to_string(&err)
+                                            .unwrap_or_else(|_| "null".to_string());
                                         let callback_script = format!(
                                             "if (window.__ferrum_callbacks && window.__ferrum_callbacks['{}']) {{ \
                                                 window.__ferrum_callbacks['{}'].reject({}); \
@@ -459,23 +522,27 @@ impl WebViewDelegate for FerrumWebViewDelegate {
                             }
                         } else {
                             // 2. Delegate to PluginHost
-                            println!("[WebView Invoke] Delegating command '{}' to PluginHost", cmd);
-                            let req = ferrum_ipc_protocol::messages::CommandRequest {
-                                name: cmd,
-                                args,
-                            };
+                            println!(
+                                "[WebView Invoke] Delegating command '{}' to PluginHost",
+                                cmd
+                            );
+                            let req =
+                                ferrum_ipc_protocol::messages::CommandRequest { name: cmd, args };
                             let payload = serde_json::to_vec(&req).unwrap_or_default();
                             let header = ferrum_ipc_protocol::messages::MessageHeader::new(
                                 ferrum_ipc_protocol::messages::MessageType::PluginCommand,
                                 seq_id,
-                                0, 0,
-                                payload.len() as u32
+                                0,
+                                0,
+                                payload.len() as u32,
                             );
-                            let _ = router.dispatch_packet(
-                                ferrum_core::ipc::ProcessIdentity::PluginBroker,
-                                &header,
-                                &payload
-                            ).await;
+                            let _ = router
+                                .dispatch_packet(
+                                    ferrum_core::ipc::ProcessIdentity::PluginBroker,
+                                    &header,
+                                    &payload,
+                                )
+                                .await;
                         }
                     });
                 }
@@ -503,7 +570,14 @@ pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
     helper_binary_path: Option<PathBuf>,
     html_path: Option<PathBuf>,
-    commands: HashMap<String, Box<dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value> + Send + Sync>>,
+    commands: HashMap<
+        String,
+        Box<
+            dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value>
+                + Send
+                + Sync,
+        >,
+    >,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
     registry: crate::window::WindowRegistry,
@@ -516,7 +590,8 @@ impl AppBuilder {
         let _ = shortcut_manager.register("F5", crate::shortcut::ShortcutAction::Reload);
         let _ = shortcut_manager.register("Ctrl+R", crate::shortcut::ShortcutAction::Reload);
         let _ = shortcut_manager.register("F11", crate::shortcut::ShortcutAction::ToggleFullscreen);
-        let _ = shortcut_manager.register("Escape", crate::shortcut::ShortcutAction::ExitFullscreen);
+        let _ =
+            shortcut_manager.register("Escape", crate::shortcut::ShortcutAction::ExitFullscreen);
 
         Self {
             window_builder: None,
@@ -529,7 +604,11 @@ impl AppBuilder {
         }
     }
 
-    pub fn register_shortcut(mut self, pattern: &str, action: crate::shortcut::ShortcutAction) -> Self {
+    pub fn register_shortcut(
+        mut self,
+        pattern: &str,
+        action: crate::shortcut::ShortcutAction,
+    ) -> Self {
         let _ = self.shortcut_manager.register(pattern, action);
         self
     }
@@ -593,19 +672,29 @@ impl AppBuilder {
 
         // Register built-in framework commands
         let router_clone = Arc::clone(&router);
-        router.register_command("event:emit".to_string(), move |args: serde_json::Value| {
-            let event_name = args.get("event").and_then(|e| e.as_str()).map(|s| s.to_string());
-            let payload = args.get("payload").cloned().unwrap_or(serde_json::Value::Null);
-            if let Some(name) = event_name {
-                let rt = Arc::clone(&router_clone);
-                tokio::spawn(async move {
-                    let _ = rt.emit_event(name, payload).await;
-                });
-                Ok(serde_json::Value::Null)
-            } else {
-                Err(serde_json::Value::String("Missing 'event' argument".to_string()))
-            }
-        }).await;
+        router
+            .register_command("event:emit".to_string(), move |args: serde_json::Value| {
+                let event_name = args
+                    .get("event")
+                    .and_then(|e| e.as_str())
+                    .map(|s| s.to_string());
+                let payload = args
+                    .get("payload")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                if let Some(name) = event_name {
+                    let rt = Arc::clone(&router_clone);
+                    tokio::spawn(async move {
+                        let _ = rt.emit_event(name, payload).await;
+                    });
+                    Ok(serde_json::Value::Null)
+                } else {
+                    Err(serde_json::Value::String(
+                        "Missing 'event' argument".to_string(),
+                    ))
+                }
+            })
+            .await;
 
         let helper_path = match self.helper_binary_path {
             Some(p) => p,
@@ -637,11 +726,14 @@ impl AppBuilder {
             .to_str()
             .ok_or_else(|| FerrumError::BootstrapError("Invalid helper path".to_string()))?;
 
-        core.launch_sandboxed_workers(helper_str_path).await
+        core.launch_sandboxed_workers(helper_str_path)
+            .await
             .map_err(|e| FerrumError::BootstrapError(e.to_string()))?;
 
-        let event_loop = winit::event_loop::EventLoop::<FerrumAppEvent>::with_user_event().build().map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
-        
+        let event_loop = winit::event_loop::EventLoop::<FerrumAppEvent>::with_user_event()
+            .build()
+            .map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
+
         Ok(App {
             core,
             event_loop: Some(event_loop),
@@ -701,10 +793,8 @@ impl App {
         // making CDN crashes a non-issue (Vite bundles everything offline).
         let build_config = self.core.config().build.clone();
         tokio::spawn(async move {
-            asset_server::start_asset_server(
-                &build_config.serve_dir,
-                build_config.dev_server,
-            ).await;
+            asset_server::start_asset_server(&build_config.serve_dir, build_config.dev_server)
+                .await;
         });
         // Give the server a brief moment to bind before the first window loads
         std::thread::sleep(std::time::Duration::from_millis(50));
@@ -749,7 +839,9 @@ impl App {
             shm_readers: HashMap::new(),
         };
 
-        event_loop.run_app(&mut runner).map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
+        event_loop
+            .run_app(&mut runner)
+            .map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
         Ok(())
     }
 }
@@ -784,12 +876,16 @@ impl AppRunner {
     fn hot_reload_config(&mut self) {
         println!("[Config] Hot-reloading config from disk...");
         let new_config = ferrum_core::host::config::FerrumConfig::load();
-        
+
         if new_config.loaded_from_disk {
             // 1. Update Winit window attributes dynamically
             if let Some(ref window) = self.window {
                 let main_config = if !new_config.windows.is_empty() {
-                    new_config.windows.iter().find(|w| w.label == self.window_builder.label).unwrap_or(&new_config.window)
+                    new_config
+                        .windows
+                        .iter()
+                        .find(|w| w.label == self.window_builder.label)
+                        .unwrap_or(&new_config.window)
                 } else {
                     &new_config.window
                 };
@@ -802,16 +898,18 @@ impl AppRunner {
                     window.set_fullscreen(None);
                 }
             }
-            
+
             // 2. Re-register shortcuts in ShortcutManager
             let mut shortcut_manager = crate::shortcut::ShortcutManager::new();
-            
+
             // Register default built-ins first
             let _ = shortcut_manager.register("F5", crate::shortcut::ShortcutAction::Reload);
             let _ = shortcut_manager.register("Ctrl+R", crate::shortcut::ShortcutAction::Reload);
-            let _ = shortcut_manager.register("F11", crate::shortcut::ShortcutAction::ToggleFullscreen);
-            let _ = shortcut_manager.register("Escape", crate::shortcut::ShortcutAction::ExitFullscreen);
-            
+            let _ =
+                shortcut_manager.register("F11", crate::shortcut::ShortcutAction::ToggleFullscreen);
+            let _ = shortcut_manager
+                .register("Escape", crate::shortcut::ShortcutAction::ExitFullscreen);
+
             // Register new parsed shortcuts from config file
             for (pattern, action_str) in &new_config.shortcuts {
                 let action = match action_str.as_str() {
@@ -823,16 +921,23 @@ impl AppRunner {
                 };
                 let _ = shortcut_manager.register(pattern, action);
             }
-            
+
             self.shortcut_manager = shortcut_manager;
 
             // 3. Update the capability permissions rules inside the enforcer matrix dynamically
-            self.core.enforcer().update_rules(new_config.permissions.clone());
+            self.core
+                .enforcer()
+                .update_rules(new_config.permissions.clone());
 
-            println!("[Config] Dynamic hot-reload complete! Title, resizability, fullscreen, keybindings, and permissions updated.");
-            
+            println!(
+                "[Config] Dynamic hot-reload complete! Title, resizability, fullscreen, keybindings, and permissions updated."
+            );
+
             // Trigger a toast notification in the WebView
-            ferrum_core::ipc::push_js_script("if (window.showToast) { window.showToast('Config Hot-Reloaded successfully!'); }".to_string());
+            ferrum_core::ipc::push_js_script(
+                "if (window.showToast) { window.showToast('Config Hot-Reloaded successfully!'); }"
+                    .to_string(),
+            );
         }
     }
 }
@@ -841,7 +946,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
     fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
         if self.window.is_none() && self.webviews.is_empty() {
             let config = self.core.config();
-            
+
             // Collect window configurations to spawn at startup.
             // If the configuration has an array of "windows" defined, we use those.
             // Otherwise, we fallback to the legacy single "window" configuration.
@@ -865,11 +970,14 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     if has_splash && label == "main" {
                         // Don't skip! We want to preload the main window in the background.
                     } else {
-                        println!("[UI Engine] Skipping startup window creation for '{}' because visible is false.", label);
+                        println!(
+                            "[UI Engine] Skipping startup window creation for '{}' because visible is false.",
+                            label
+                        );
                         continue;
                     }
                 }
-                
+
                 // If there is a splash screen, the "main" window must start hidden
                 // natively in the background, regardless of its visible flag.
                 let should_be_visible = if has_splash && label == "main" {
@@ -880,14 +988,18 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
 
                 let mut attrs = winit::window::WindowAttributes::default()
                     .with_title(&win_config.title)
-                    .with_inner_size(winit::dpi::LogicalSize::new(win_config.width, win_config.height))
+                    .with_inner_size(winit::dpi::LogicalSize::new(
+                        win_config.width,
+                        win_config.height,
+                    ))
                     .with_resizable(win_config.resizable)
                     .with_visible(should_be_visible)
                     .with_decorations(win_config.decorations)
                     .with_transparent(win_config.transparent);
-                
+
                 if win_config.fullscreen {
-                    attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                    attrs =
+                        attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                 }
 
                 if let Ok(w) = event_loop.create_window(attrs) {
@@ -899,14 +1011,18 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
 
                     let window_arc = Arc::new(w);
                     let window_id = window_arc.id();
-                    
-                    self.registry.register(label.clone(), Arc::clone(&window_arc));
-                    let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
-                    
-                    let html_path_str = win_config.html_path.as_deref()
-                        .unwrap_or_else(|| self.html_path.as_ref()
+
+                    self.registry
+                        .register(label.clone(), Arc::clone(&window_arc));
+                    let bridge =
+                        FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
+
+                    let html_path_str = win_config.html_path.as_deref().unwrap_or_else(|| {
+                        self.html_path
+                            .as_ref()
                             .and_then(|p| p.to_str())
-                            .unwrap_or("index.html"));
+                            .unwrap_or("index.html")
+                    });
                     let url = asset_server::resolve_window_url(html_path_str);
 
                     let bridge_clone = bridge.clone();
@@ -914,7 +1030,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     let width = win_config.width as u32;
                     let height = win_config.height as u32;
                     let url_str = url.to_string();
-                    
+
                     // We extract raw window handle (if available) to send to GPU
                     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
                     let raw_handle = window_arc.window_handle().ok().map(|h| h.as_raw());
@@ -927,8 +1043,10 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     };
 
                     tokio::spawn(async move {
-                        let _ = bridge_clone.dispatch_gpu_init(window_handle_raw, width, height).await;
-                        
+                        let _ = bridge_clone
+                            .dispatch_gpu_init(window_handle_raw, width, height)
+                            .await;
+
                         let shm_info = ferrum_ipc_protocol::messages::ShmInfo {
                             os_id: format!("ferrum_frame_{:?}", w_id),
                             size: (width * height * 4) as usize,
@@ -944,7 +1062,9 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     }
                     if let Ok(context) = softbuffer::Context::new(Arc::clone(&window_arc)) {
                         let context_arc = Arc::new(context);
-                        if let Ok(surface) = softbuffer::Surface::new(&context_arc, Arc::clone(&window_arc)) {
+                        if let Ok(surface) =
+                            softbuffer::Surface::new(&context_arc, Arc::clone(&window_arc))
+                        {
                             self.soft_contexts.insert(window_id, context_arc);
                             self.soft_surfaces.insert(window_id, surface);
                         }
@@ -957,7 +1077,11 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
         }
     }
 
-    fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, event: FerrumAppEvent) {
+    fn user_event(
+        &mut self,
+        event_loop: &winit::event_loop::ActiveEventLoop,
+        event: FerrumAppEvent,
+    ) {
         match event {
             FerrumAppEvent::Wake => {
                 if self.exit_requested.load(Ordering::SeqCst) {
@@ -966,7 +1090,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     event_loop.exit();
                     return;
                 }
-                
+
                 // Wake all windows to redraw
                 for (id, _label) in &self.window_id_to_label {
                     if let Some(window) = self.registry.get_by_id(id) {
@@ -994,8 +1118,11 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 fullscreen,
                 html_path,
             } => {
-                println!("[App] Spawning dynamic child window: '{}' (Title: '{}')", label, title);
-                
+                println!(
+                    "[App] Spawning dynamic child window: '{}' (Title: '{}')",
+                    label, title
+                );
+
                 let config = self.core.config();
                 let win_config_opt = config.windows.iter().find(|w| w.label == label);
 
@@ -1016,31 +1143,44 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     .with_visible(false); // Start hidden to prevent white-flash stutters
 
                 if actual_fullscreen {
-                    attrs = attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                    attrs =
+                        attrs.with_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
                 }
 
                 if let Ok(w) = event_loop.create_window(attrs) {
                     w.request_redraw();
-                    
+
                     let window_arc = Arc::new(w);
                     let window_id = window_arc.id();
-                    
-                    self.registry.register(label.clone(), Arc::clone(&window_arc));
-                    let bridge = FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
-                    
-                    let display_handle = event_loop.display_handle().expect("Failed to get display handle");
-                    let window_handle = window_arc.window_handle().expect("Failed to get window handle");
-                    
+
+                    self.registry
+                        .register(label.clone(), Arc::clone(&window_arc));
+                    let bridge =
+                        FerrumWindowBridge::new(self.core.router(), Arc::clone(&window_arc));
+
+                    let display_handle = event_loop
+                        .display_handle()
+                        .expect("Failed to get display handle");
+                    let window_handle = window_arc
+                        .window_handle()
+                        .expect("Failed to get window handle");
+
                     let rendering_context = Rc::new(
-                        WindowRenderingContext::new(display_handle, window_handle, window_arc.inner_size())
-                            .expect("Could not create WindowRenderingContext for dynamic window."),
+                        WindowRenderingContext::new(
+                            display_handle,
+                            window_handle,
+                            window_arc.inner_size(),
+                        )
+                        .expect("Could not create WindowRenderingContext for dynamic window."),
                     );
-                    
-                    rendering_context.make_current().expect("Failed to make rendering context current");
-                    
+
+                    rendering_context
+                        .make_current()
+                        .expect("Failed to make rendering context current");
+
                     // Resolve URL via the embedded asset HTTP server
                     let url = asset_server::resolve_window_url(&html_path);
-                    
+
                     let delegate = Rc::new(FerrumWebViewDelegate {
                         label: label.clone(),
                         window: Arc::clone(&window_arc),
@@ -1049,37 +1189,49 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                         event_loop_proxy: self.event_loop_proxy.clone(),
                         visible: win_config_opt.map(|c| c.visible).unwrap_or(true),
                     });
-                    
-                    let user_content_manager = Rc::new(UserContentManager::new(self.servo.as_ref().unwrap()));
-                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js(&label, actual_decorations, actual_transparent, actual_fullscreen))));
-                    
-                    let webview = WebViewBuilder::new(self.servo.as_ref().unwrap(), rendering_context.clone())
-                        .url(url)
-                        .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
-                        .delegate(delegate)
-                        .user_content_manager(user_content_manager)
-                        .build();
-                    
+
+                    let user_content_manager =
+                        Rc::new(UserContentManager::new(self.servo.as_ref().unwrap()));
+                    user_content_manager.add_script(Rc::new(UserScript::from(get_injected_js(
+                        &label,
+                        actual_decorations,
+                        actual_transparent,
+                        actual_fullscreen,
+                    ))));
+
+                    let webview = WebViewBuilder::new(
+                        self.servo.as_ref().unwrap(),
+                        rendering_context.clone(),
+                    )
+                    .url(url)
+                    .hidpi_scale_factor(Scale::new(window_arc.scale_factor() as f32))
+                    .delegate(delegate)
+                    .user_content_manager(user_content_manager)
+                    .build();
+
                     webview.show();
                     webview.resize(window_arc.inner_size());
-                    
+
                     self.window_id_to_label.insert(window_id, label);
                     self.webviews.insert(window_id, webview);
                     self.rendering_contexts.insert(window_id, rendering_context);
                     self.window_bridges.insert(window_id, bridge);
-                    
+
                     if let Some(ref servo) = self.servo {
                         servo.spin_event_loop();
                     }
-                    
-                    println!("[App] Dynamic child window fully spawned, mapped, and presenting active frames.");
+
+                    println!(
+                        "[App] Dynamic child window fully spawned, mapped, and presenting active frames."
+                    );
                 }
             }
             FerrumAppEvent::CloseWindow { label, window_id } => {
                 let target_id = if let Some(id) = window_id {
                     Some(id)
                 } else if let Some(ref l) = label {
-                    self.window_id_to_label.iter()
+                    self.window_id_to_label
+                        .iter()
                         .find(|(_, lbl)| *lbl == l)
                         .map(|(id, _)| *id)
                 } else {
@@ -1103,7 +1255,9 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     }
 
                     if self.webviews.is_empty() {
-                        println!("[App] No active windows remaining. Exiting event loop gracefully.");
+                        println!(
+                            "[App] No active windows remaining. Exiting event loop gracefully."
+                        );
                         self.core.trigger_shutdown();
                         event_loop.exit();
                     }
@@ -1142,11 +1296,13 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                                 // Find or attach ShmChannel
                                 if !self.shm_readers.contains_key(&window_id) {
                                     let os_id = format!("ferrum_frame_{:?}", window_id);
-                                    if let Ok(shm) = ShmChannel::attach(&os_id, ShmSegmentType::CompositeResult) {
+                                    if let Ok(shm) =
+                                        ShmChannel::attach(&os_id, ShmSegmentType::CompositeResult)
+                                    {
                                         self.shm_readers.insert(window_id, shm);
                                     }
                                 }
-                                
+
                                 if let Some(shm) = self.shm_readers.get(&window_id) {
                                     let slice = shm.segment.as_slice();
                                     // softbuffer expects ARGB 0RGB format, while Servo provides RGBA.
@@ -1196,8 +1352,12 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
             WindowEvent::MouseWheel { delta, .. } => {
                 if let Some(bridge) = self.window_bridges.get(&window_id) {
                     let (dx, dy) = match delta {
-                        winit::event::MouseScrollDelta::LineDelta(x, y) => (x as i32 * 38, y as i32 * 38),
-                        winit::event::MouseScrollDelta::PixelDelta(pos) => (pos.x as i32, pos.y as i32),
+                        winit::event::MouseScrollDelta::LineDelta(x, y) => {
+                            (x as i32 * 38, y as i32 * 38)
+                        }
+                        winit::event::MouseScrollDelta::PixelDelta(pos) => {
+                            (pos.x as i32, pos.y as i32)
+                        }
                     };
                     let bridge_clone = bridge.clone();
                     tokio::spawn(async move {
@@ -1209,12 +1369,14 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 if let Some(bridge) = self.window_bridges.get(&window_id) {
                     let x = self.cursor_pos.0 as u32;
                     let y = self.cursor_pos.1 as u32;
-                    
+
                     if state == winit::event::ElementState::Pressed {
                         if let Some(window) = self.registry.get_by_id(&window_id) {
                             let size = window.inner_size();
-                            println!("[DEBUG MOUSE] Native Window Click -> Pos: (X: {}, Y: {}) | Window Size: (W: {}, H: {})", 
-                                self.cursor_pos.0, self.cursor_pos.1, size.width, size.height);
+                            println!(
+                                "[DEBUG MOUSE] Native Window Click -> Pos: (X: {}, Y: {}) | Window Size: (W: {}, H: {})",
+                                self.cursor_pos.0, self.cursor_pos.1, size.width, size.height
+                            );
                         }
                     }
 
@@ -1230,7 +1392,9 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     };
                     let bridge_clone = bridge.clone();
                     tokio::spawn(async move {
-                        let _ = bridge_clone.dispatch_mouse_event(x, y, btn_state, btn_type).await;
+                        let _ = bridge_clone
+                            .dispatch_mouse_event(x, y, btn_state, btn_type)
+                            .await;
                     });
                 }
             }
@@ -1238,7 +1402,10 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 let mut should_reload = false;
                 if let Some(ref webview) = webview {
                     if event.state == winit::event::ElementState::Pressed {
-                        if let Some(action) = self.shortcut_manager.get_action(&event.logical_key, &self.modifiers) {
+                        if let Some(action) = self
+                            .shortcut_manager
+                            .get_action(&event.logical_key, &self.modifiers)
+                        {
                             match action {
                                 crate::shortcut::ShortcutAction::Reload => {
                                     println!("[App] Shortcut: Developer reload requested.");
@@ -1250,7 +1417,9 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                                             window.set_fullscreen(None);
                                             println!("[App] Shortcut: Exited fullscreen.");
                                         } else {
-                                            window.set_fullscreen(Some(winit::window::Fullscreen::Borderless(None)));
+                                            window.set_fullscreen(Some(
+                                                winit::window::Fullscreen::Borderless(None),
+                                            ));
                                             println!("[App] Shortcut: Entered fullscreen.");
                                         }
                                     }
@@ -1279,10 +1448,12 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                                     let cmd_clone = cmd.clone();
                                     tokio::spawn(async move {
                                         let router = core.router();
-                                        let _ = router.emit_event(
-                                            "shortcut-triggered".to_string(),
-                                            serde_json::json!({ "action": cmd_clone })
-                                        ).await;
+                                        let _ = router
+                                            .emit_event(
+                                                "shortcut-triggered".to_string(),
+                                                serde_json::json!({ "action": cmd_clone }),
+                                            )
+                                            .await;
                                     });
                                 }
                             }
@@ -1290,20 +1461,25 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     }
 
                     if !should_reload {
-                        let is_backspace = if let winit::keyboard::Key::Named(winit::keyboard::NamedKey::Backspace) = event.logical_key {
+                        let is_backspace = if let winit::keyboard::Key::Named(
+                            winit::keyboard::NamedKey::Backspace,
+                        ) = event.logical_key
+                        {
                             true
                         } else {
                             false
                         };
-                        
+
                         let text = event.text.map(|s| s.to_string()).unwrap_or_default();
-                        
+
                         // Only forward pressed events for now to avoid double processing, or send both
                         if event.state == winit::event::ElementState::Pressed {
                             if let Some(bridge) = self.window_bridges.get(&window_id) {
                                 let bridge_clone = bridge.clone();
                                 tokio::spawn(async move {
-                                    let _ = bridge_clone.dispatch_keyboard_event(is_backspace, text).await;
+                                    let _ = bridge_clone
+                                        .dispatch_keyboard_event(is_backspace, text)
+                                        .await;
                                 });
                             }
                         }
@@ -1382,20 +1558,24 @@ mod tests {
                 let res: std::result::Result<String, String> = Err("err_val".to_string());
                 res
             })
-            .invoke_handler("test_flat", |_args| {
-                json!("flat_val")
-            });
+            .invoke_handler("test_flat", |_args| json!("flat_val"));
 
         // Inspect the registered commands
         let handler_ok = builder.commands.get("test_ok").expect("test_ok registered");
         let res_ok = handler_ok(json!(null));
         assert_eq!(res_ok, Ok(json!("ok_val")));
 
-        let handler_err = builder.commands.get("test_err").expect("test_err registered");
+        let handler_err = builder
+            .commands
+            .get("test_err")
+            .expect("test_err registered");
         let res_err = handler_err(json!(null));
         assert_eq!(res_err, Err(json!("err_val")));
 
-        let handler_flat = builder.commands.get("test_flat").expect("test_flat registered");
+        let handler_flat = builder
+            .commands
+            .get("test_flat")
+            .expect("test_flat registered");
         let res_flat = handler_flat(json!(null));
         assert_eq!(res_flat, Ok(json!("flat_val")));
     }
@@ -1404,26 +1584,36 @@ mod tests {
     async fn test_event_emit_command() {
         let router = Arc::new(ferrum_core::ipc::FerrumIpcRouter::new());
         let router_clone = Arc::clone(&router);
-        router.register_command("event:emit".to_string(), move |args: serde_json::Value| {
-            let event_name = args.get("event").and_then(|e| e.as_str()).map(|s| s.to_string());
-            let payload = args.get("payload").cloned().unwrap_or(serde_json::Value::Null);
-            if let Some(name) = event_name {
-                let rt = Arc::clone(&router_clone);
-                tokio::spawn(async move {
-                    let _ = rt.emit_event(name, payload).await;
-                });
-                Ok(serde_json::Value::Null)
-            } else {
-                Err(serde_json::Value::String("Missing 'event' argument".to_string()))
-            }
-        }).await;
+        router
+            .register_command("event:emit".to_string(), move |args: serde_json::Value| {
+                let event_name = args
+                    .get("event")
+                    .and_then(|e| e.as_str())
+                    .map(|s| s.to_string());
+                let payload = args
+                    .get("payload")
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                if let Some(name) = event_name {
+                    let rt = Arc::clone(&router_clone);
+                    tokio::spawn(async move {
+                        let _ = rt.emit_event(name, payload).await;
+                    });
+                    Ok(serde_json::Value::Null)
+                } else {
+                    Err(serde_json::Value::String(
+                        "Missing 'event' argument".to_string(),
+                    ))
+                }
+            })
+            .await;
 
         // Invoke "event:emit" command using router.invoke_command directly
         let args = json!({
             "event": "test-sync",
             "payload": { "theme": "dark" }
         });
-        
+
         let result = router.invoke_command("event:emit", args).await;
         assert!(result.is_some());
         let res_val = result.unwrap();
@@ -1444,4 +1634,3 @@ mod tests {
         assert!(js_no_dec.contains("if (false) {"));
     }
 }
-
