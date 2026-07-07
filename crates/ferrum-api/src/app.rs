@@ -102,7 +102,7 @@ impl AppBuilder {
     /// path. The legacy offscreen render + cross-process SHM +
     /// softbuffer blit pipeline was removed.
     #[doc(hidden)]
-    pub fn app_process_mode(mut self, _enabled: bool) -> Self {
+    pub fn app_process_mode(self, _enabled: bool) -> Self {
         self
     }
 
@@ -311,7 +311,7 @@ impl App {
     /// forwards JS ⇄ Rust invokes and `EmitEvent` packets, and
     /// blocks until the helper process exits (typically when the
     /// user closes the winit window).
-    pub fn run(mut self) -> Result<()> {
+    pub fn run(self) -> Result<()> {
         // ── Embedded Asset Server ────────────────────────────────────────
         let build_config = self.core.config().build.clone();
         tokio::spawn(async move {

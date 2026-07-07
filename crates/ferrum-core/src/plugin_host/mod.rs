@@ -29,9 +29,9 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
 
     // We manage a list of plugin workers.
     // In a real implementation, we would store PIDs and IpcSenders to each worker here.
-    let mut workers: HashMap<String, u32> = HashMap::new();
-    let mut renderer_endpoint: Option<IpcSender<Vec<u8>>> = None;
-    let mut gpu_endpoint: Option<IpcSender<Vec<u8>>> = None;
+    let workers: HashMap<String, u32> = HashMap::new();
+    let renderer_endpoint: Option<IpcSender<Vec<u8>>> = None;
+    let gpu_endpoint: Option<IpcSender<Vec<u8>>> = None;
 
     // 3. Enter broker event loop:
     loop {
