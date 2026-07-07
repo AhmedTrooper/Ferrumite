@@ -97,6 +97,10 @@ impl ServoRenderer {
             .delegate(delegate.clone())
             .build();
 
+        // Hand the WebView to the delegate so `show_console_message` can
+        // later evaluate JS to resolve JS Promises when Main replies.
+        delegate.set_webview(webview.clone());
+
         webview.show();
 
         Ok(Self {
@@ -416,17 +420,31 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                             break;
                         }
                         // Main's router echoes a `CommandResponse` for
-                        // every `InvokeCommand` we forward. In this
-                        // stage we just log the result; full promise
-                        // resolution (extract JS callback id, run JS
-                        // to resolve/reject) lands in a follow-up commit.
+                        // every `InvokeCommand` we forward. Decode the
+                        // `Ok | Err` wrapper that Main emits from
+                        // `run_loop()`, look up the JS callback id from
+                        // the sequence_id, and evaluate JS that
+                        // resolves (or rejects) the originating Promise.
                         MessageType::CommandResponse => {
                             if let Ok(resp) = serde_json::from_slice::<serde_json::Value>(payload) {
-                                println!(
-                                    "[Renderer Node] CommandResponse seq #{}: {}",
-                                    header.sequence_id,
-                                    serde_json::to_string(&resp).unwrap_or_default()
-                                );
+                                // Main emits either `{ "ok": <value> }` or
+                                // `{ "err": <value> }`. Pick the right
+                                // branch and surface the inner payload
+                                // to JS as-is (object / array / string
+                                // / number).
+                                if let Some(delegate) =
+                                    renderer.as_ref().map(|r| r.delegate.clone())
+                                {
+                                    if let Some(ok_val) = resp.get("ok") {
+                                        delegate.resolve_invoke(header.sequence_id, true, ok_val);
+                                    } else if let Some(err_val) = resp.get("err") {
+                                        delegate.resolve_invoke(header.sequence_id, false, err_val);
+                                    } else {
+                                        // Unexpected shape — treat as
+                                        // resolved with the body itself.
+                                        delegate.resolve_invoke(header.sequence_id, true, &resp);
+                                    }
+                                }
                             }
                         }
                         _ => {}
@@ -501,16 +519,22 @@ impl EventLoopWaker for RenderWaker {
 
 /// Tracks paint readiness and forwards JS console messages — specifically
 /// the `__ferrum_invoke:{"id":...,"cmd":...,"args":...}` JSON emitted by
-/// the `window.ferrum` shim — to Main as `InvokeCommand` packets so the
-/// JS ⇄ Rust bridge works end-to-end.
+/// the `window.ferrum` shim — to Main as `InvokeCommand` packets. Maps the
+/// resulting `sequence_id` back to the JS-side callback id so the
+/// `CommandResponse` from Main can resolve the exact JS Promise.
 struct FrameDelegate {
     frame_ready: AtomicBool,
-    // Counter used to synthesize a monotonic sequence_id for each
-    // forwarded `InvokeCommand`. Main replies with a `CommandResponse`
-    // carrying the same sequence_id so we can route the result back to the
-    // exact JS Promise that originated the call.
     next_seq_id: AtomicU32,
     main_sender: IpcSender<Vec<u8>>,
+    // For each in-flight InvokeCommand, remember the JS callback id keyed
+    // by the numeric sequence_id Main will echo back in CommandResponse.
+    // Guarded by a Mutex so `show_console_message` (Servo's paint thread
+    // or script thread) and the renderer's IPC loop can both access it.
+    pending: std::sync::Mutex<std::collections::HashMap<u32, String>>,
+    // WebView is required to evaluate JS and resolve the matching promise;
+    // set after ServoRenderer::new completes, before any user-invoked
+    // command can fire.
+    webview: std::sync::Mutex<Option<WebView>>,
 }
 
 impl FrameDelegate {
@@ -519,7 +543,53 @@ impl FrameDelegate {
             frame_ready: AtomicBool::new(false),
             next_seq_id: AtomicU32::new(1),
             main_sender,
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            webview: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Called by ServoRenderer after the WebView is built and ready. Until
+    /// this is set, command responses cannot resolve their JS Promises.
+    fn set_webview(&self, webview: WebView) {
+        *self.webview.lock().unwrap() = Some(webview);
+    }
+
+    /// Resolve (or reject) an outstanding JS Promise for the given
+    /// `sequence_id`. Looks up the JS callback id in the pending map,
+    /// evaluates `window.__ferrum_callbacks[id].{resolve,reject}(...)`,
+    /// then drops the entry.
+    fn resolve_invoke(&self, sequence_id: u32, ok: bool, body: &serde_json::Value) {
+        let js_id = self.pending.lock().unwrap().remove(&sequence_id);
+        let js_id = match js_id {
+            Some(id) => id,
+            None => return,
+        };
+        let webview = self.webview.lock().unwrap().clone();
+        let webview = match webview {
+            Some(w) => w,
+            None => return,
+        };
+        let body_str = serde_json::to_string(body).unwrap_or_else(|_| "null".to_string());
+        // Escape the JS callback id for safe injection inside a single
+        // single-quoted JS string. The id comes from user-supplied JS
+        // (the `Math.random()`-based value emitted by the shim), so it
+        // could theoretically contain a quote character that would break
+        // out of the string. We defensively escape both single-quote
+        // and backslash; other characters are safe inside a JS string.
+        let js_id_escaped = js_id.replace('\\', "\\\\").replace('\'', "\\'");
+        let method = if ok { "resolve" } else { "reject" };
+        let script = format!(
+            "(function() {{ \
+                var cb = window.__ferrum_callbacks && window.__ferrum_callbacks['{js_id}']; \
+                if (cb) {{ cb.{method}({body}); delete window.__ferrum_callbacks['{js_id}']; }} \
+            }})()",
+            js_id = js_id_escaped,
+            method = method,
+            body = body_str
+        );
+        // Use a fire-and-forget closure-shaped evaluation. Servo's
+        // `evaluate_javascript` takes a callback; we pass a no-op.
+        let _ = webview.evaluate_javascript(&script, |_| ());
     }
 
     fn take_frame_ready(&self) -> bool {
@@ -553,12 +623,11 @@ impl WebViewDelegate for FrameDelegate {
 
         #[derive(serde::Deserialize)]
         struct InvokeBody {
-            // The JS-side callback id is preserved verbatim in the
-            // command `args` (under the `_cb` field) so Main or any
-            // routing layer that strips unknown args still keeps the
-            // correlation. We don't extract it for forwarding yet —
-            // we just call the registered handler. Response routing
-            // back to the matching JS Promise is a follow-up.
+            // The JS shim generates an id like `cb_a8f3b2c` via
+            // Math.random().toString(36). We stash it keyed by our
+            // numeric `seq_id` so the `CommandResponse` from Main
+            // can resolve the exact JS Promise.
+            id: String,
             cmd: String,
             #[serde(default)]
             args: serde_json::Value,
@@ -569,23 +638,38 @@ impl WebViewDelegate for FrameDelegate {
         };
 
         let seq_id = self.next_seq_id.fetch_add(1, Ordering::Relaxed);
+        // Remember the JS callback id so a later `CommandResponse`
+        // carrying this `seq_id` can resolve (or reject) the JS Promise.
+        self.pending.lock().unwrap().insert(seq_id, body.id.clone());
+
         let req = CommandRequest {
             name: body.cmd,
             args: body.args,
         };
         let payload = match serde_json::to_vec(&req) {
             Ok(p) => p,
-            Err(_) => return,
+            Err(_) => {
+                self.pending.lock().unwrap().remove(&seq_id);
+                return;
+            }
         };
         let header = MessageHeader::new(
             MessageType::InvokeCommand,
             seq_id,
-            0, // plugin_id is unused for routed invoke frames today
+            0, // plugin_id field is unused for routed invoke frames today
             0,
             payload.len() as u32,
         );
         let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
         packet.extend_from_slice(&payload);
-        let _ = self.main_sender.send(packet);
+        if self.main_sender.send(packet).is_err() {
+            // The send failed (Main disconnected). Reject the JS Promise
+            // so the caller doesn't hang forever.
+            self.resolve_invoke(
+                seq_id,
+                false,
+                &serde_json::json!("Ferrumite IPC bridge disconnected"),
+            );
+        }
     }
 }
