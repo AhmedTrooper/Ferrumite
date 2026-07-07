@@ -190,6 +190,16 @@ impl ApplicationHandler<AppEvent> for AppProcess {
         if self.window.is_some() {
             return;
         }
+        // Try to bring up a real `WindowRenderingContext` first — it
+        // binds Servo's GL context directly to the OS window's GPU
+        // surface, the same path Tauri v2 uses for production-grade
+        // compositing. If the platform doesn't expose a working GL
+        // stack (headless test rigs without a display, or a CI box
+        // missing EGL/ANGLE/surfman), fall back to a software-only
+        // `SoftwareRenderingContext`. The fallback doesn't paint to a
+        // visible window — it just keeps the architecture wired so JS
+        // ⇄ Rust IPC, command routing, and event dispatch all work,
+        // letting us validate the runtime topology on any machine.
         let display_handle = match event_loop.display_handle() {
             Ok(h) => h,
             Err(e) => {
