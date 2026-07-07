@@ -116,7 +116,14 @@ impl ServoRenderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         let size = PhysicalSize { width, height };
         self.size = size;
-        self.rendering_context.resize(size);
+        // Do NOT call `self.rendering_context.resize(size)` here. Webview::resize
+        // below delegates to `Painter::resize_rendering_context`, which checks
+        // `self.rendering_context.size() == new_size` and short-circuits if
+        // they match. If we resize the rendering context first, the
+        // short-circuit fires and Servo skips the layout reflow
+        // (`send_transaction` + `set_needs_repaint(Resize)`), so the HTML
+        // stays frozen at the previous viewport. Let Webview::resize handle
+        // the rendering-context resize internally as part of the same call.
         self.webview.resize(size);
     }
 
