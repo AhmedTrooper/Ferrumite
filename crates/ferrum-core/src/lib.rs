@@ -175,6 +175,26 @@ impl FerrumEngineCore {
                                         ).await;
                                     });
                                 }
+                                ferrum_ipc_protocol::messages::MessageType::GpuCompositeFrame => {
+                                    // Forward the renderer's composite
+                                    // notification to the GPU helper
+                                    // process so it can profile / read
+                                    // the SHM. The GPU's reply
+                                    // (`GpuFramePresented`) is a
+                                    // protocol-level ack so Main's
+                                    // run_loop doesn't block on the
+                                    // GPU peer.
+                                    let router_clone = Arc::clone(&router);
+                                    let header_clone = header;
+                                    let payload_vec = payload.to_vec();
+                                    tokio::spawn(async move {
+                                        let _ = router_clone.dispatch_packet(
+                                            ProcessIdentity::Gpu,
+                                            &header_clone,
+                                            &payload_vec
+                                        ).await;
+                                    });
+                                }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
                                     crate::ipc::wake_event_loop();
