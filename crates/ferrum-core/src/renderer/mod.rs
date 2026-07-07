@@ -182,17 +182,17 @@ impl ServoRenderer {
             self.resize(width, height);
         }
 
-        // Render on resize, when Servo has signaled a new frame, when an
-        // animation is in flight, OR on the very first call so the user sees
-        // something immediately.
-        let frame_warmup = self.frame_count < 2;
-        let should_render = is_resized
-            || self.delegate.take_frame_ready()
-            || self.webview.clone().animating()
-            || frame_warmup;
-        if !should_render {
-            return false;
-        }
+        // Always repaint every iteration of the renderer loop. The renderer
+        // process is a dedicated offscreen render worker; gating on
+        // `frame_ready` or `animating()` causes us to miss frames entirely
+        // when Servo's internal scene has settled (e.g. after a resize storm
+        // ends and the user is staring at a static page). Always repainting
+        // is cheap on SoftwareRenderingContext and guarantees the SHM always
+        // has fresh pixels for Main to blit, regardless of internal signals.
+        // Drain pending flags so they don't accumulate if we ever return to
+        // event-driven rendering.
+        let _ = self.delegate.take_frame_ready();
+        let _ = self.webview.clone().animating();
         self.frame_count = self.frame_count.saturating_add(1);
 
         // The SoftwareRenderingContext must be current on this thread before
