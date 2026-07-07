@@ -733,15 +733,17 @@ fn setup_window_for_helper_render(
             .dispatch_gpu_init(window_handle_raw, width, height)
             .await;
 
-        // Allocate SHM at the maximum supported frame size ONCE. The segment
-        // is never recreated for resize — Servo will paint into the top-left
-        // sub-region of this fixed buffer at whatever the current paint size
-        // is. Main blits the visible sub-region into softbuffer.
+        // Allocate SHM at the maximum supported frame size ONCE. The `width` /
+        // `height` here are the actual physical pixel size of the winit window
+        // at boot. Servo's internal framebuffer is sized to these so HTML/CSS
+        // layout runs at the on-screen scale (no blurry downscale, clicks land
+        // at the correct coordinate). The shared segment is reserved at
+        // MAX_FRAME_BYTES regardless so the painter always has headroom.
         let shm_info = ferrum_ipc_protocol::messages::ShmInfo {
             os_id: format!("ferrum_frame_{:?}", w_id),
             size: MAX_FRAME_BYTES,
-            width: MAX_FRAME_W,
-            height: MAX_FRAME_H,
+            width,
+            height,
             html_content: url,
         };
         let _ = bridge_clone.dispatch_renderer_init(shm_info).await;
