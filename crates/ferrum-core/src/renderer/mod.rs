@@ -3,14 +3,14 @@ pub mod constellation;
 use dpi::PhysicalSize;
 use euclid::Scale;
 use servo::{
-    DeviceIntPoint, DeviceIntRect, DevicePoint, EventLoopWaker, InputEvent, Key, KeyState,
-    KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent, Preferences,
-    RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView, WebViewBuilder,
-    WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
+    ConsoleLogLevel, DeviceIntPoint, DeviceIntRect, DevicePoint, EventLoopWaker, InputEvent, Key,
+    KeyState, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent, MouseMoveEvent,
+    Preferences, RenderingContext, Servo, ServoBuilder, SoftwareRenderingContext, WebView,
+    WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
 };
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use url::Url;
 
 pub struct InteractiveRegion {
@@ -40,7 +40,12 @@ pub struct ServoRenderer {
 }
 
 impl ServoRenderer {
-    pub fn new(width: u32, height: u32, html_content: String) -> Result<Self, String> {
+    pub fn new(
+        width: u32,
+        height: u32,
+        html_content: String,
+        main_sender: IpcSender<Vec<u8>>,
+    ) -> Result<Self, String> {
         println!("[Ferrumite] Bootstrapping Servo engine (offscreen rendering)...");
 
         rustls::crypto::aws_lc_rs::default_provider()
@@ -77,7 +82,7 @@ impl ServoRenderer {
             .build();
         servo.setup_logging();
 
-        let delegate = Rc::new(FrameDelegate::default());
+        let delegate = Rc::new(FrameDelegate::new(main_sender.clone()));
         // `html_content` is the resolved URL string from the embedded axum
         // asset server (e.g. http://127.0.0.1:34821/index.html). Servo can
         // fetch and parse it directly. We must NOT wrap it in a `data:`
@@ -260,9 +265,9 @@ impl ServoRenderer {
 }
 
 use ferrum_ipc_protocol::messages::{
-    GpuCompositeFramePayload, HandshakeMessage, HoverEventPayload, InitializeRendererPayload,
-    KeyboardEventPayload, MessageHeader, MessageType, MouseEventPayload, ResizeRendererPayload,
-    ScrollEventPayload,
+    CommandRequest, GpuCompositeFramePayload, HandshakeMessage, HoverEventPayload,
+    InitializeRendererPayload, KeyboardEventPayload, MessageHeader, MessageType, MouseEventPayload,
+    ResizeRendererPayload, ScrollEventPayload,
 };
 use ferrum_shm::{ShmChannel, ShmSegmentType};
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
@@ -337,8 +342,12 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                                 }
 
                                 // Create ServoRenderer
-                                match ServoRenderer::new(width, height, init.shm_info.html_content)
-                                {
+                                match ServoRenderer::new(
+                                    width,
+                                    height,
+                                    init.shm_info.html_content,
+                                    main_sender.clone(),
+                                ) {
                                     Ok(r) => renderer = Some(r),
                                     Err(e) => eprintln!(
                                         "[Renderer Node] Failed to create ServoRenderer: {:?}",
@@ -405,6 +414,20 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                         MessageType::Shutdown => {
                             println!("[Renderer Node] Shutting down.");
                             break;
+                        }
+                        // Main's router echoes a `CommandResponse` for
+                        // every `InvokeCommand` we forward. In this
+                        // stage we just log the result; full promise
+                        // resolution (extract JS callback id, run JS
+                        // to resolve/reject) lands in a follow-up commit.
+                        MessageType::CommandResponse => {
+                            if let Ok(resp) = serde_json::from_slice::<serde_json::Value>(payload) {
+                                println!(
+                                    "[Renderer Node] CommandResponse seq #{}: {}",
+                                    header.sequence_id,
+                                    serde_json::to_string(&resp).unwrap_or_default()
+                                );
+                            }
                         }
                         _ => {}
                     }
@@ -476,25 +499,93 @@ impl EventLoopWaker for RenderWaker {
     }
 }
 
-#[derive(Default)]
+/// Tracks paint readiness and forwards JS console messages — specifically
+/// the `__ferrum_invoke:{"id":...,"cmd":...,"args":...}` JSON emitted by
+/// the `window.ferrum` shim — to Main as `InvokeCommand` packets so the
+/// JS ⇄ Rust bridge works end-to-end.
 struct FrameDelegate {
     frame_ready: AtomicBool,
+    // Counter used to synthesize a monotonic sequence_id for each
+    // forwarded `InvokeCommand`. Main replies with a `CommandResponse`
+    // carrying the same sequence_id so we can route the result back to the
+    // exact JS Promise that originated the call.
+    next_seq_id: AtomicU32,
+    main_sender: IpcSender<Vec<u8>>,
 }
 
 impl FrameDelegate {
+    fn new(main_sender: IpcSender<Vec<u8>>) -> Self {
+        Self {
+            frame_ready: AtomicBool::new(false),
+            next_seq_id: AtomicU32::new(1),
+            main_sender,
+        }
+    }
+
     fn take_frame_ready(&self) -> bool {
         self.frame_ready.swap(false, Ordering::AcqRel)
     }
 }
 
 // The renderer-side FrameDelegate is a plain flag — we don't need IPC
-// round-trips just to tell Main "I have a new frame"; the renderer's loop
-// emits `GpuCompositeFrame` to Main after every successful paint, and
-// Main's `Wake` handler already calls `request_redraw()` on every window.
-// So the existing wake-based Main loop drives the blit. The flag here is
-// only consulted by the renderer's own repaint gate below.
+// round-trips just to tell Main "I have a new frame"; the renderer's
+// loop emits `GpuCompositeFrame` to Main after every successful paint,
+// and Main's `Wake` handler already calls `request_redraw()` for every
+// window. So the existing wake-based Main loop drives the blit.
+//
+// In addition to paint notifications, FrameDelegate is the JS ⇄ Rust
+// bridge. It intercepts `__ferrum_invoke:...` console messages emitted
+// by the injected `window.ferrum` shim and forwards each one to Main as
+// an `InvokeCommand` IPC, which Main's router already routes to the
+// user-registered handler. Main replies via `CommandResponse`; in this
+// stage we forward only — promise-resolution from the response will be
+// wired in a follow-up commit.
 impl WebViewDelegate for FrameDelegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
         self.frame_ready.store(true, Ordering::Release);
+    }
+
+    fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, message: String) {
+        const PREFIX: &str = "__ferrum_invoke:";
+        let Some(json_str) = message.strip_prefix(PREFIX) else {
+            return;
+        };
+
+        #[derive(serde::Deserialize)]
+        struct InvokeBody {
+            // The JS-side callback id is preserved verbatim in the
+            // command `args` (under the `_cb` field) so Main or any
+            // routing layer that strips unknown args still keeps the
+            // correlation. We don't extract it for forwarding yet —
+            // we just call the registered handler. Response routing
+            // back to the matching JS Promise is a follow-up.
+            cmd: String,
+            #[serde(default)]
+            args: serde_json::Value,
+        }
+
+        let Ok(body) = serde_json::from_str::<InvokeBody>(json_str) else {
+            return;
+        };
+
+        let seq_id = self.next_seq_id.fetch_add(1, Ordering::Relaxed);
+        let req = CommandRequest {
+            name: body.cmd,
+            args: body.args,
+        };
+        let payload = match serde_json::to_vec(&req) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let header = MessageHeader::new(
+            MessageType::InvokeCommand,
+            seq_id,
+            0, // plugin_id is unused for routed invoke frames today
+            0,
+            payload.len() as u32,
+        );
+        let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+        packet.extend_from_slice(&payload);
+        let _ = self.main_sender.send(packet);
     }
 }
