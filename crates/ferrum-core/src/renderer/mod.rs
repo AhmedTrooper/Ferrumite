@@ -32,6 +32,15 @@ pub struct ServoRenderer {
     /// underlying swap chain is recreated on change which clears the
     /// framebuffer to zero.
     size: PhysicalSize<u32>,
+    /// HiDPI scale ratio reported by the host OS window (1.0 for
+    /// standard-density displays, 2.0 for typical retina/HiDPI). Mouse
+    /// coordinates we receive from winit arrive in **device** pixels;
+    /// Servo's hit-tester expects them in the same coordinate space
+    /// the `hidpi_scale_factor` was set with — i.e. CSS pixels when
+    /// `scale > 1`. We divide device-pixel coords by this ratio before
+    /// forwarding so a click on the visual midpoint of a button
+    /// actually lands on the CSS-pixel midpoint of that button.
+    scale_factor: f32,
     cursor_pos: (u32, u32),
     /// Counts frames actually painted. Used by `render_frame` to force a
     /// warm-up of the first one or two frames so the user always sees
@@ -110,6 +119,7 @@ impl ServoRenderer {
             webview,
             delegate,
             size,
+            scale_factor: scale_factor.max(1.0),
             cursor_pos: (0, 0),
             frame_count: 0,
         })
