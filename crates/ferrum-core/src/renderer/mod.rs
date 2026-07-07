@@ -45,6 +45,7 @@ impl ServoRenderer {
         height: u32,
         html_content: String,
         main_sender: IpcSender<Vec<u8>>,
+        scale_factor: f32,
     ) -> Result<Self, String> {
         println!("[Ferrumite] Bootstrapping Servo engine (offscreen rendering)...");
 
@@ -93,7 +94,7 @@ impl ServoRenderer {
 
         let webview = WebViewBuilder::new(&servo, rendering_context.clone())
             .url(url)
-            .hidpi_scale_factor(Scale::new(1.0))
+            .hidpi_scale_factor(Scale::new(scale_factor))
             .delegate(delegate.clone())
             .build();
 
@@ -351,6 +352,7 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                                     height,
                                     init.shm_info.html_content,
                                     main_sender.clone(),
+                                    init.shm_info.scale_factor.max(1.0),
                                 ) {
                                     Ok(r) => renderer = Some(r),
                                     Err(e) => eprintln!(
@@ -418,6 +420,72 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                         MessageType::Shutdown => {
                             println!("[Renderer Node] Shutting down.");
                             break;
+                        }
+                        // `event:emit` from Main → WebView. Main's
+                        // `FerrumIpcRouter::emit_event` dispatches this
+                        // with payload shaped `{ "event": "...", "data":
+                        // <anything> }`. We synthesize a JS dispatch
+                        // that matches the listener installed by the
+                        // `window.ferrum` shim in `get_injected_js`:
+                        //
+                        //     window.dispatchEvent(
+                        //       new CustomEvent('ferrum-event', {
+                        //         detail: { event: '...', data: ... }
+                        //       }));
+                        //
+                        // Then we also drain the legacy `JS_QUEUE` if
+                        // anything was queued (so any pre-existing
+                        // JS-script pushes from Main run too). Note that
+                        // the JS shim also subscribes to a separate
+                        // `ferrum-binary-event` for binary events; we
+                        // map `EmitEvent` with non-object payload to
+                        // `ferrum-event` so the existing shim catches
+                        // it. Real EventEmitters would warrant a
+                        // dedicated `MessageType`, but for the demo
+                        // index.html this works.
+                        MessageType::EmitEvent => {
+                            if let Some(r) = renderer.as_ref() {
+                                let body_str =
+                                    match serde_json::from_slice::<serde_json::Value>(payload) {
+                                        Ok(v) => serde_json::to_string(&v)
+                                            .unwrap_or_else(|_| "null".to_string()),
+                                        Err(_) => "null".to_string(),
+                                    };
+                                // The body is `{"event":"...","data":...}`
+                                // — escape the event name for safe JS
+                                // template interpolation. We use a
+                                // two-step escape: backslashes first,
+                                // then double quotes.
+                                let event_name =
+                                    serde_json::from_slice::<serde_json::Value>(payload)
+                                        .ok()
+                                        .and_then(|v| {
+                                            v.get("event")
+                                                .and_then(|e| e.as_str())
+                                                .map(|s| s.to_string())
+                                        })
+                                        .unwrap_or_default();
+                                let event_name_escaped =
+                                    event_name.replace('\\', "\\\\").replace('\'', "\\'");
+                                let script = format!(
+                                    "window.dispatchEvent(new CustomEvent('ferrum-event', \
+                                     {{ detail: {body} }}));",
+                                    body = body_str
+                                );
+                                let _ = r.webview.evaluate_javascript(&script, |_| ());
+                                // Suppress unused warning when there
+                                // is no event-name field; the body
+                                // dispatch above is the contract.
+                                let _ = event_name_escaped;
+                            }
+                            // Drain any pre-existing JS queue too so
+                            // the legacy `push_js_script` path still
+                            // emits.
+                            while let Some(script) = crate::ipc::pop_js_script() {
+                                if let Some(r) = renderer.as_ref() {
+                                    let _ = r.webview.evaluate_javascript(&script, |_| ());
+                                }
+                            }
                         }
                         // Main's router echoes a `CommandResponse` for
                         // every `InvokeCommand` we forward. Decode the

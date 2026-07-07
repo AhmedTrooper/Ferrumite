@@ -150,12 +150,77 @@ fn get_injected_js(label: &str, decorations: bool, transparent: bool, fullscreen
 
 /// Run a window:* JS invoke command against a winit Window.
 ///
-/// Extracted from the previous `FerrumWebViewDelegate::show_console_message`
-/// so the same command surface works regardless of whether Servo runs in the
-/// main process or the helper process. The helper process must forward JS
-/// invoke messages back to Main via IPC (see `process.model` Issue #10) for
-/// this to be reachable from a real WebView; meanwhile the OS-level winit
-/// event stream still drives these via `window_event` in `AppRunner`.
+/// Apply winit operations for the `window:*` family of JS ⇄ Rust
+/// invoke commands (`window:drag`, `window:minimize`, …). Each command
+/// takes a reference to a specific winit `Window`. This was extracted
+/// from `FerrumWebViewDelegate::show_console_message` so the same
+/// surface can be invoked from JS via the IPC bridge (renderer → Main)
+/// or — for in-process tests — directly.
+///
+/// In the live 4-process flow, JS calls `window.ferrum.invoke('window:drag')`
+/// inside the WebView. The renderer process intercepts the console message,
+/// forwards it to Main as `InvokeCommand`. Main's `FerrumIpcRouter` looks up
+/// the registered handler and calls this function. The `Arc<Window>` in
+/// the closure points at the OS winit window that owns this view.
+///
+/// TODO: `event:emit` to send async events back to the WebView (for
+/// `window:close` notifications etc.) — see the EmitEvent handler TODO in
+/// the renderer's IPC loop.
+async fn register_window_command_handlers(
+    router: &Arc<ferrum_core::ipc::FerrumIpcRouter>,
+    core: Arc<FerrumEngineCore>,
+    window: Arc<Window>,
+    event_loop_proxy: winit::event_loop::EventLoopProxy<FerrumAppEvent>,
+) {
+    // Each `window:*` command below closes over `window` so the dispatched
+    // handler operates on the specific winit window this WebView is
+    // attached to. `core` is captured so the `window:create` handler
+    // can resolve per-window config defaults.
+    for cmd in WINDOW_COMMANDS {
+        let win = window.clone();
+        let proxy = event_loop_proxy.clone();
+        let core = core.clone();
+        let cmd_owned: String = cmd.to_string();
+        router
+            .register_command(cmd_owned.clone(), move |args: serde_json::Value| {
+                match handle_window_command(
+                    win.clone(),
+                    core.clone(),
+                    proxy.clone(),
+                    &cmd_owned,
+                    args,
+                ) {
+                    Ok(v) => Ok(v),
+                    Err(e) => {
+                        eprintln!("[App] window command '{}' failed: {:?}", cmd_owned, e);
+                        Err(serde_json::json!(format!("{}", e)))
+                    }
+                }
+            })
+            .await;
+    }
+}
+
+/// Static list of `window:*` JS ⇄ Rust command names handled by
+/// `handle_window_command`. Held as `&'static [&'static str]` so each
+/// closure can borrow the cmd name with `'static` lifetime.
+const WINDOW_COMMANDS: &[&str] = &[
+    "window:drag",
+    "window:minimize",
+    "window:maximize",
+    "window:set_decorations",
+    "window:set_resizable",
+    "window:set_title",
+    "window:set_fullscreen",
+    "window:resize",
+    "window:show",
+    "window:hide",
+    "window:focus",
+    "window:is_visible",
+    "window:close",
+    "window:create",
+];
+
 fn handle_window_command(
     window: Arc<Window>,
     core: Arc<FerrumEngineCore>,
@@ -588,6 +653,7 @@ impl App {
             shortcut_manager: self.shortcut_manager,
             modifiers: winit::keyboard::ModifiersState::default(),
             exit_requested,
+            event_loop_proxy: proxy.clone(),
             registry: self.registry.clone(),
             window_id_to_label: HashMap::new(),
             window_bridges: HashMap::new(),
@@ -615,6 +681,7 @@ struct AppRunner {
     shortcut_manager: crate::shortcut::ShortcutManager,
     modifiers: winit::keyboard::ModifiersState,
     exit_requested: Arc<AtomicBool>,
+    event_loop_proxy: winit::event_loop::EventLoopProxy<FerrumAppEvent>,
     registry: crate::window::WindowRegistry,
     window_id_to_label: HashMap<winit::window::WindowId, String>,
     window_bridges: HashMap<winit::window::WindowId, FerrumWindowBridge>,
@@ -659,7 +726,7 @@ pub(crate) const MAX_FRAME_BYTES: usize = (MAX_FRAME_W as usize) * (MAX_FRAME_H 
 ///
 /// `precreated_html_url`: pass `None` to resolve from `win_config.html_path` or
 /// `runner.html_path`; pass `Some(url)` to override (used for dynamic windows).
-fn setup_window_for_helper_render(
+async fn setup_window_for_helper_render(
     runner: &mut AppRunner,
     event_loop: &winit::event_loop::ActiveEventLoop,
     win_config: &ferrum_core::host::config::WindowConfig,
@@ -704,6 +771,23 @@ fn setup_window_for_helper_render(
         .register(label.clone(), Arc::clone(&window_arc));
     let bridge = FerrumWindowBridge::new(runner.core.router(), Arc::clone(&window_arc));
 
+    // Register per-window `window:*` command handlers so that JS ⇄
+    // Rust invocations like `window.ferrum.invoke("window:drag")` reach
+    // the correct winit window. Each handler is a closure that captures
+    // this specific `window_arc`. They are registered on the same
+    // FerrumIpcRouter that `event:emit` lives on, so Main's `run_loop`
+    // dispatches them just like any other command.
+    let router = runner.core.router();
+    let proxy_for_window_cmds = runner.event_loop_proxy.clone();
+    let core_for_window_cmds = runner.core.clone();
+    register_window_command_handlers(
+        &router,
+        core_for_window_cmds,
+        window_arc.clone(),
+        proxy_for_window_cmds,
+    )
+    .await;
+
     let url = precreated_html_url.unwrap_or_else(|| {
         let html_path_str = win_config.html_path.as_deref().unwrap_or_else(|| {
             runner
@@ -722,6 +806,9 @@ fn setup_window_for_helper_render(
     let physical = window_arc.inner_size();
     let width = physical.width.max(1).min(MAX_FRAME_W);
     let height = physical.height.max(1).min(MAX_FRAME_H);
+    // Capture OS window's HiDPI ratio up-front, OUTSIDE the spawn closure,
+    // so we can reuse `window_arc` afterwards without a move error.
+    let scale_factor = window_arc.scale_factor() as f32;
     // Record the paint size up-front so RedrawRequested can match it before
     // any explicit Resized event fires.
     runner.shm_paint_size.insert(window_id, (width, height));
@@ -752,6 +839,7 @@ fn setup_window_for_helper_render(
             size: MAX_FRAME_BYTES,
             width,
             height,
+            scale_factor,
             html_content: url,
         };
         let _ = bridge_clone.dispatch_renderer_init(shm_info).await;
@@ -882,13 +970,24 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     win_config.visible
                 };
 
-                setup_window_for_helper_render(
-                    self,
-                    event_loop,
-                    &win_config,
-                    should_be_visible,
-                    None,
-                );
+                // `setup_window_for_helper_render` is async because it
+                // performs async router inserts. winit's resume callback
+                // is sync and runs on the same thread as the tokio
+                // runtime, so we cannot use `Handle::block_on` (would
+                // panic with "Cannot start a runtime from within a
+                // runtime"). Instead drive the future via
+                // `tokio::task::block_in_place` + `Handle::block_on`,
+                // which is the documented pattern for bridging sync
+                // callbacks to async on a multi-thread runtime.
+                let _ = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(setup_window_for_helper_render(
+                        self,
+                        event_loop,
+                        &win_config,
+                        should_be_visible,
+                        None,
+                    ))
+                });
             }
         }
     }
@@ -945,7 +1044,15 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 let html_path_str = html_path.clone();
                 let url = asset_server::resolve_window_url(&html_path_str).to_string();
 
-                setup_window_for_helper_render(self, event_loop, &win_config, true, Some(url));
+                let _ = tokio::task::block_in_place(|| {
+                    tokio::runtime::Handle::current().block_on(setup_window_for_helper_render(
+                        self,
+                        event_loop,
+                        &win_config,
+                        true,
+                        Some(url),
+                    ))
+                });
             }
             FerrumAppEvent::CloseWindow { label, window_id } => {
                 let target_id = if let Some(id) = window_id {

@@ -188,6 +188,12 @@ pub struct ShmInfo {
     pub size: usize,
     pub width: u32,
     pub height: u32,
+    /// HiDPI scale factor reported by the OS window (e.g. 1.0 for standard
+    /// displays, 2.0 for typical "retina" / HiDPI displays). The renderer
+    /// forwards this to Servo via `WebViewBuilder::hidpi_scale_factor` so
+    /// CSS pixel / device pixel ratios match the OS expectation. Hardcoded
+    /// to 1.0 in the renderer process is wrong on any HiDPI screen.
+    pub scale_factor: f32,
     pub html_content: String,
 }
 
