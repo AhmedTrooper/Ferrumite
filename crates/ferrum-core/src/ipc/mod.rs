@@ -21,6 +21,11 @@ pub enum ProcessIdentity {
     Renderer = 1,
     Gpu = 2,
     PluginBroker = 3,
+    /// The "Tauri model" app process — owns the winit `EventLoop` and
+    /// the actual OS window; Servo paints straight to the window's GPU
+    /// surface via `WindowRenderingContext`. The legacy `Renderer` is
+    /// the offscreen + SHM path; new code should prefer `App`.
+    App = 4,
 }
 
 pub type CommandHandler =

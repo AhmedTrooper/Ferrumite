@@ -13,6 +13,11 @@ async fn main() -> ferrum_api::error::Result<()> {
     let app = App::builder()
         .with_window(window)
         .html_path("ui/index.html")
+        // Production-grade path: spawn `ferrum-helper --type=app` and
+        // let it own the winit EventLoop + WindowRenderingContext. Main
+        // becomes a pure daemon. To use the legacy offscreen + SHM +
+        // softbuffer blit pipeline instead, comment this line out.
+        .app_process_mode(true)
         // Register our two-way test command
         .invoke_handler("process_array", |args| {
             println!("[Rust Command] Received array to process: {:?}", args);

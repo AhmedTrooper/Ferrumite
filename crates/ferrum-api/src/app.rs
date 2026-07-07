@@ -2,6 +2,7 @@ use crate::error::{FerrumError, Result};
 use crate::window::WindowBuilder;
 use ferrum_core::FerrumEngineCore;
 use ferrum_core::host::window::FerrumWindowBridge;
+use ferrum_core::ipc::ProcessIdentity;
 use ferrum_shm::{ShmChannel, ShmSegmentType};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -423,6 +424,14 @@ pub struct AppBuilder {
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
     registry: crate::window::WindowRegistry,
+    /// When `true`, `App::run` spawns `ferrum-helper --type=app` and
+    /// waits for it. The helper owns the winit `EventLoop` and the
+    /// actual OS window; Servo paints straight to the window via
+    /// `WindowRenderingContext`. Main becomes a pure daemon (asset
+    /// server, IPC router, plugin broker) with no winit dependency.
+    /// This is the production-grade path; the legacy offscreen+SHM
+    /// blit path is left as the default for backward compatibility.
+    app_process_mode: bool,
 }
 
 impl AppBuilder {
@@ -443,7 +452,20 @@ impl AppBuilder {
             preloaded_css: Vec::new(),
             shortcut_manager,
             registry: crate::window::WindowRegistry::new(),
+            app_process_mode: false,
         }
+    }
+
+    /// Switch the framework into "Tauri model" mode: the OS window
+    /// is owned by a child `ferrum-helper --type=app` process running
+    /// winit + Servo + `WindowRenderingContext` directly. Main is a
+    /// pure daemon (asset server, IPC router, plugin broker). This is
+    /// the production-grade path — it drops the offscreen render +
+    /// cross-process SHM + softbuffer blit pipeline in favor of direct
+    /// GPU compositing.
+    pub fn app_process_mode(mut self, enabled: bool) -> Self {
+        self.app_process_mode = enabled;
+        self
     }
 
     pub fn register_shortcut(
@@ -538,8 +560,8 @@ impl AppBuilder {
             })
             .await;
 
-        let helper_path = match self.helper_binary_path {
-            Some(p) => p,
+        let helper_path = match &self.helper_binary_path {
+            Some(p) => p.clone(),
             None => {
                 let mut path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
                 path.pop();
@@ -565,9 +587,17 @@ impl AppBuilder {
             .to_str()
             .ok_or_else(|| FerrumError::BootstrapError("Invalid helper path".to_string()))?;
 
-        core.launch_sandboxed_workers(helper_str_path)
-            .await
-            .map_err(|e| FerrumError::BootstrapError(e.to_string()))?;
+        // In `app_process_mode` we don't spawn the legacy Renderer,
+        // GPU, and PluginBroker helpers — the `--type=app` process
+        // owns the winit EventLoop and the actual OS window. The
+        // `FerrumEngineCore::run_loop` task we spawn above still
+        // handles the helper's incoming IPC (commands, events, plugin
+        // traffic) once it registers.
+        if !self.app_process_mode {
+            core.launch_sandboxed_workers(helper_str_path)
+                .await
+                .map_err(|e| FerrumError::BootstrapError(e.to_string()))?;
+        }
 
         let event_loop = winit::event_loop::EventLoop::<FerrumAppEvent>::with_user_event()
             .build()
@@ -581,6 +611,8 @@ impl AppBuilder {
             preloaded_css: self.preloaded_css,
             shortcut_manager,
             registry: self.registry,
+            app_process_mode: self.app_process_mode,
+            helper_binary_path: self.helper_binary_path,
         })
     }
 }
@@ -599,6 +631,8 @@ pub struct App {
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
     registry: crate::window::WindowRegistry,
+    app_process_mode: bool,
+    helper_binary_path: Option<PathBuf>,
 }
 
 impl App {
@@ -619,6 +653,9 @@ impl App {
     }
 
     pub fn run(mut self) -> Result<()> {
+        if self.app_process_mode {
+            return self.run_app_process();
+        }
         let event_loop = self.event_loop.take().expect("Event loop already consumed");
         event_loop.set_control_flow(ControlFlow::Wait);
 
@@ -668,6 +705,193 @@ impl App {
             .run_app(&mut runner)
             .map_err(|e| FerrumError::WindowBuildError(e.to_string()))?;
         Ok(())
+    }
+
+    /// "Tauri model" app run: spawn `ferrum-helper --type=app` and wait
+    /// for it. The helper owns the winit `EventLoop` and the actual OS
+    /// window; Servo paints straight to the window's GPU surface via
+    /// `WindowRenderingContext`. Main stays a pure daemon (asset server,
+    /// IPC router, plugin broker) with no winit dependency.
+    ///
+    /// Compared to the legacy path, this:
+    /// - Drops the offscreen `SoftwareRenderingContext` (no more
+    ///   software rasterization on the CPU).
+    /// - Drops the cross-process SHM (no more frame-byte copy through
+    ///   shared memory).
+    /// - Drops the softbuffer blit in Main (no more per-frame
+    ///   rgba-to-0RGB loop).
+    /// - Uses Servo's `WebRender` compositor directly into the OS
+    ///   window's surface — the same path Tauri v2 / WebKitGTK / Tauri's
+    ///   own WebView integrations use.
+    fn run_app_process(self) -> Result<()> {
+        // ── Embedded Asset Server ────────────────────────────────────────────
+        let build_config = self.core.config().build.clone();
+        tokio::spawn(async move {
+            asset_server::start_asset_server(&build_config.serve_dir, build_config.dev_server)
+                .await;
+        });
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        // ── Core run-loop (Main-side IPC router + plugin broker supervisor) ─
+        let core_clone = Arc::clone(&self.core);
+        tokio::spawn(async move {
+            core_clone.run_loop().await;
+        });
+
+        // ── Spawn the helper process ───────────────────────────────────────
+        let helper_path = self.locate_helper_binary();
+        let helper_str_path = helper_path
+            .to_str()
+            .ok_or_else(|| FerrumError::BootstrapError("Invalid helper path".to_string()))?;
+
+        // Create a one-shot OS-level IPC server. The helper connects to
+        // it via `IpcSender::connect(name)`, performs the standard
+        // HandshakeMessage exchange, and runs the winit + Servo +
+        // WindowRenderingContext loop on its own thread.
+        let (server_name, server) = ferrum_core::ipc::FerrumIpcRouter::create_bootstrap_link()
+            .map_err(|e| FerrumError::BootstrapError(format!("bootstrap link: {e:?}")))?;
+        println!("[Main] Spawning app process via {:?}", helper_str_path);
+
+        let mut child = std::process::Command::new(helper_str_path)
+            .arg("--type=app")
+            .arg(format!("--bootstrap-channel={}", server_name))
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn()
+            .map_err(|e| {
+                FerrumError::BootstrapError(format!(
+                    "Failed to spawn ferrum-helper --type=app: {e}"
+                ))
+            })?;
+
+        // Forward the helper's stdout/stderr to our stdout/stderr so the
+        // app's logs are visible in the same stream as Main's. This
+        // keeps the developer experience clean — one log stream, not
+        // three.
+        if let Some(mut out) = child.stdout.take() {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = out.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let _ = std::io::Write::write_all(&mut std::io::stdout(), &buf[..n]);
+                }
+            });
+        }
+        if let Some(mut err) = child.stderr.take() {
+            std::thread::spawn(move || {
+                use std::io::Read;
+                let mut buf = [0u8; 4096];
+                while let Ok(n) = err.read(&mut buf) {
+                    if n == 0 {
+                        break;
+                    }
+                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &buf[..n]);
+                }
+            });
+        }
+
+        // Wait for the helper to connect to our bootstrap server. The
+        // helper sends a `HandshakeMessage` containing the IPC channels
+        // it will use; we accept it, register the helper as the
+        // `App` process, and let our `FerrumEngineCore::run_loop` start
+        // handling incoming commands / events.
+        let handshake = std::thread::Builder::new()
+            .name("app-helper-handshake".into())
+            .spawn(move || server.accept())
+            .ok()
+            .and_then(|h| h.join().ok())
+            .and_then(|r| r.ok())
+            .ok_or_else(|| FerrumError::BootstrapError("Helper handshake failed".to_string()))?;
+
+        // Hand the helper's IPC channels to the core router so its
+        // incoming command / event / response traffic is processed.
+        let (helper_rx, handshake) = handshake;
+        let helper_sender = handshake.sender;
+        let helper_reply = handshake.reply_sender;
+        // We don't need helper_rx (the helper has its own receiving
+        // channel). The router will receive from the helper via
+        // `register_node` which uses `helper_sender` for incoming.
+        drop(helper_rx);
+        // Build the Main-side parent channel and ship it to the helper
+        // so it can talk back to us (this is the standard
+        // Main↔helper handshake pattern — see `crates/ferrum-core/src/
+        // host/mod.rs::spawn_isolated_node` for the reference).
+        let (parent_tx, _parent_rx) = ipc_channel::ipc::channel::<Vec<u8>>()
+            .map_err(|e| FerrumError::BootstrapError(format!("parent channel: {e:?}")))?;
+        helper_reply
+            .send(parent_tx)
+            .map_err(|e| FerrumError::BootstrapError(format!("parent_tx send: {e:?}")))?;
+        let core_for_register = self.core.clone();
+        // `register_node` is async; we use a small local tokio runtime
+        // to drive it from this sync context. The router already
+        // accepts the IpcSender; once registered, the helper's
+        // `InvokeCommand` / `EmitEvent` / `GpuCompositeFrame` traffic
+        // is processed by `FerrumEngineCore::run_loop` which we
+        // already spawned above.
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("Failed to build local tokio runtime for helper handshake");
+            rt.block_on(async move {
+                let _ = core_for_register
+                    .router()
+                    .register_node(ProcessIdentity::App, helper_sender)
+                    .await;
+            });
+        });
+
+        // The helper has its own receiving channel; we already gave
+        // Main's sender via `register_node`. Drop `helper_reply` —
+        // nothing more to do with it.
+        drop(helper_reply);
+
+        // Block the main thread until the helper exits. This is the
+        // long-lived wait — when the user closes the winit window,
+        // the helper's winit event loop terminates, the helper's
+        // process exits, and `child.wait()` returns.
+        let status = child
+            .wait()
+            .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?;
+        if !status.success() {
+            eprintln!("[Main] Helper exited with non-zero status: {status:?}");
+        }
+
+        // Tear down the core so the run_loop task exits cleanly.
+        self.core.trigger_shutdown();
+        Ok(())
+    }
+
+    /// Locate the `ferrum-helper` binary. The path is either set
+    /// explicitly via `AppBuilder::helper_binary_path` or discovered
+    /// relative to the current executable (production layout) and the
+    /// workspace (dev layout).
+    fn locate_helper_binary(&self) -> PathBuf {
+        match self.helper_binary_path.clone() {
+            Some(p) => p.clone(),
+            None => {
+                let mut path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+                path.pop();
+                path.push("ferrum-helper");
+                if !path.exists() {
+                    if let Ok(cargo_dir) = std::env::var("CARGO_MANIFEST_DIR") {
+                        let mut dev_path = PathBuf::from(cargo_dir);
+                        dev_path.pop();
+                        dev_path.pop();
+                        dev_path.push("target");
+                        dev_path.push("debug");
+                        dev_path.push("ferrum-helper");
+                        if dev_path.exists() {
+                            path = dev_path;
+                        }
+                    }
+                }
+                path
+            }
+        }
     }
 }
 

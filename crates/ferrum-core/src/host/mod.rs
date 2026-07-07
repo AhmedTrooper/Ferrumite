@@ -64,6 +64,7 @@ impl FerrumHostManager {
             ProcessIdentity::Renderer => "--type=renderer",
             ProcessIdentity::Gpu => "--type=gpu",
             ProcessIdentity::PluginBroker => "--type=plugin-broker",
+            ProcessIdentity::App => "--type=app",
             ProcessIdentity::Main => return Err(HostManagerError::BinarySpawnFailed),
         };
 
