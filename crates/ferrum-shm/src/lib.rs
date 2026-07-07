@@ -86,6 +86,32 @@ impl FerrumShm {
         Ok(Self { shmem, size })
     }
 
+    /// Unlinks the underlying OS-level shared memory object so a subsequent
+    /// `create` with the same `os_handle_id` can succeed. Safe to call when the
+    /// segment does not exist (returns Ok). The Shmem itself stays usable in
+    /// the meantime; only the global name is removed.
+    pub fn unlink_os_id(os_handle_id: &str) -> std::io::Result<()> {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        unsafe {
+            let name = std::ffi::CString::new(os_handle_id)
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e))?;
+            // Return value of shm_unlink: -1 on error, 0 on success. The
+            // segment may not exist if the producer already closed; not an
+            // error condition for our use case.
+            let _ = libc::shm_unlink(name.as_ptr());
+            Ok(())
+        }
+
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        {
+            // Windows uses CreateFileMapping handles, not POSIX names.
+            // The shared_memory crate does not currently expose an unlink
+            // primitive on Windows; this is a no-op stub.
+            let _ = os_handle_id;
+            Ok(())
+        }
+    }
+
     /// Accesses the underlying unique operating system identification link string context.
     #[inline]
     pub fn get_os_id(&self) -> &str {

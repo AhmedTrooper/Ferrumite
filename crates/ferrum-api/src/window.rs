@@ -41,13 +41,6 @@ impl WindowBuilder {
         self.resizable = resizable;
         self
     }
-
-    pub(crate) fn build_attributes(&self) -> winit::window::WindowAttributes {
-        winit::window::WindowAttributes::default()
-            .with_title(&self.title)
-            .with_inner_size(winit::dpi::LogicalSize::new(self.width, self.height))
-            .with_resizable(self.resizable)
-    }
 }
 
 impl Default for WindowBuilder {

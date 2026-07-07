@@ -11,7 +11,7 @@
       "height": 768,
       "resizable": true,
       "visible": true,
-      "decorations": false,
+      "decorations": true,
       "transparent": false,
       "fullscreen": false,
       "html_path": "ui/index.html"
@@ -23,7 +23,7 @@
       "height": 450,
       "resizable": false,
       "visible": false,
-      "decorations": false,
+      "decorations": true,
       "transparent": false,
       "fullscreen": false,
       "html_path": "ui/setting.html"

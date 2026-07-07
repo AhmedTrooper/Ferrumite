@@ -31,6 +31,10 @@ pub struct ServoRenderer {
     delegate: Rc<FrameDelegate>,
     size: PhysicalSize<u32>,
     cursor_pos: (u32, u32),
+    /// Counts frames actually painted. Used by `render_frame` to force a
+    /// warm-up of the first one or two frames so the user always sees
+    /// something quickly after `InitializeRenderer`.
+    frame_count: u32,
 }
 
 impl ServoRenderer {
@@ -85,6 +89,7 @@ impl ServoRenderer {
             delegate,
             size,
             cursor_pos: (0, 0),
+            frame_count: 0,
         })
     }
 
@@ -174,12 +179,27 @@ impl ServoRenderer {
             self.resize(width, height);
         }
 
-        let should_render =
-            is_resized || self.delegate.take_frame_ready() || self.webview.clone().animating();
+        // Render on resize, when Servo has signaled a new frame, when an
+        // animation is in flight, OR on the very first call so the user sees
+        // something immediately (handles a static data: URL where neither
+        // delegate nor animating() reports true for the warm-up frames).
+        let frame_warmup = self.frame_count < 2;
+        let should_render = is_resized
+            || self.delegate.take_frame_ready()
+            || self.webview.clone().animating()
+            || frame_warmup;
         if !should_render {
             return false;
         }
+        self.frame_count = self.frame_count.saturating_add(1);
 
+        // The SoftwareRenderingContext must be current on this thread before
+        // each paint cycle; otherwise prepare_for_rendering / read_to_image
+        // silently return None. Re-make-current defensively.
+        if let Err(e) = self.rendering_context.make_current() {
+            eprintln!("[ServoRenderer] make_current() failed: {e:?}");
+            return false;
+        }
         self.rendering_context.prepare_for_rendering();
         self.webview.paint();
 
@@ -196,6 +216,12 @@ impl ServoRenderer {
                 let copy_len = raw.len().min(buffer.len());
                 buffer[..copy_len].copy_from_slice(&raw[..copy_len]);
             }
+        } else {
+            // Surface this so future silent-failure cases are diagnosable.
+            eprintln!(
+                "[ServoRenderer] read_to_image returned None for rect {:?} (size {}x{})",
+                rect, width, height
+            );
         }
 
         self.rendering_context.present();
@@ -208,7 +234,7 @@ use ferrum_ipc_protocol::messages::{
     KeyboardEventPayload, MessageHeader, MessageType, MouseEventPayload, ResizeRendererPayload,
     ScrollEventPayload,
 };
-use ferrum_shm::{ShmChannel, ShmSegmentType};
+use ferrum_shm::{FerrumShm, ShmChannel, ShmSegmentType};
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 
 pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -233,6 +259,7 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
 
     let mut renderer: Option<ServoRenderer> = None;
     let mut shm: Option<ShmChannel> = None;
+    let mut shm_os_id: Option<String> = None;
     let mut width: u32 = 800;
     let mut height: u32 = 600;
     let mut frame_id: u64 = 0;
@@ -271,7 +298,10 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                                     },
                                     init.shm_info.size,
                                 ) {
-                                    Ok(s) => shm = Some(s),
+                                    Ok(s) => {
+                                        shm = Some(s);
+                                        shm_os_id = Some(init.shm_info.os_id.clone());
+                                    }
                                     Err(e) => eprintln!(
                                         "[Renderer Node] Failed to create ShmChannel: {:?}",
                                         e
@@ -301,6 +331,32 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                                 height = resize.height;
                                 if let Some(r) = renderer.as_mut() {
                                     r.resize(width, height);
+                                }
+                                // Recreate the SHM segment at the new size so the
+                                // Main-side softbuffer blit reads the correct byte
+                                // count. We unlink the prior segment first because
+                                // shm_open with an existing id fails on POSIX.
+                                if let Some(ref os_id) = shm_os_id.clone() {
+                                    let new_size = (width as usize) * (height as usize) * 4;
+                                    let _ = FerrumShm::unlink_os_id(os_id);
+                                    // Drop our own stale mapping before recreating so
+                                    // the size does not collide with the old buffer.
+                                    drop(shm.take());
+                                    match ShmChannel::create(
+                                        os_id,
+                                        ShmSegmentType::FrameBuffer {
+                                            width,
+                                            height,
+                                            stride: width * 4,
+                                        },
+                                        new_size,
+                                    ) {
+                                        Ok(s) => shm = Some(s),
+                                        Err(e) => eprintln!(
+                                            "[Renderer Node] Failed to recreate ShmChannel on resize: {:?}",
+                                            e
+                                        ),
+                                    }
                                 }
                             }
                         }
