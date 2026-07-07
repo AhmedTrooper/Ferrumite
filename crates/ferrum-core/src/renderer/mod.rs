@@ -33,11 +33,6 @@ pub struct ServoRenderer {
     /// underlying swap chain is recreated on change which clears the
     /// framebuffer to zero.
     size: PhysicalSize<u32>,
-    /// Size of the most recent successfully painted frame in SHM. Used by
-    /// `render_frame` to detect "the caller wants a different size than the
-    /// SHM still holds" so we trigger a repaint even when `is_resized` would
-    /// compare equal (Servo's internal framebuffer already matches).
-    last_painted_size: PhysicalSize<u32>,
     cursor_pos: (u32, u32),
     /// Counts frames actually painted. Used by `render_frame` to force a
     /// warm-up of the first one or two frames so the user always sees
@@ -96,7 +91,6 @@ impl ServoRenderer {
             webview,
             delegate,
             size,
-            last_painted_size: PhysicalSize::new(0, 0),
             cursor_pos: (0, 0),
             frame_count: 0,
         })
@@ -183,26 +177,16 @@ impl ServoRenderer {
     pub fn render_frame(&mut self, buffer: &mut [u8], width: u32, height: u32) -> bool {
         self.servo.spin_event_loop();
 
-        let is_servo_resize = width != self.size.width || height != self.size.height;
-        if is_servo_resize {
+        let is_resized = width != self.size.width || height != self.size.height;
+        if is_resized {
             self.resize(width, height);
         }
 
-        // The SHM backing this buffer may have been recreated by the Main
-        // side at a new size; in that case the bytes are fresh (zeros). Track
-        // what we most recently wrote into the SHM separately from Servo's
-        // internal framebuffer size so we can detect "SHM was just recreated,
-        // need to repaint" independently of "Servo framebuffer just resized".
-        let is_buffer_resize =
-            width != self.last_painted_size.width || height != self.last_painted_size.height;
-
         // Render on resize, when Servo has signaled a new frame, when an
-        // animation is in flight, on the first two frames (warmup), or when
-        // the SHM we are about to write into doesn't yet hold the size we
-        // expect.
+        // animation is in flight, OR on the very first call so the user sees
+        // something immediately.
         let frame_warmup = self.frame_count < 2;
-        let should_render = is_servo_resize
-            || is_buffer_resize
+        let should_render = is_resized
             || self.delegate.take_frame_ready()
             || self.webview.clone().animating()
             || frame_warmup;
@@ -228,15 +212,23 @@ impl ServoRenderer {
 
         if let Some(image) = self.rendering_context.read_to_image(rect) {
             let raw = image.as_raw();
-            if raw.len() == buffer.len() {
-                buffer.copy_from_slice(raw);
-            } else {
-                let copy_len = raw.len().min(buffer.len());
-                buffer[..copy_len].copy_from_slice(&raw[..copy_len]);
+            // Paint into the top-left (width × height) sub-region of the
+            // fixed-size shared buffer. The SHM is allocated ONCE at boot by
+            // Main at MAX_FRAME_W * MAX_FRAME_H, so it is always large enough
+            // — we never recreate it on resize.
+            let row_bytes = (width as usize) * 4;
+            let rows = raw.len() / row_bytes;
+            if rows > 0 {
+                for row in 0..rows {
+                    let src_off = row * row_bytes;
+                    let dst_off = row * row_bytes; // SHM stride within painted region == row_bytes
+                    if dst_off + row_bytes <= buffer.len() {
+                        buffer[dst_off..dst_off + row_bytes]
+                            .copy_from_slice(&raw[src_off..src_off + row_bytes]);
+                    }
+                }
             }
-            self.last_painted_size = PhysicalSize::new(width, height);
         } else {
-            // Surface this so future silent-failure cases are diagnosable.
             eprintln!(
                 "[ServoRenderer] read_to_image returned None for rect {:?} (size {}x{})",
                 rect, width, height
@@ -253,7 +245,7 @@ use ferrum_ipc_protocol::messages::{
     KeyboardEventPayload, MessageHeader, MessageType, MouseEventPayload, ResizeRendererPayload,
     ScrollEventPayload,
 };
-use ferrum_shm::{FerrumShm, ShmChannel, ShmSegmentType};
+use ferrum_shm::{ShmChannel, ShmSegmentType};
 use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
 
 pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -278,7 +270,6 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
 
     let mut renderer: Option<ServoRenderer> = None;
     let mut shm: Option<ShmChannel> = None;
-    let mut shm_os_id: Option<String> = None;
     let mut width: u32 = 800;
     let mut height: u32 = 600;
     let mut frame_id: u64 = 0;
@@ -319,7 +310,6 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                                 ) {
                                     Ok(s) => {
                                         shm = Some(s);
-                                        shm_os_id = Some(init.shm_info.os_id.clone());
                                     }
                                     Err(e) => eprintln!(
                                         "[Renderer Node] Failed to create ShmChannel: {:?}",
@@ -351,32 +341,12 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                                 if let Some(r) = renderer.as_mut() {
                                     r.resize(width, height);
                                 }
-                                // Recreate the SHM segment at the new size so the
-                                // Main-side softbuffer blit reads the correct byte
-                                // count. We unlink the prior segment first because
-                                // shm_open with an existing id fails on POSIX.
-                                if let Some(ref os_id) = shm_os_id.clone() {
-                                    let new_size = (width as usize) * (height as usize) * 4;
-                                    let _ = FerrumShm::unlink_os_id(os_id);
-                                    // Drop our own stale mapping before recreating so
-                                    // the size does not collide with the old buffer.
-                                    drop(shm.take());
-                                    match ShmChannel::create(
-                                        os_id,
-                                        ShmSegmentType::FrameBuffer {
-                                            width,
-                                            height,
-                                            stride: width * 4,
-                                        },
-                                        new_size,
-                                    ) {
-                                        Ok(s) => shm = Some(s),
-                                        Err(e) => eprintln!(
-                                            "[Renderer Node] Failed to recreate ShmChannel on resize: {:?}",
-                                            e
-                                        ),
-                                    }
-                                }
+                                // SHM is allocated ONCE at boot at MAX size by
+                                // Main; we never recreate it on resize. The
+                                // renderer simply paints the next frame into
+                                // the resized Servo framebuffer, into the
+                                // top-left (width × height) sub-region of the
+                                // fixed SHM. Main blits the visible sub-region.
                             }
                         }
                         MessageType::MouseEvent => {
