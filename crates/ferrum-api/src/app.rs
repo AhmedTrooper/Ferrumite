@@ -597,6 +597,7 @@ impl App {
             soft_contexts: HashMap::new(),
             soft_surfaces: HashMap::new(),
             shm_readers: HashMap::new(),
+            shm_paint_size: HashMap::new(),
         };
 
         event_loop
@@ -631,6 +632,13 @@ struct AppRunner {
     /// segment, and racing the attach is the most common cause of a stuck
     /// black window.
     shm_readers: HashMap<winit::window::WindowId, ShmChannel>,
+    /// Last-known physical pixel size (width, height) that the renderer
+    /// received via `ResizeRenderer`. Used by `RedrawRequested` so the
+    /// softbuffer blit reads exactly the rows the renderer painted, instead
+    /// of racing `window.inner_size()` against the renderer's SHM recreate.
+    /// Falls back to `window.inner_size()` for windows that haven't been
+    /// resized yet.
+    shm_paint_size: HashMap<winit::window::WindowId, (u32, u32)>,
 }
 
 /// Shared boot/create logic used by both `resumed()` and the `SpawnWindow`
@@ -705,6 +713,9 @@ fn setup_window_for_helper_render(
     let physical = window_arc.inner_size();
     let width = physical.width.max(1);
     let height = physical.height.max(1);
+    // Record the paint size up-front so RedrawRequested can match it before
+    // any explicit Resized event fires.
+    runner.shm_paint_size.insert(window_id, (width, height));
 
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let raw_handle = window_arc.window_handle().ok().map(|h| h.as_raw());
@@ -942,6 +953,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                     self.soft_contexts.remove(&id);
                     self.soft_surfaces.remove(&id);
                     self.shm_readers.remove(&id);
+                    self.shm_paint_size.remove(&id);
 
                     if self.window.as_ref().map(|w| w.id()) == Some(id) {
                         self.window = None;
@@ -973,71 +985,81 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
             WindowEvent::RedrawRequested => {
                 if let Some(surface) = self.soft_surfaces.get_mut(&window_id) {
                     if let Some(window) = self.registry.get_by_id(&window_id) {
-                        let size = window.inner_size();
-                        if size.width > 0 && size.height > 0 {
-                            let nz_w = match std::num::NonZeroU32::new(size.width) {
-                                Some(nz) => nz,
-                                None => return,
-                            };
-                            let nz_h = match std::num::NonZeroU32::new(size.height) {
-                                Some(nz) => nz,
-                                None => return,
-                            };
-                            if let Err(e) = surface.resize(nz_w, nz_h) {
-                                eprintln!("[App] softbuffer resize error: {:?}", e);
-                                return;
-                            }
-                            if let Ok(mut buffer) = surface.buffer_mut() {
-                                // Retry SHM attach on every frame if not yet cached.
-                                // The renderer process may not have created the
-                                // segment the first time we ask.
-                                if !self.shm_readers.contains_key(&window_id) {
-                                    let os_id = format!("ferrum_frame_{:?}", window_id);
-                                    let segment_type = ShmSegmentType::FrameBuffer {
-                                        width: size.width,
-                                        height: size.height,
-                                        stride: size.width * 4,
-                                    };
-                                    match ShmChannel::attach(&os_id, segment_type) {
-                                        Ok(shm) => {
-                                            self.shm_readers.insert(window_id, shm);
-                                        }
-                                        Err(e) => {
-                                            // The renderer may not have created
-                                            // the segment yet (race). Quiet
-                                            // retries keep the UI responsive;
-                                            // we surface errors only when a
-                                            // mismatch occurs on a successful
-                                            // attach.
-                                            let _ = e;
-                                        }
+                        // Use the size we asked the renderer to paint at, NOT
+                        // window.inner_size() — they can briefly diverge while
+                        // the renderer is recreating SHM on fullscreen toggle.
+                        // Falling back to inner_size keeps the boot path
+                        // covered when no resize has happened yet.
+                        let (paint_w, paint_h) = self
+                            .shm_paint_size
+                            .get(&window_id)
+                            .copied()
+                            .unwrap_or_else(|| {
+                                let s = window.inner_size();
+                                (s.width, s.height)
+                            });
+                        if paint_w == 0 || paint_h == 0 {
+                            return;
+                        }
+                        let size = winit::dpi::PhysicalSize::new(paint_w, paint_h);
+                        let nz_w = match std::num::NonZeroU32::new(size.width) {
+                            Some(nz) => nz,
+                            None => return,
+                        };
+                        let nz_h = match std::num::NonZeroU32::new(size.height) {
+                            Some(nz) => nz,
+                            None => return,
+                        };
+                        if let Err(e) = surface.resize(nz_w, nz_h) {
+                            eprintln!("[App] softbuffer resize error: {:?}", e);
+                            return;
+                        }
+                        if let Ok(mut buffer) = surface.buffer_mut() {
+                            // Retry SHM attach on every frame if not yet cached.
+                            // The renderer process may not have created the
+                            // segment the first time we ask.
+                            if !self.shm_readers.contains_key(&window_id) {
+                                let os_id = format!("ferrum_frame_{:?}", window_id);
+                                let segment_type = ShmSegmentType::FrameBuffer {
+                                    width: size.width,
+                                    height: size.height,
+                                    stride: size.width * 4,
+                                };
+                                match ShmChannel::attach(&os_id, segment_type) {
+                                    Ok(shm) => {
+                                        self.shm_readers.insert(window_id, shm);
+                                    }
+                                    Err(_e) => {
+                                        // The renderer may not have created
+                                        // the segment yet (race). Quiet
+                                        // retries keep the UI responsive.
                                     }
                                 }
+                            }
 
-                                if let Some(shm) = self.shm_readers.get(&window_id) {
-                                    let slice = shm.segment.as_slice();
-                                    // Servo writes RGBA bytes into the SHM.
-                                    // softbuffer expects 0RGB on little-endian.
-                                    let expected_bytes = (size.width * size.height * 4) as usize;
-                                    if slice.len() >= expected_bytes {
-                                        for (i, pixel) in buffer.iter_mut().enumerate() {
-                                            let src_idx = i * 4;
-                                            let r = slice[src_idx] as u32;
-                                            let g = slice[src_idx + 1] as u32;
-                                            let b = slice[src_idx + 2] as u32;
-                                            *pixel = (r << 16) | (g << 8) | b;
-                                        }
-                                    } else {
-                                        eprintln!(
-                                            "[App] SHM copy skipped: slice.len()={} < expected={} (os_id='ferrum_frame_{:?}')",
-                                            slice.len(),
-                                            expected_bytes,
-                                            window_id
-                                        );
+                            if let Some(shm) = self.shm_readers.get(&window_id) {
+                                let slice = shm.segment.as_slice();
+                                // Servo writes RGBA bytes into the SHM.
+                                // softbuffer expects 0RGB on little-endian.
+                                let expected_bytes = (size.width * size.height * 4) as usize;
+                                if slice.len() >= expected_bytes {
+                                    for (i, pixel) in buffer.iter_mut().enumerate() {
+                                        let src_idx = i * 4;
+                                        let r = slice[src_idx] as u32;
+                                        let g = slice[src_idx + 1] as u32;
+                                        let b = slice[src_idx + 2] as u32;
+                                        *pixel = (r << 16) | (g << 8) | b;
                                     }
+                                } else {
+                                    eprintln!(
+                                        "[App] SHM copy skipped: slice.len()={} < expected={} (os_id='ferrum_frame_{:?}')",
+                                        slice.len(),
+                                        expected_bytes,
+                                        window_id
+                                    );
                                 }
-                                let _ = buffer.present();
                             }
+                            let _ = buffer.present();
                         }
                     }
                 }
@@ -1047,6 +1069,15 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 // re-attach against whatever segment the renderer has
                 // recreated at the new size.
                 self.shm_readers.remove(&window_id);
+                // Track the size we're asking the renderer to paint at. The
+                // renderer is told the same width/height via
+                // `dispatch_resize_event` below; if it agrees, the SHM we
+                // re-attach to will have matching dimensions and the softbuffer
+                // blit will read a complete frame instead of a half-painted
+                // SHM (which used to produce split-half-black artifacts on
+                // fullscreen toggle).
+                self.shm_paint_size
+                    .insert(window_id, (physical_size.width, physical_size.height));
                 if let Some(window) = self.registry.get_by_id(&window_id) {
                     window.request_redraw();
                 }
@@ -1207,6 +1238,7 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
                 self.soft_contexts.remove(&window_id);
                 self.soft_surfaces.remove(&window_id);
                 self.shm_readers.remove(&window_id);
+                self.shm_paint_size.remove(&window_id);
 
                 if self.window.as_ref().map(|w| w.id()) == Some(window_id) {
                     self.window = None;
