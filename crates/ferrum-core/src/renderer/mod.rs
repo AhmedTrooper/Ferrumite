@@ -455,45 +455,97 @@ pub fn run_renderer_process(bootstrap_token: &str) -> Result<(), Box<dyn std::er
                         // index.html this works.
                         MessageType::EmitEvent => {
                             if let Some(r) = renderer.as_ref() {
-                                let body_str =
-                                    match serde_json::from_slice::<serde_json::Value>(payload) {
+                                // Detect binary vs JSON framing. Binary
+                                // packets from `emit_binary_event` are
+                                // `[name_len: u32 BE][name bytes][body bytes]`.
+                                // JSON packets from `emit_event` are a
+                                // single `{"event":"...","data":...}`
+                                // serde-encoded object. We disambiguate
+                                // by checking that the first 4 bytes parse
+                                // as a name length that fits the remaining
+                                // payload AND the name bytes are
+                                // printable ASCII (the JSON sender never
+                                // produces a length-prefixed frame).
+                                let parsed_binary = {
+                                    if payload.len() >= 4 {
+                                        let name_len = u32::from_be_bytes([
+                                            payload[0], payload[1], payload[2], payload[3],
+                                        ])
+                                            as usize;
+                                        let name_end = 4usize.saturating_add(name_len);
+                                        if name_end <= payload.len() {
+                                            let name_bytes = &payload[4..name_end];
+                                            if !name_bytes.is_empty()
+                                                && name_bytes.iter().all(|&b| {
+                                                    b.is_ascii_graphic() || b == b'_' || b == b'-'
+                                                })
+                                            {
+                                                Some((name_bytes, name_end))
+                                            } else {
+                                                None
+                                            }
+                                        } else {
+                                            None
+                                        }
+                                    } else {
+                                        None
+                                    }
+                                };
+
+                                if let Some((name_bytes, name_end)) = parsed_binary {
+                                    // Binary path: decode the name + body
+                                    // and emit a `ferrum-binary-event` with
+                                    // the body bytes as a JS `ArrayBuffer`.
+                                    let name_str = String::from_utf8_lossy(name_bytes).to_string();
+                                    let body_bytes = &payload[name_end..];
+                                    // Escape name for safe JS string
+                                    // interpolation inside a single-quoted
+                                    // template literal.
+                                    let name_escaped =
+                                        name_str.replace('\\', "\\\\").replace('\'', "\\'");
+                                    let hex: String =
+                                        body_bytes.iter().map(|b| format!("{:02x}", b)).collect();
+                                    let script = format!(
+                                        "window.dispatchEvent(new CustomEvent('ferrum-binary-event', {{ \
+                                            detail: {{ event: '{name}', data: (function() {{ \
+                                                const hex = '{hex}'; \
+                                                const len = hex.length / 2; \
+                                                const bytes = new Uint8Array(len); \
+                                                for (let i = 0; i < len; i++) {{ \
+                                                    bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16); \
+                                                }} \
+                                                return bytes.buffer; \
+                                            }})() \
+                                            }} \
+                                        }}));",
+                                        name = name_escaped,
+                                        hex = hex
+                                    );
+                                    let _ = r.webview.evaluate_javascript(&script, |_| ());
+                                } else {
+                                    // JSON path: dispatch `ferrum-event`
+                                    // with the whole payload as `detail`.
+                                    let body_str = match serde_json::from_slice::<serde_json::Value>(
+                                        payload,
+                                    ) {
                                         Ok(v) => serde_json::to_string(&v)
                                             .unwrap_or_else(|_| "null".to_string()),
                                         Err(_) => "null".to_string(),
                                     };
-                                // The body is `{"event":"...","data":...}`
-                                // — escape the event name for safe JS
-                                // template interpolation. We use a
-                                // two-step escape: backslashes first,
-                                // then double quotes.
-                                let event_name =
-                                    serde_json::from_slice::<serde_json::Value>(payload)
-                                        .ok()
-                                        .and_then(|v| {
-                                            v.get("event")
-                                                .and_then(|e| e.as_str())
-                                                .map(|s| s.to_string())
-                                        })
-                                        .unwrap_or_default();
-                                let event_name_escaped =
-                                    event_name.replace('\\', "\\\\").replace('\'', "\\'");
-                                let script = format!(
-                                    "window.dispatchEvent(new CustomEvent('ferrum-event', \
-                                     {{ detail: {body} }}));",
-                                    body = body_str
-                                );
-                                let _ = r.webview.evaluate_javascript(&script, |_| ());
-                                // Suppress unused warning when there
-                                // is no event-name field; the body
-                                // dispatch above is the contract.
-                                let _ = event_name_escaped;
-                            }
-                            // Drain any pre-existing JS queue too so
-                            // the legacy `push_js_script` path still
-                            // emits.
-                            while let Some(script) = crate::ipc::pop_js_script() {
-                                if let Some(r) = renderer.as_ref() {
+                                    let script = format!(
+                                        "window.dispatchEvent(new CustomEvent('ferrum-event', \
+                                         {{ detail: {body} }}));",
+                                        body = body_str
+                                    );
                                     let _ = r.webview.evaluate_javascript(&script, |_| ());
+                                }
+
+                                // Drain legacy JS script queue for
+                                // any pre-existing `push_js_script` calls.
+                                while let Some(script) = crate::ipc::pop_js_script() {
+                                    if let Some(r2) = renderer.as_ref() {
+                                        let _ = r2.webview.evaluate_javascript(&script, |_| ());
+                                    }
                                 }
                             }
                         }
