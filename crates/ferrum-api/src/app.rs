@@ -1038,21 +1038,29 @@ impl ApplicationHandler<FerrumAppEvent> for AppRunner {
 
                             if let Some(shm) = self.shm_readers.get(&window_id) {
                                 let slice = shm.segment.as_slice();
-                                // The renderer painted into the top-left
-                                // (paint_w × paint_h) sub-region of the SHM;
-                                // the SHM stride is MAX_FRAME_W * 4 bytes
-                                // per row, independent of the visible window
-                                // size. We copy row-by-row from the SHM into
-                                // the softbuffer which is contiguous at
-                                // visible_w pixels per row.
+                                // The renderer paints row-contiguous into the
+                                // SHM at the current paint size's stride
+                                // (paint_w * 4 bytes per row). The first
+                                // (paint_w * paint_h * 4) bytes of the SHM
+                                // are valid RGBA pixels; everything past that
+                                // is uninitialized and must not be read.
+                                // Main copies visible_w pixels per row from
+                                // the SHM into the softbuffer, which is also
+                                // row-contiguous at visible_w.
                                 let (paint_w, paint_h) = self
                                     .shm_paint_size
                                     .get(&window_id)
                                     .copied()
                                     .unwrap_or((MAX_FRAME_W, MAX_FRAME_H));
-                                let copy_w = visible_w.min(paint_w).min(MAX_FRAME_W);
-                                let copy_h = visible_h.min(paint_h).min(MAX_FRAME_H);
-                                let src_stride = (MAX_FRAME_W * 4) as usize;
+                                let copy_w = visible_w.min(paint_w);
+                                let copy_h = visible_h.min(paint_h);
+                                // The SHM rows are exactly paint_w * 4 bytes
+                                // wide — NOT MAX_FRAME_W * 4. Reading at MAX
+                                // stride would pull unpainted (zero) bytes
+                                // into the right edge of every row, which
+                                // produced the "bottom 20% black" and
+                                // "italic" artifacts the user observed.
+                                let src_stride = (paint_w * 4) as usize;
                                 let needed = src_stride * (copy_h as usize);
                                 if slice.len() >= needed {
                                     for row in 0..copy_h as usize {
