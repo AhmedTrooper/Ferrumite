@@ -199,17 +199,19 @@ impl ServoRenderer {
             self.resize(width, height);
         }
 
-        // Always repaint every iteration of the renderer loop. The renderer
-        // process is a dedicated offscreen render worker; gating on
-        // `frame_ready` or `animating()` causes us to miss frames entirely
-        // when Servo's internal scene has settled (e.g. after a resize storm
-        // ends and the user is staring at a static page). Always repainting
-        // is cheap on SoftwareRenderingContext and guarantees the SHM always
-        // has fresh pixels for Main to blit, regardless of internal signals.
-        // Drain pending flags so they don't accumulate if we ever return to
-        // event-driven rendering.
-        let _ = self.delegate.take_frame_ready();
-        let _ = self.webview.clone().animating();
+        // Paint only when Servo signals a new frame is ready, when something
+        // is animating, when the WebView was just resized, or on the first two
+        // calls (warmup so the user always sees something immediately). This
+        // matches the Servo-idiomatic pattern in `examples/winit_minimal.rs`
+        // and avoids burning CPU re-rendering a settled scene.
+        let frame_warmup = self.frame_count < 2;
+        let should_render = is_resized
+            || self.delegate.take_frame_ready()
+            || self.webview.clone().animating()
+            || frame_warmup;
+        if !should_render {
+            return false;
+        }
         self.frame_count = self.frame_count.saturating_add(1);
 
         // The SoftwareRenderingContext must be current on this thread before
@@ -473,6 +475,12 @@ impl FrameDelegate {
     }
 }
 
+// The renderer-side FrameDelegate is a plain flag — we don't need IPC
+// round-trips just to tell Main "I have a new frame"; the renderer's loop
+// emits `GpuCompositeFrame` to Main after every successful paint, and
+// Main's `Wake` handler already calls `request_redraw()` on every window.
+// So the existing wake-based Main loop drives the blit. The flag here is
+// only consulted by the renderer's own repaint gate below.
 impl WebViewDelegate for FrameDelegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
         self.frame_ready.store(true, Ordering::Release);
