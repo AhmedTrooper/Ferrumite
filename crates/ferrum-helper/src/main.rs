@@ -38,6 +38,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "gpu" => SandboxProfile::Gpu,
         "plugin-broker" => SandboxProfile::PluginBroker,
         "plugin-worker" => SandboxProfile::PluginWorker,
+        "app" => SandboxProfile::Renderer, // app process is renderer-grade
         _ => {
             eprintln!("Error: Unknown process type: {}", process_type);
             std::process::exit(1);
@@ -66,6 +67,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &wasm_path,
             )
         }
+        "app" => ferrum_core::app_process::run_app_process(&bootstrap_channel_name),
         _ => unreachable!(),
     };
 

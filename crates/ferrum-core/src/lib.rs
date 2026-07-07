@@ -1,5 +1,6 @@
 // Inside /crates/ferrum-core/src/lib.rs
 
+pub mod app_process;
 pub mod gpu;
 pub mod host;
 pub mod ipc;
