@@ -41,6 +41,13 @@ pub fn get_asset_base_url() -> String {
     }
 }
 
+/// Returns the bound TCP port of the asset server once it has started,
+/// or `None` if the server hasn't bound yet. Used by `App::run` to
+/// avoid the previous `std::thread::sleep(50ms)` race-condition smell.
+pub fn port() -> Option<u16> {
+    FERRUM_ASSET_PORT.get().copied()
+}
+
 /// Resolves a window's `html_path` config entry to a full HTTP URL.
 ///
 /// Priority:

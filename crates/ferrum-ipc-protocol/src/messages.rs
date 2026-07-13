@@ -3,11 +3,67 @@
 use ipc_channel::ipc::IpcSender;
 use serde::{Deserialize, Serialize};
 
+/// Window attributes shared across the IPC boundary so the helper process can
+/// create winit `Window`s with the exact size/title/decorations the user
+/// configured (and so JS-driven `window:create` can pass new configs over IPC).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct WindowConfig {
+    pub label: String,
+    pub title: String,
+    pub width: f64,
+    pub height: f64,
+    pub resizable: bool,
+    pub visible: bool,
+    pub decorations: bool,
+    pub transparent: bool,
+    pub fullscreen: bool,
+    #[serde(default)]
+    pub html_path: Option<String>,
+}
+
+impl Default for WindowConfig {
+    fn default() -> Self {
+        Self {
+            label: "main".to_string(),
+            title: "Ferrumite App".to_string(),
+            width: 800.0,
+            height: 600.0,
+            resizable: true,
+            visible: true,
+            decorations: true,
+            transparent: false,
+            fullscreen: false,
+            html_path: None,
+        }
+    }
+}
+
+impl WindowConfig {
+    /// Resolve the URL the WebView should load, given the asset server base URL.
+    pub fn resolved_url(&self, base: &str) -> Option<String> {
+        let html_path = self.html_path.as_deref()?;
+        let clean = html_path
+            .trim_start_matches("ui/")
+            .trim_start_matches("dist/")
+            .trim_start_matches('/');
+        Some(format!("{}/{}", base.trim_end_matches('/'), clean))
+    }
+}
+
 /// The initial handshake message sent by a child process to register its communication channel.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct HandshakeMessage {
     pub sender: IpcSender<Vec<u8>>, // Parent uses this to send to Child
     pub reply_sender: IpcSender<IpcSender<Vec<u8>>>, // Child uses this to receive Parent's sender
+    /// Optional resolved URL for the first window's WebView.
+    /// When `None`, the helper falls back to `about:blank` (legacy behaviour).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_url: Option<String>,
+    /// Optional attributes for the first window. When `None`, the helper uses
+    /// sensible defaults (`Window::default_attributes()`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_window: Option<WindowConfig>,
 }
 
 /// Unique identifier mapping a dedicated plugin instance inside the 4th process.
@@ -65,6 +121,12 @@ pub enum MessageType {
     // ── NEW: Inter-process channel passing ──
     ChannelGrant = 34,
     Shutdown = 35,
+
+    // ── Window management (Main → App helper) ──
+    WindowCommand = 36,
+    WindowCreate = 37,
+    WindowCreated = 38,
+    WindowQueryResult = 39,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -308,4 +370,39 @@ impl MessageHeader {
     pub fn is_valid(&self) -> bool {
         self.magic == Self::MAGIC && self.version == Self::CURRENT_VERSION
     }
+}
+
+// ── Window Management Payloads (Main → App helper) ──────────────────────────
+
+/// Generic window manipulation command (minimize, maximize, hide, focus,
+/// set_title, etc.) routed Main → App helper. For query commands the helper
+/// replies with `WindowQueryResultPayload`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowCommandPayload {
+    pub window_label: String,
+    pub command: String,
+    pub args: serde_json::Value,
+}
+
+/// Create a new window with the given attributes (used by both boot-time
+/// `windows[]` config and runtime `window:create` JS invoke).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowCreatePayload {
+    pub config: WindowConfig,
+}
+
+/// Reply from the helper acknowledging a successful window creation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowCreatedPayload {
+    pub label: String,
+}
+
+/// Reply from the helper for query-style window commands (`is_visible`,
+/// `is_maximized`, `is_minimized`). The caller correlates by `sequence_id`
+/// in the enclosing `MessageHeader`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowQueryResultPayload {
+    pub window_label: String,
+    pub command: String,
+    pub value: serde_json::Value,
 }

@@ -35,25 +35,11 @@ impl Default for BuildConfig {
     }
 }
 
-fn default_label() -> String {
-    "main".to_string()
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct WindowConfig {
-    #[serde(default = "default_label")]
-    pub label: String,
-    pub title: String,
-    pub width: f64,
-    pub height: f64,
-    pub resizable: bool,
-    pub visible: bool,
-    pub decorations: bool,
-    pub transparent: bool,
-    pub fullscreen: bool,
-    #[serde(default)]
-    pub html_path: Option<String>,
-}
+// `WindowConfig` is defined in `ferrum_ipc_protocol::messages` so it can
+// be serialized across the process boundary. We re-export it here for
+// backwards compatibility with anything that imports it from
+// `ferrum_core::host::config`.
+pub use ferrum_ipc_protocol::messages::WindowConfig;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(untagged)]
@@ -99,23 +85,6 @@ impl Default for AppConfig {
         Self {
             name: "Ferrumite App".to_string(),
             version: "0.1.0".to_string(),
-        }
-    }
-}
-
-impl Default for WindowConfig {
-    fn default() -> Self {
-        Self {
-            label: "main".to_string(),
-            title: "Ferrumite App".to_string(),
-            width: 800.0,
-            height: 600.0,
-            resizable: true,
-            visible: true,
-            decorations: true,
-            transparent: false,
-            fullscreen: false,
-            html_path: None,
         }
     }
 }

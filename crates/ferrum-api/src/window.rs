@@ -41,6 +41,25 @@ impl WindowBuilder {
         self.resizable = resizable;
         self
     }
+
+    /// Read-only accessors for the configured values. Used internally
+    /// by `App::run` to derive the initial `WindowConfig` sent to the
+    /// helper.
+    pub fn get_label(&self) -> &str {
+        &self.label
+    }
+    pub fn get_title(&self) -> &str {
+        &self.title
+    }
+    pub fn get_width(&self) -> f64 {
+        self.width
+    }
+    pub fn get_height(&self) -> f64 {
+        self.height
+    }
+    pub fn is_resizable(&self) -> bool {
+        self.resizable
+    }
 }
 
 impl Default for WindowBuilder {

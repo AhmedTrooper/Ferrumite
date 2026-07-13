@@ -20,6 +20,8 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
     main_bootstrap_sender.send(HandshakeMessage {
         sender: my_sender,
         reply_sender: reply_tx,
+        initial_url: None,
+        initial_window: None,
     })?;
 
     // Get the sender back from Main

@@ -47,6 +47,24 @@ impl FerrumEngineCore {
         })
     }
 
+    /// Test-only constructor that bypasses filesystem config loading
+    /// and uses the provided config directly. Used by unit tests in
+    /// downstream crates (`ferrum-api`) that need a fully-formed
+    /// `FerrumEngineCore` without writing a temporary `ferrum.config.json`.
+    pub fn bootstrap_for_test(config: crate::host::config::FerrumConfig) -> Self {
+        let router = Arc::new(FerrumIpcRouter::new());
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(
+            config.permissions.clone(),
+        ));
+        let shutdown_notifier = Arc::new(Notify::new());
+        Self {
+            router,
+            enforcer,
+            shutdown_notifier,
+            config: Arc::new(config),
+        }
+    }
+
     /// Runs the underlying asynchronous engine loop, keeping the
     /// process mesh active until an explicit termination event is
     /// triggered. Drives:

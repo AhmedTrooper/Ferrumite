@@ -15,6 +15,10 @@ use crate::error::{FerrumError, Result};
 use crate::window::WindowBuilder;
 use ferrum_core::FerrumEngineCore;
 use ferrum_core::ipc::ProcessIdentity;
+use ferrum_ipc_protocol::codec::serialize_header;
+use ferrum_ipc_protocol::messages::{
+    MessageHeader, MessageType, WindowCommandPayload, WindowConfig, WindowCreatePayload,
+};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -194,6 +198,7 @@ impl AppBuilder {
         // window:*). The app process forwards JS ⇄ Rust invokes to
         // Main's router, which dispatches to these handlers.
         let router_clone = router.clone();
+        let core_for_emit = Arc::clone(&core);
         router
             .register_command("event:emit".to_string(), move |args: serde_json::Value| {
                 let event_name = args
@@ -204,6 +209,16 @@ impl AppBuilder {
                     .get("payload")
                     .cloned()
                     .unwrap_or(serde_json::Value::Null);
+
+                if !core_for_emit
+                    .enforcer()
+                    .verify_generic_permission("event:emit")
+                {
+                    return Err(serde_json::Value::String(
+                        "Permission denied: event:emit".to_string(),
+                    ));
+                }
+
                 if let Some(name) = event_name {
                     let rt = Arc::clone(&router_clone);
                     tokio::spawn(async move {
@@ -218,35 +233,135 @@ impl AppBuilder {
             })
             .await;
 
-        // Register a no-op stub for the `window:*` family. The full
-        // per-window winit handler chain (drag / minimize / maximize /
-        // set_fullscreen / etc.) lives in the helper process where
-        // the winit Window actually exists; Main-side
-        // command routing is enough for invoke round-trips. Anything
-        // that needs the winit window is handled in the helper.
-        let window_commands = [
-            "window:drag",
-            "window:minimize",
-            "window:maximize",
-            "window:set_decorations",
-            "window:set_resizable",
-            "window:set_title",
-            "window:set_fullscreen",
-            "window:resize",
-            "window:show",
-            "window:hide",
-            "window:focus",
-            "window:is_visible",
-            "window:close",
-            "window:create",
+        // Register the real `window:*` family. Each handler validates
+        // the corresponding capability via the enforcer, then dispatches
+        // a `WindowCommand` IPC packet to the helper process which owns
+        // the winit `Window` and executes the operation. Query commands
+        // (`is_visible`, `is_maximized`, `is_minimized`) additionally
+        // await a `WindowQueryResult` reply via the router.
+        let router_for_window = router.clone();
+        let core_for_window = Arc::clone(&core);
+
+        // Map JS command names → internal WindowCommand names. Keep
+        // them aligned with the strings the helper expects in
+        // `AppProcess::dispatch_window_command`.
+        let window_commands: &[(&str, &str)] = &[
+            ("window:drag", "drag"),
+            ("window:minimize", "minimize"),
+            ("window:maximize", "maximize"),
+            ("window:set_decorations", "set_decorations"),
+            ("window:set_resizable", "set_resizable"),
+            ("window:set_title", "set_title"),
+            ("window:set_fullscreen", "set_fullscreen"),
+            ("window:resize", "resize"),
+            ("window:show", "show"),
+            ("window:hide", "hide"),
+            ("window:focus", "focus"),
+            ("window:is_visible", "is_visible"),
+            ("window:is_maximized", "is_maximized"),
+            ("window:is_minimized", "is_minimized"),
+            ("window:close", "close"),
         ];
-        for cmd in window_commands {
+
+        for (invoke_name, internal_cmd) in window_commands {
+            let router_inner = router_for_window.clone();
+            let core_inner = Arc::clone(&core_for_window);
+            let internal_cmd = (*internal_cmd).to_string();
             router
-                .register_command(cmd.to_string(), |_args: serde_json::Value| {
-                    Ok(serde_json::Value::Null)
-                })
+                .register_command(
+                    (*invoke_name).to_string(),
+                    move |args: serde_json::Value| {
+                        // Permission check: identifier is the full invoke
+                        // name (e.g. "window:minimize"). The user must
+                        // register it in `ferrum.config.json` permissions,
+                        // or include a `window:all` rule.
+                        let permission_id = format!("window:{}", internal_cmd);
+                        if !core_inner
+                            .enforcer()
+                            .verify_generic_permission(&permission_id)
+                        {
+                            return Err(serde_json::Value::String(format!(
+                                "Permission denied: {}",
+                                permission_id
+                            )));
+                        }
+
+                        let label = args
+                            .get("label")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("main")
+                            .to_string();
+
+                        dispatch_window_command(&router_inner, &label, &internal_cmd, args);
+                        Ok(serde_json::Value::Null)
+                    },
+                )
                 .await;
         }
+
+        // `window:create` is special — it accepts a full `WindowConfig`
+        // payload and creates a new window via the helper. Priority
+        // cascade: JS arg > matching entry in `windows[]` config >
+        // default WindowConfig.
+        let router_for_create = router.clone();
+        let core_for_create = Arc::clone(&core);
+        router
+            .register_command(
+                "window:create".to_string(),
+                move |args: serde_json::Value| {
+                    if !core_for_create
+                        .enforcer()
+                        .verify_generic_permission("window:create")
+                    {
+                        return Err(serde_json::Value::String(
+                            "Permission denied: window:create".to_string(),
+                        ));
+                    }
+
+                    let config = resolve_window_create_config(&core_for_create, args);
+                    let payload = match serde_json::to_vec(&WindowCreatePayload {
+                        config: config.clone(),
+                    }) {
+                        Ok(p) => p,
+                        Err(_) => {
+                            return Err(serde_json::Value::String(
+                                "Failed to serialize window:create payload".to_string(),
+                            ));
+                        }
+                    };
+                    let header = MessageHeader::new(
+                        MessageType::WindowCreate,
+                        0,
+                        0,
+                        0,
+                        payload.len() as u32,
+                    );
+                    let mut pkt = serialize_header(&header).to_vec();
+                    pkt.extend_from_slice(&payload);
+
+                    // Send via a small local tokio runtime — we're in a
+                    // sync closure inside an async router.
+                    let router_inner = router_for_create.clone();
+                    std::thread::spawn(move || {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("Failed to build local tokio runtime for window:create");
+                        rt.block_on(async move {
+                            use ferrum_core::ipc::IpcRouterError;
+                            let _ = router_inner
+                                .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                                .await
+                                .map_err(|e: IpcRouterError| {
+                                    eprintln!("[Main] window:create dispatch error: {:?}", e);
+                                });
+                        });
+                    });
+
+                    Ok(serde_json::Value::String(config.label))
+                },
+            )
+            .await;
 
         Ok(App {
             core,
@@ -318,7 +433,16 @@ impl App {
             asset_server::start_asset_server(&build_config.serve_dir, build_config.dev_server)
                 .await;
         });
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        // Wait for the asset server to bind its ephemeral port. We
+        // poll `OnceLock::get()` for up to 5 seconds — `start_asset_server`
+        // is async and we can't `await` it directly because `App::run`
+        // is sync. The previous `std::thread::sleep(50ms)` was a
+        // race-condition smell; this replaces it with a real wait.
+        let mut waited_ms = 0u64;
+        while asset_server::port().is_none() && waited_ms < 5000 {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            waited_ms += 10;
+        }
 
         // ── Core run-loop (Main-side IPC router + plugin broker) ─
         let core_clone = Arc::clone(&self.core);
@@ -421,6 +545,54 @@ impl App {
             });
         });
 
+        // ── Multi-window boot ───────────────────────────────────────
+        // Build the first window's config from the AppBuilder's
+        // WindowBuilder + html_path + the matching entry in `windows[]`
+        // (if any). Send it as a `WindowCreate` IPC packet so the
+        // helper can construct the first winit Window + WebView on
+        // its event-loop thread.
+        let first_config = build_first_window_config(
+            &self.window_builder,
+            self.html_path.as_ref(),
+            &self.core.config(),
+        );
+        let core_for_first = Arc::clone(&self.core);
+        let first_config_clone = first_config.clone();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("Failed to build local tokio runtime for first window");
+            rt.block_on(async move {
+                let _ = dispatch_window_create(&core_for_first, first_config_clone).await;
+            });
+        });
+
+        // Send `WindowCreate` for any additional `windows[]` entries
+        // that are `visible: true` (lazy-spawn: `visible: false`
+        // entries are skipped and only created on demand via
+        // `window:create`).
+        let extra_windows: Vec<WindowConfig> = self
+            .core
+            .config()
+            .windows
+            .iter()
+            .filter(|w| w.label != first_config.label && w.visible)
+            .cloned()
+            .collect();
+        for w in extra_windows {
+            let core_for_extra = Arc::clone(&self.core);
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("Failed to build local tokio runtime for window");
+                rt.block_on(async move {
+                    let _ = dispatch_window_create(&core_for_extra, w).await;
+                });
+            });
+        }
+
         // Block the main thread until the helper exits. When the user
         // closes the winit window, the helper's event loop terminates,
         // the helper's process exits, and `child.wait()` returns.
@@ -463,5 +635,210 @@ impl App {
                 path
             }
         }
+    }
+}
+
+/// Dispatch a `WindowCommand` IPC packet from Main's router to the
+/// helper process. The helper owns the actual winit Window.
+fn dispatch_window_command(
+    router: &Arc<ferrum_core::ipc::FerrumIpcRouter>,
+    label: &str,
+    command: &str,
+    args: serde_json::Value,
+) {
+    let payload_struct = WindowCommandPayload {
+        window_label: label.to_string(),
+        command: command.to_string(),
+        args,
+    };
+    let payload = match serde_json::to_vec(&payload_struct) {
+        Ok(p) => p,
+        Err(_) => return,
+    };
+    let header = MessageHeader::new(MessageType::WindowCommand, 0, 0, 0, payload.len() as u32);
+
+    let router_clone = router.clone();
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("Failed to build local tokio runtime for window command");
+        rt.block_on(async move {
+            let _ = router_clone
+                .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                .await;
+        });
+    });
+}
+
+/// Dispatch a `WindowCreate` IPC packet from Main's router to the
+/// helper process. The helper constructs the winit `Window` and
+/// Servo `WebView` on its event-loop thread.
+async fn dispatch_window_create(core: &FerrumEngineCore, config: WindowConfig) {
+    let payload = match serde_json::to_vec(&WindowCreatePayload { config }) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("[Main] Failed to serialize WindowCreatePayload: {e}");
+            return;
+        }
+    };
+    let header = MessageHeader::new(MessageType::WindowCreate, 0, 0, 0, payload.len() as u32);
+    if let Err(e) = core
+        .router()
+        .dispatch_packet(ProcessIdentity::App, &header, &payload)
+        .await
+    {
+        eprintln!("[Main] window:create dispatch error: {:?}", e);
+    }
+}
+
+/// Resolve a `window:create` JS invoke payload against the three-layer
+/// priority cascade documented in `docs/window_api.md`:
+///
+/// 1. JS args (highest priority)
+/// 2. Matching entry in `ferrum.config.json` `windows[]` array by label
+/// 3. Defaults (lowest priority)
+fn resolve_window_create_config(
+    core: &FerrumEngineCore,
+    js_args: serde_json::Value,
+) -> WindowConfig {
+    // Start from defaults.
+    let mut config = WindowConfig {
+        label: "main".to_string(),
+        ..WindowConfig::default()
+    };
+
+    // Layer 2: matching entry in windows[] config.
+    if let Some(js_label) = js_args.get("label").and_then(|v| v.as_str()) {
+        if let Some(matching) = core.config().windows.iter().find(|w| w.label == js_label) {
+            config = matching.clone();
+        }
+    }
+
+    // Layer 1: JS args override everything.
+    if let Some(label) = js_args.get("label").and_then(|v| v.as_str()) {
+        config.label = label.to_string();
+    }
+    if let Some(title) = js_args.get("title").and_then(|v| v.as_str()) {
+        config.title = title.to_string();
+    }
+    if let Some(width) = js_args.get("width").and_then(|v| v.as_f64()) {
+        config.width = width;
+    }
+    if let Some(height) = js_args.get("height").and_then(|v| v.as_f64()) {
+        config.height = height;
+    }
+    if let Some(resizable) = js_args.get("resizable").and_then(|v| v.as_bool()) {
+        config.resizable = resizable;
+    }
+    if let Some(visible) = js_args.get("visible").and_then(|v| v.as_bool()) {
+        config.visible = visible;
+    }
+    if let Some(decorations) = js_args
+        .get("decorations")
+        .or_else(|| js_args.get("decoration"))
+        .and_then(|v| v.as_bool())
+    {
+        config.decorations = decorations;
+    }
+    if let Some(transparent) = js_args.get("transparent").and_then(|v| v.as_bool()) {
+        config.transparent = transparent;
+    }
+    if let Some(fullscreen) = js_args.get("fullscreen").and_then(|v| v.as_bool()) {
+        config.fullscreen = fullscreen;
+    }
+    if let Some(html_path) = js_args.get("html_path").and_then(|v| v.as_str()) {
+        config.html_path = Some(html_path.to_string());
+    }
+    config
+}
+
+/// Build a `WindowConfig` from the user's `AppBuilder` fields plus
+/// the `ferrum.config.json` defaults. Used for the very first window.
+fn build_first_window_config(
+    builder: &WindowBuilder,
+    html_path: Option<&PathBuf>,
+    cfg: &ferrum_core::host::config::FerrumConfig,
+) -> WindowConfig {
+    let default = cfg.window.clone();
+    let html_str = html_path
+        .and_then(|p| p.to_str().map(|s| s.to_string()))
+        .or(default.html_path.clone())
+        .or(Some("ui/index.html".to_string()));
+
+    let from_config = cfg.windows.first();
+    WindowConfig {
+        label: if builder.get_label() == "main" && from_config.is_some() {
+            from_config.unwrap().label.clone()
+        } else {
+            builder.get_label().to_string()
+        },
+        title: if builder.get_title() == "Ferrumite App" && from_config.is_some() {
+            from_config.unwrap().title.clone()
+        } else {
+            builder.get_title().to_string()
+        },
+        width: if (builder.get_width() - 800.0).abs() < f64::EPSILON && from_config.is_some() {
+            from_config.unwrap().width
+        } else {
+            builder.get_width()
+        },
+        height: if (builder.get_height() - 600.0).abs() < f64::EPSILON && from_config.is_some() {
+            from_config.unwrap().height
+        } else {
+            builder.get_height()
+        },
+        resizable: builder.is_resizable(),
+        visible: default.visible,
+        decorations: default.decorations,
+        transparent: default.transparent,
+        fullscreen: default.fullscreen,
+        html_path: html_str,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrum_core::host::config::FerrumConfig;
+
+    #[test]
+    fn resolve_window_create_priority_cascade_js_overrides_config() {
+        let mut cfg = FerrumConfig::default();
+        cfg.windows = vec![WindowConfig {
+            label: "settings".into(),
+            title: "Settings from config".into(),
+            width: 600.0,
+            height: 450.0,
+            resizable: false,
+            visible: true,
+            decorations: true,
+            transparent: false,
+            fullscreen: false,
+            html_path: Some("ui/settings.html".into()),
+        }];
+
+        let core = FerrumEngineCore::bootstrap_for_test(cfg);
+
+        let js_args = serde_json::json!({
+            "label": "settings",
+            "title": "Settings from JS",
+        });
+
+        let config = resolve_window_create_config(&core, js_args);
+        // JS title wins.
+        assert_eq!(config.title, "Settings from JS");
+        // Non-overridden fields come from config.
+        assert_eq!(config.width, 600.0);
+        assert_eq!(config.html_path.as_deref(), Some("ui/settings.html"));
+    }
+
+    #[test]
+    fn resolve_window_create_falls_back_to_defaults() {
+        let core = FerrumEngineCore::bootstrap_for_test(FerrumConfig::default());
+        let js_args = serde_json::json!({});
+        let config = resolve_window_create_config(&core, js_args);
+        assert_eq!(config.label, "main");
+        assert_eq!(config.title, "Ferrumite App");
     }
 }

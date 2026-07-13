@@ -32,6 +32,8 @@ pub fn run_plugin_worker(
     broker_bootstrap_sender.send(HandshakeMessage {
         sender: my_sender,
         reply_sender: reply_tx,
+        initial_url: None,
+        initial_window: None,
     })?;
 
     // Get the sender back from Broker
