@@ -547,6 +547,10 @@ impl AppProcess {
                 .clone()
                 .unwrap_or_else(|| String::from("about:blank"))
         });
+        eprintln!(
+            "[App] create_window: label={} resolved_url={} html_path={:?}",
+            cfg.label, resolved_url, cfg.html_path
+        );
         let parsed_url = match url::Url::parse(&resolved_url) {
             Ok(u) => u,
             Err(_) => url::Url::parse("about:blank").unwrap(),
