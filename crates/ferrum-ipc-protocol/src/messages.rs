@@ -56,14 +56,6 @@ impl WindowConfig {
 pub struct HandshakeMessage {
     pub sender: IpcSender<Vec<u8>>, // Parent uses this to send to Child
     pub reply_sender: IpcSender<IpcSender<Vec<u8>>>, // Child uses this to receive Parent's sender
-    /// Optional resolved URL for the first window's WebView.
-    /// When `None`, the helper falls back to `about:blank` (legacy behaviour).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial_url: Option<String>,
-    /// Optional attributes for the first window. When `None`, the helper uses
-    /// sensible defaults (`Window::default_attributes()`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub initial_window: Option<WindowConfig>,
 }
 
 /// Unique identifier mapping a dedicated plugin instance inside the 4th process.
@@ -389,6 +381,12 @@ pub struct WindowCommandPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowCreatePayload {
     pub config: WindowConfig,
+    /// Optional fully-resolved URL (e.g. `http://127.0.0.1:54321/index.html`)
+    /// that the helper's WebView should load. When `None`, the helper falls
+    /// back to `config.html_path` (a relative path) joined with the
+    /// asset-server base, or `about:blank` if no asset server is running.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// Reply from the helper acknowledging a successful window creation.

@@ -56,10 +56,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    // 3. Apply the strict kernel-level security isolation profile BEFORE starting any system loops
-    if let Err(err) = ferrum_sandbox::apply_sandbox(profile) {
-        eprintln!("Security Sandbox Failure: {:?}", err);
-        // std::process::exit(1); // Usually fail closed, but during dev we might continue
+    // 3. Apply the strict kernel-level security isolation profile BEFORE
+    //    starting any system loops. The sandbox is defence-in-depth — if
+    //    it can't apply (e.g. unprivileged user, missing CAP_SYS_ADMIN,
+    //    restricted kernel) we still want the app to run; the central
+    //    capability enforcer in Main is the real security boundary.
+    //    Set `FERRUMITE_SKIP_SANDBOX=1` to bypass entirely during dev.
+    if std::env::var_os("FERRUMITE_SKIP_SANDBOX").is_some() {
+        eprintln!(
+            "[helper] FERRUMITE_SKIP_SANDBOX set — skipping sandbox application for {:?}",
+            profile
+        );
+    } else if let Err(err) = ferrum_sandbox::apply_sandbox(profile) {
+        eprintln!(
+            "[helper] Sandbox could not be applied for {:?} ({:?}); continuing without kernel-level isolation. \
+             Capability enforcement at the IPC layer is still active.",
+            profile, err
+        );
     }
 
     // 4. Enter the dedicated process isolation event loop execution chain

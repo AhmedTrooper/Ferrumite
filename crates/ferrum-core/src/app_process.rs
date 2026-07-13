@@ -12,9 +12,9 @@
 //! create or mutate windows.
 
 use euclid::Scale;
-use std::cell::Cell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Builder as RuntimeBuilder;
 
@@ -44,8 +44,12 @@ pub enum AppEvent {
     Wake,
     /// A `WindowCreate` request posted from the IPC thread. Must be
     /// applied on the event-loop thread because winit only allows
-    /// window creation from there.
-    CreateWindow(WindowConfig),
+    /// window creation from there. The optional `url` carries a
+    /// fully-resolved asset-server URL (e.g.
+    /// `http://127.0.0.1:54321/index.html`) — when present it's
+    /// used directly; otherwise the helper falls back to
+    /// `config.html_path` joined with the asset base or `about:blank`.
+    CreateWindow(WindowConfig, Option<String>),
 }
 
 /// Custom `EventLoopWaker` so Servo's script / layout threads can request
@@ -103,8 +107,6 @@ async fn run_app_async(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
     broker_sender.send(HandshakeMessage {
         sender: my_sender,
         reply_sender: reply_tx,
-        initial_url: None,
-        initial_window: None,
     })?;
     let main_sender: IpcSender<Vec<u8>> = reply_rx.recv()?;
     println!("[App] Handshake complete, entering winit EventLoop.");
@@ -194,8 +196,10 @@ struct WindowEntry {
     /// Whether the first paint from Servo has arrived yet. Used for
     /// the First-Frame Auto-Reveal pattern: a window created with
     /// `visible: false` is only shown once we actually have something
-    /// to render.
-    first_frame_seen: Cell<bool>,
+    /// to render. Shared with the `WindowDelegate` via `Arc` so the
+    /// delegate can flip it from Servo's callback thread and the
+    /// AppProcess can read it on the event-loop thread.
+    first_frame_seen: Arc<AtomicBool>,
 }
 
 /// A JS script queued by `WindowDelegate::resolve` for the AppProcess
@@ -203,11 +207,6 @@ struct WindowEntry {
 /// keep a stable `WebView` reference inside the delegate (Servo holds
 /// it for us and the chicken/egg ordering makes it awkward), so we
 /// defer the actual `evaluate_javascript` call to the loop owner.
-struct PendingResolve {
-    webview_label: String,
-    script: String,
-}
-
 struct AppProcess {
     shared: Rc<SharedDelegateState>,
     /// Initial URL + config for the first window. Main is expected to
@@ -215,6 +214,9 @@ struct AppProcess {
     /// If it never does (or it arrives after `resumed()`), we fall back
     /// to a default config.
     pending_first_window: Option<WindowConfig>,
+    /// Optional fully-resolved URL for the first window, populated from
+    /// the first `WindowCreate` IPC packet (set by Main to the asset
+    /// server URL for the user's `html_path`).
     pending_first_url: Option<String>,
     /// All windows currently owned by this process, keyed by label.
     windows: HashMap<String, WindowEntry>,
@@ -227,8 +229,6 @@ struct AppProcess {
     /// Shared user-content manager so every WebView gets the same
     /// `window.ferrum` shim.
     user_content_manager: Option<Rc<UserContentManager>>,
-    /// `WebView::evaluate_javascript` scripts queued by delegates.
-    pending_resolves: VecDeque<PendingResolve>,
     incoming: Arc<Mutex<Vec<Vec<u8>>>>,
     /// Cached EventLoopProxy — created before `run_app` consumes the loop.
     proxy: Option<EventLoopProxy<AppEvent>>,
@@ -249,7 +249,6 @@ impl AppProcess {
             cursor_pos: HashMap::new(),
             servo: None,
             user_content_manager: None,
-            pending_resolves: VecDeque::new(),
             incoming,
             proxy: Some(proxy),
         }
@@ -303,14 +302,16 @@ impl AppProcess {
             MessageType::WindowCreate => {
                 if let Ok(p) = serde_json::from_slice::<WindowCreatePayload>(payload) {
                     let cfg = p.config;
+                    let url = p.url;
                     if self.windows.is_empty() {
                         // No windows yet — capture as first-window bootstrap.
                         self.pending_first_window = Some(cfg);
+                        self.pending_first_url = url;
                     } else {
                         // Subsequent windows: must be created on the
                         // event-loop thread, so post via proxy.
                         if let Some(proxy) = self.proxy.as_ref() {
-                            let _ = proxy.send_event(AppEvent::CreateWindow(cfg));
+                            let _ = proxy.send_event(AppEvent::CreateWindow(cfg, url));
                         }
                     }
                 }
@@ -533,6 +534,14 @@ impl AppProcess {
             .expect("ensure_servo set ucm")
             .clone();
 
+        // URL resolution priority:
+// 1. `url` (a fully-resolved URL passed by Main, typically an asset
+//    server URL like `http://127.0.0.1:54321/index.html`).
+// 2. `cfg.html_path` if it's already a full URL (user wrote it that way).
+// 3. `cfg.html_path` treated as relative — we have no asset server
+//    context here, so we still pass it through; Servo will resolve
+//    relative to its own URL if needed.
+// 4. `about:blank` as the absolute fallback.
         let resolved_url = url.unwrap_or_else(|| {
             cfg.html_path
                 .clone()
@@ -543,7 +552,7 @@ impl AppProcess {
             Err(_) => url::Url::parse("about:blank").unwrap(),
         };
 
-        let first_frame_seen = Cell::new(false);
+        let first_frame_seen = Arc::new(AtomicBool::new(false));
         let label = cfg.label.clone();
         let delegate = WindowDelegate {
             shared: self.shared.clone(),
@@ -617,8 +626,8 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                     servo.spin_event_loop();
                 }
             }
-            AppEvent::CreateWindow(cfg) => {
-                self.create_window(event_loop, cfg, None);
+            AppEvent::CreateWindow(cfg, url) => {
+                self.create_window(event_loop, cfg, url);
             }
         }
     }
@@ -808,7 +817,7 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
 struct WindowDelegate {
     shared: Rc<SharedDelegateState>,
     window_label: String,
-    first_frame_seen: Cell<bool>,
+    first_frame_seen: Arc<AtomicBool>,
 }
 
 impl WebViewDelegate for WindowDelegate {
@@ -816,8 +825,7 @@ impl WebViewDelegate for WindowDelegate {
         // First-Frame Auto-Reveal: if the window was created with
         // `visible: false`, reveal + focus the OS window exactly once
         // when Servo first reports a paint-ready frame.
-        if !self.first_frame_seen.get() {
-            self.first_frame_seen.set(true);
+        if !self.first_frame_seen.swap(true, Ordering::AcqRel) {
             self.shared
                 .push_action(DelegateAction::RevealWindow(self.window_label.clone()));
         }

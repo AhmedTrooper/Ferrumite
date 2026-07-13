@@ -1,0 +1,55 @@
+{
+  "app": {
+    "name": "demo-app",
+    "version": "0.1.0"
+  },
+  "window": {
+    "title": "demo-app - Ferrumite View",
+    "width": 1024,
+    "height": 768,
+    "resizable": true,
+    "visible": false,
+    "decorations": false,
+    "transparent": true,
+    "fullscreen": false
+  },
+  "shortcuts": {
+    "F5": "Reload",
+    "Ctrl+R": "Reload",
+    "F11": "ToggleFullscreen",
+    "Escape": "ExitFullscreen",
+    "Ctrl+W": "Close"
+  },
+  "permissions": {
+    "rules": [
+      {
+        "identifier": "fs:read",
+        "allow": ["$APP_DATA/*"]
+      },
+      {
+        "identifier": "window:drag"
+      },
+      {
+        "identifier": "window:minimize"
+      },
+      {
+        "identifier": "window:maximize"
+      },
+      {
+        "identifier": "window:show"
+      },
+      {
+        "identifier": "window:hide"
+      },
+      {
+        "identifier": "window:focus"
+      },
+      {
+        "identifier": "window:is_visible"
+      },
+      {
+        "identifier": "window:close"
+      }
+    ]
+  }
+}

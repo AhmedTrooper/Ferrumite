@@ -319,8 +319,15 @@ impl AppBuilder {
                     }
 
                     let config = resolve_window_create_config(&core_for_create, args);
+                    // Resolve the HTML path against the asset server so
+                    // the helper has a fully-qualified URL to load.
+                    let url = config
+                        .html_path
+                        .as_deref()
+                        .map(|p| crate::asset_server::resolve_window_url(p).to_string());
                     let payload = match serde_json::to_vec(&WindowCreatePayload {
                         config: config.clone(),
+                        url: url.clone(),
                     }) {
                         Ok(p) => p,
                         Err(_) => {
@@ -462,6 +469,7 @@ impl App {
         // `WindowRenderingContext` loop on its own thread.
         let (server_name, server) = ferrum_core::ipc::FerrumIpcRouter::create_bootstrap_link()
             .map_err(|e| FerrumError::BootstrapError(format!("bootstrap link: {e:?}")))?;
+
         println!("[Main] Spawning app process via {:?}", helper_str_path);
 
         let mut child = std::process::Command::new(helper_str_path)
@@ -475,6 +483,16 @@ impl App {
                     "Failed to spawn ferrum-helper --type=app: {e}"
                 ))
             })?;
+        eprintln!("[Main] helper child spawned (pid={:?})", child.id());
+
+        // accept() is called synchronously on the main thread right
+        // after spawning the child. The helper is already running and
+        // will connect shortly; accept() blocks until the connection
+        // arrives. We deliberately do NOT use a spawned thread for
+        // accept because of a race where the helper's HandshakeMessage
+        // send completes before the thread is scheduled, causing
+        // `Io(UnexpectedEof)`.
+        let handshake_thread = server.accept();
 
         // Forward the helper's stdout/stderr to our stdout/stderr so
         // the app's logs are visible in the same stream as Main's.
@@ -503,47 +521,57 @@ impl App {
             });
         }
 
-        // Wait for the helper to connect to our bootstrap server. The
-        // helper sends a `HandshakeMessage` containing the IPC
-        // channels it will use; we accept it, register the helper as
-        // the `App` process, and let `FerrumEngineCore::run_loop`
-        // handle incoming commands / events.
-        let handshake = std::thread::Builder::new()
-            .name("app-helper-handshake".into())
-            .spawn(move || server.accept())
-            .ok()
-            .and_then(|h| h.join().ok())
-            .and_then(|r| r.ok())
-            .ok_or_else(|| FerrumError::BootstrapError("Helper handshake failed".to_string()))?;
-
-        // Hand the helper's IPC channels to the core router so its
-        // incoming command / event / response traffic is processed.
-        let (helper_rx, handshake) = handshake;
+        // accept() ran synchronously on the main thread and returned a
+        // `(IpcReceiver<HandshakeMessage>, HandshakeMessage)`. The
+        // IpcReceiver is for any *additional* HandshakeMessages the
+        // helper might send (none in our protocol), so we drop it.
+        let (_helper_rx, handshake) = handshake_thread
+            .map_err(|e| FerrumError::BootstrapError(format!("accept failed: {e:?}")))?;
         let helper_sender = handshake.sender;
         let helper_reply = handshake.reply_sender;
-        drop(helper_rx);
-        // Build the Main-side parent channel and ship it to the helper
-        // so it can talk back to us.
-        let (parent_tx, _parent_rx) = ipc_channel::ipc::channel::<Vec<u8>>()
+        // Build the Main-side parent channel and ship its sender to the
+        // helper. We KEEP the receiver side so we can drain packets the
+        // helper sends us (invoke commands, etc.) into the router's
+        // incoming queue.
+        let (parent_tx, parent_rx) = ipc_channel::ipc::channel::<Vec<u8>>()
             .map_err(|e| FerrumError::BootstrapError(format!("parent channel: {e:?}")))?;
         helper_reply
             .send(parent_tx)
             .map_err(|e| FerrumError::BootstrapError(format!("parent_tx send: {e:?}")))?;
+        let incoming_tx_for_helper = self.core.router().get_incoming_tx();
+        std::thread::spawn(move || {
+            while let Ok(packet) = parent_rx.recv() {
+                let _ = incoming_tx_for_helper.send((ProcessIdentity::App, packet));
+            }
+            eprintln!("[Main] helper→Main listener terminated");
+        });
         let core_for_register = Arc::clone(&self.core);
         // `register_node` is async; we use a small local tokio runtime
-        // to drive it from this sync context.
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("Failed to build local tokio runtime for helper handshake");
-            rt.block_on(async move {
-                let _ = core_for_register
-                    .router()
-                    .register_node(ProcessIdentity::App, helper_sender)
-                    .await;
-            });
-        });
+        // to drive it from this sync context. We synchronously wait
+        // for registration to complete before dispatching any
+        // WindowCreate / WindowCommand packets, otherwise the early
+        // dispatches race against the router's senders map and fail
+        // with `NodeNotRegistered`.
+        std::thread::Builder::new()
+            .name("app-helper-register".into())
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("Failed to build local tokio runtime for helper handshake");
+                rt.block_on(async move {
+                    let _ = core_for_register
+                        .router()
+                        .register_node(ProcessIdentity::App, helper_sender)
+                        .await;
+                });
+            })
+            .map_err(|e| {
+                FerrumError::BootstrapError(format!("spawn register thread: {e}"))
+            })?
+            .join()
+            .map_err(|_| FerrumError::BootstrapError("register thread panicked".to_string()))?;
+        eprintln!("[Main] helper registered as ProcessIdentity::App");
 
         // ── Multi-window boot ───────────────────────────────────────
         // Build the first window's config from the AppBuilder's
@@ -673,9 +701,21 @@ fn dispatch_window_command(
 
 /// Dispatch a `WindowCreate` IPC packet from Main's router to the
 /// helper process. The helper constructs the winit `Window` and
-/// Servo `WebView` on its event-loop thread.
+/// Servo `WebView` on its event-loop thread. Resolves the asset
+/// server URL from `config.html_path` if present.
 async fn dispatch_window_create(core: &FerrumEngineCore, config: WindowConfig) {
-    let payload = match serde_json::to_vec(&WindowCreatePayload { config }) {
+    // Resolve the HTML path to a fully-qualified URL against the
+    // asset server. Without this the helper falls back to about:blank
+    // (since `WindowConfig::html_path` is a relative path and the
+    // helper has no way to know the asset server's port).
+    let url = config
+        .html_path
+        .as_deref()
+        .map(|p| crate::asset_server::resolve_window_url(p).to_string());
+    let payload = match serde_json::to_vec(&WindowCreatePayload {
+        config,
+        url: url.clone(),
+    }) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("[Main] Failed to serialize WindowCreatePayload: {e}");
