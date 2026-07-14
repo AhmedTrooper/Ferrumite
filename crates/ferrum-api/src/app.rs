@@ -485,6 +485,25 @@ impl App {
             })?;
         eprintln!("[Main] helper child spawned (pid={:?})", child.id());
 
+        // Bring the helper under the framework's process registry so
+        // `app:quit` / `process:shutdown-all` can tree-terminate it
+        // alongside any user-spawned children. We do this *after*
+        // spawn because the helper uses bespoke stdio (custom
+        // stdout/stderr forwarding below) that the registry shouldn't
+        // touch.
+        let helper_pid = child.id();
+        self.core.process_registry().register_existing(
+            helper_pid,
+            helper_str_path.to_string(),
+            vec![
+                "--type=app".to_string(),
+                format!("--bootstrap-channel={}", server_name),
+            ],
+            ferrum_process_registry::ParentRef::None,
+            Some("ferrum-helper".to_string()),
+            /* kill_on_parent_exit */ true,
+        );
+
         // accept() is called synchronously on the main thread right
         // after spawning the child. The helper is already running and
         // will connect shortly; accept() blocks until the connection

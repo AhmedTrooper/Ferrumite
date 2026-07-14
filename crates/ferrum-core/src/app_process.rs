@@ -21,8 +21,8 @@ use tokio::runtime::Builder as RuntimeBuilder;
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
     CloseConfirmPayload, CommandRequest, CommandResponse, HandshakeMessage, MessageHeader,
-    MessageType, WindowCommandPayload, WindowConfig, WindowCreatePayload, WindowEventKind,
-    WindowEventPayload, WindowQueryResultPayload,
+    MessageType, ProcessEventKind, ProcessEventPayload, WindowCommandPayload, WindowConfig,
+    WindowCreatePayload, WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
 
@@ -1069,6 +1069,27 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             // Resolve is handled by WindowDelegate via the pending
             // callback map; nothing to do here.
         }
+        MessageType::ProcessEvent => {
+            // Forward Main's process-registry event to JS as a
+            // `ferrum-process-event` CustomEvent. The `kind` and `id`
+            // travel inside the JSON payload; the JS shim's
+            // onSpawned/onExited/... helpers dispatch by kind.
+            if let Ok(p) = serde_json::from_slice::<ProcessEventPayload>(payload) {
+                let detail = serde_json::json!({
+                    "kind": p.kind,
+                    "id": p.id,
+                    "pid": p.pid,
+                    "data": p.data,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-process-event', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
         _ => {}
     }
 }
@@ -1137,6 +1158,7 @@ const INJECTED_SHIM: &str = r#"(function() {
     window.__ferrum_listeners = window.__ferrum_listeners || {};
     window.__ferrum_binary_listeners = window.__ferrum_binary_listeners || {};
     window.__ferrum_window_listeners = window.__ferrum_window_listeners || {};
+    window.__ferrum_process_listeners = window.__ferrum_process_listeners || {};
     window.ferrum = {
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
@@ -1189,6 +1211,49 @@ const INJECTED_SHIM: &str = r#"(function() {
                         function(x) { return x !== cb; });
                 };
             }
+        },
+        process: {
+            spawn: function(spec) {
+                return window.ferrum.invoke('process:spawn', spec || {});
+            },
+            list: function() {
+                return window.ferrum.invoke('process:list', {});
+            },
+            get: function(id) {
+                return window.ferrum.invoke('process:get', { id: id });
+            },
+            kill: function(id, signal) {
+                return window.ferrum.invoke('process:kill', {
+                    id: id, signal: signal || 'term'
+                });
+            },
+            killTree: function(id, graceMs) {
+                return window.ferrum.invoke('process:kill-tree', {
+                    id: id, grace_ms: graceMs == null ? 5000 : graceMs
+                });
+            },
+            shutdownAll: function(graceMs) {
+                return window.ferrum.invoke('process:shutdown-all', {
+                    grace_ms: graceMs == null ? 5000 : graceMs
+                });
+            },
+            onEvent: function(name, cb) {
+                var key = String(name);
+                if (!window.__ferrum_process_listeners[key]) {
+                    window.__ferrum_process_listeners[key] = [];
+                }
+                window.__ferrum_process_listeners[key].push(cb);
+                return function() {
+                    window.__ferrum_process_listeners[key] = window.__ferrum_process_listeners[key].filter(
+                        function(x) { return x !== cb; });
+                };
+            },
+            onSpawned: function(cb) { return window.ferrum.process.onEvent('spawned', cb); },
+            onExited: function(cb)  { return window.ferrum.process.onEvent('exited', cb); },
+            onKilled: function(cb)  { return window.ferrum.process.onEvent('killed', cb); },
+            onFailed: function(cb)  { return window.ferrum.process.onEvent('failed', cb); },
+            onStdout: function(cb)  { return window.ferrum.process.onEvent('stdout', cb); },
+            onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); }
         }
     };
     window.addEventListener('ferrum-event', function(e) {
@@ -1224,6 +1289,21 @@ const INJECTED_SHIM: &str = r#"(function() {
         };
         fire(window.__ferrum_window_listeners[kind], { label: label, data: data });
         fire(window.__ferrum_window_listeners['*'], { label: label, kind: kind, data: data });
+    });
+    window.addEventListener('ferrum-process-event', function(e) {
+        var detail = e.detail || {};
+        var kind = detail.kind;
+        var id = detail.id;
+        var pid = detail.pid;
+        var data = detail.data;
+        var fire = function(list, payload) {
+            if (!list) return;
+            list.forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        };
+        fire(window.__ferrum_process_listeners[kind], { id: id, pid: pid, data: data });
+        fire(window.__ferrum_process_listeners['*'], { id: id, pid: pid, kind: kind, data: data });
     });
 })();
 "#;

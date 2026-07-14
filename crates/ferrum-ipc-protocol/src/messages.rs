@@ -133,6 +133,12 @@ pub enum MessageType {
     /// window has been destroyed. Main decides whether to keep the
     /// process alive based on a user-registered keep_alive policy.
     WindowAllClosed = 42,
+
+    // ── Process registry events (Main → JS) ──
+    /// Helper → Main → JS: lifecycle or stream event from a tracked
+    /// process. Carries `kind ∈ {spawned, exited, failed, status,
+    /// stdout, stderr}` plus the entry's `id`, `pid`, and event data.
+    ProcessEvent = 43,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -460,4 +466,39 @@ pub struct WindowEventPayload {
 pub struct CloseConfirmPayload {
     pub label: String,
     pub confirm: bool,
+}
+
+// ── Process Registry Events ───────────────────────────────────────────────
+
+/// Categorical name of a process-registry event relayed to JS via
+/// `ferrum-process-event`. Values are stable and may be subscribed to
+/// directly from JS via `ferrum.process.onSpawned` / `onExited` / etc.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProcessEventKind {
+    /// A tracked process has been spawned and a `pid` is now known.
+    Spawned,
+    /// A tracked process has exited on its own with the given code.
+    Exited,
+    /// A tracked process has been killed by an explicit registry call.
+    Killed,
+    /// A tracked process failed to spawn or supervise.
+    Failed,
+    /// A single line of stdout has been captured.
+    Stdout,
+    /// A single line of stderr has been captured.
+    Stderr,
+}
+
+/// One process-registry event. `id` is the registry's `ProcessId`
+/// (UUID, stable across pid-recycle). `pid` is the kernel pid at the
+/// time of the event. `data` carries event-specific information
+/// (exit code, line text, error message, etc.).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessEventPayload {
+    pub kind: ProcessEventKind,
+    pub id: String,
+    pub pid: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
 }

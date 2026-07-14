@@ -28,3 +28,6 @@ bincode = "1.3.3"
 
 tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
+ferrum-process-registry = { version = "0.1.0", path = "../ferrum-process-registry" }
+uuid = "1.23.5"
+async-trait = "0.1.89"

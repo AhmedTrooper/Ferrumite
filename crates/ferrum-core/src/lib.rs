@@ -24,6 +24,11 @@ pub struct FerrumEngineCore {
     enforcer: Arc<CentralizedCapabilityEnforcer>,
     shutdown_notifier: Arc<Notify>,
     config: Arc<crate::host::config::FerrumConfig>,
+    /// First-class, framework-managed process tracking. Every child
+    /// process the app spawns (binaries, shell commands, plugin
+    /// workers, helper subprocesses) flows through this registry so it
+    /// can be enumerated, signaled, and tree-terminated on app quit.
+    process_registry: Arc<ferrum_process_registry::ProcessRegistry>,
 }
 
 impl FerrumEngineCore {
@@ -38,12 +43,25 @@ impl FerrumEngineCore {
             config.permissions.clone(),
         ));
         let shutdown_notifier = Arc::new(Notify::new());
+        let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
+
+        // Register `process:*` invoke commands on the router so JS
+        // can spawn, list, get, kill, and tree-kill tracked
+        // processes.
+        register_process_commands(&router, &process_registry);
+
+        // Install a listener that relays registry events to every
+        // connected WebView via `MessageType::ProcessEvent` packets.
+        // The App process's `dispatch_packet_to_webview` handles
+        // translating these into JS `ferrum-process-event` events.
+        install_process_event_forwarder(&router, &process_registry);
 
         Ok(Self {
             router,
             enforcer,
             shutdown_notifier,
             config,
+            process_registry,
         })
     }
 
@@ -57,11 +75,15 @@ impl FerrumEngineCore {
             config.permissions.clone(),
         ));
         let shutdown_notifier = Arc::new(Notify::new());
+        let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
+        register_process_commands(&router, &process_registry);
+        install_process_event_forwarder(&router, &process_registry);
         Self {
             router,
             enforcer,
             shutdown_notifier,
             config: Arc::new(config),
+            process_registry,
         }
     }
 
@@ -226,4 +248,364 @@ impl FerrumEngineCore {
     pub fn config(&self) -> Arc<crate::host::config::FerrumConfig> {
         Arc::clone(&self.config)
     }
+
+    /// Exposes the shared process registry. Used by both Rust and JS
+    /// code to spawn / list / kill tracked processes, and used by the
+    /// shutdown path to walk every entry and tree-terminate.
+    #[inline]
+    pub fn process_registry(&self) -> Arc<ferrum_process_registry::ProcessRegistry> {
+        Arc::clone(&self.process_registry)
+    }
+}
+
+/// Register `process:spawn`, `process:list`, `process:get`,
+/// `process:kill`, `process:kill-tree`, `process:shutdown-all` invoke
+/// handlers on the router. Each handler is synchronous — it grabs
+/// the registry, performs the operation, and returns either the
+/// resulting JSON or a structured error.
+fn register_process_commands(
+    router: &Arc<FerrumIpcRouter>,
+    registry: &Arc<ferrum_process_registry::ProcessRegistry>,
+) {
+    use std::collections::HashMap;
+    use std::str::FromStr;
+
+    let r = Arc::clone(registry);
+
+    // process:spawn — args is a `SpawnSpec`-shaped JSON object.
+    let r_spawn = Arc::clone(&r);
+    let router_spawn = Arc::clone(router);
+    tokio::spawn(async move {
+        router_spawn
+            .register_command(
+                "process:spawn".to_string(),
+                move |args: serde_json::Value| {
+                    let spec: ferrum_process_registry::SpawnSpec =
+                        serde_json::from_value(args).map_err(|e| {
+                            serde_json::json!({ "err": format!("invalid spec: {e}") })
+                        })?;
+                    let registry = Arc::clone(&r_spawn);
+                    // We need to drive the spawn on a tokio runtime —
+                    // `ProcessRegistry::spawn` is sync but uses
+                    // `tokio::process::Command::spawn` internally,
+                    // which requires a runtime to be in scope. Use
+                    // a blocking closure: hand off to a worker
+                    // thread that owns its own current-thread
+                    // runtime.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .unwrap();
+                        let res = rt.block_on(async {
+                            registry.spawn(spec)
+                        });
+                        let _ = tx.send(res);
+                    });
+                    let result = rx
+                        .recv()
+                        .map_err(|_| serde_json::json!({ "err": "spawn thread died" }))?;
+                    match result {
+                        Ok((id, pid)) => Ok(serde_json::json!({
+                            "ok": { "id": id.to_string(), "pid": pid }
+                        })),
+                        Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+                    }
+                },
+            )
+            .await;
+    });
+
+    // process:list
+    let r_list = Arc::clone(&r);
+    let router_list = Arc::clone(router);
+    tokio::spawn(async move {
+        router_list
+            .register_command("process:list".to_string(), move |_args: serde_json::Value| {
+                let summaries: Vec<serde_json::Value> = r_list
+                    .list()
+                    .into_iter()
+                    .map(|s| serde_json::to_value(&s).unwrap_or(serde_json::Value::Null))
+                    .collect();
+                Ok(serde_json::json!({ "ok": summaries }))
+            })
+            .await;
+    });
+
+    // process:get
+    let r_get = Arc::clone(&r);
+    let router_get = Arc::clone(router);
+    tokio::spawn(async move {
+        router_get
+            .register_command("process:get".to_string(), move |args: serde_json::Value| {
+                let id_str = args
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| serde_json::json!({ "err": "missing id" }))?;
+                let id = uuid::Uuid::from_str(id_str)
+                    .map_err(|e| serde_json::json!({ "err": format!("bad id: {e}") }))?;
+                let id = ferrum_process_registry::ProcessId(id);
+                let entry = r_get
+                    .get(id)
+                    .ok_or_else(|| serde_json::json!({ "err": "not found" }))?;
+                Ok(serde_json::to_value(&entry).unwrap_or(serde_json::Value::Null))
+            })
+            .await;
+    });
+
+    // process:kill
+    let r_kill = Arc::clone(&r);
+    let router_kill = Arc::clone(router);
+    tokio::spawn(async move {
+        router_kill
+            .register_command("process:kill".to_string(), move |args: serde_json::Value| {
+                let (id, signal) = parse_kill_args(args)?;
+                let registry = Arc::clone(&r_kill);
+                let (tx, rx) = std::sync::mpsc::channel();
+                std::thread::spawn(move || {
+                    let res = registry.kill(id, signal);
+                    let _ = tx.send(res);
+                });
+                rx.recv()
+                    .map_err(|_| serde_json::json!({ "err": "kill thread died" }))?
+                    .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+                Ok(serde_json::json!({ "ok": true }))
+            })
+            .await;
+    });
+
+    // process:kill-tree
+    let r_kt = Arc::clone(&r);
+    let router_kt = Arc::clone(router);
+    tokio::spawn(async move {
+        router_kt
+            .register_command(
+                "process:kill-tree".to_string(),
+                move |args: serde_json::Value| {
+                    let (id, grace_ms) = parse_kill_tree_args(args)?;
+                    let registry = Arc::clone(&r_kt);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let res = registry.kill_tree(id, grace_ms);
+                        let _ = tx.send(res);
+                    });
+                    let total = rx
+                        .recv()
+                        .map_err(|_| serde_json::json!({ "err": "kill-tree thread died" }))?
+                        .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+                    Ok(serde_json::json!({ "ok": { "killed": total } }))
+                },
+            )
+            .await;
+    });
+
+    // process:shutdown-all
+    let r_sa = Arc::clone(&r);
+    let router_sa = Arc::clone(router);
+    tokio::spawn(async move {
+        router_sa
+            .register_command(
+                "process:shutdown-all".to_string(),
+                move |args: serde_json::Value| {
+                    let grace_ms = args
+                        .get("grace_ms")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(5000);
+                    let registry = Arc::clone(&r_sa);
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || {
+                        let res = registry.shutdown_all(grace_ms);
+                        let _ = tx.send(res);
+                    });
+                    rx.recv()
+                        .map_err(|_| serde_json::json!({ "err": "shutdown thread died" }))?
+                        .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+                    Ok(serde_json::json!({ "ok": true }))
+                },
+            )
+            .await;
+    });
+
+    // Avoid unused-import warning for HashMap (kept for forward
+    // compatibility with additional process commands).
+    let _ = std::marker::PhantomData::<HashMap<String, String>>;
+}
+
+fn parse_kill_args(
+    args: serde_json::Value,
+) -> Result<(ferrum_process_registry::ProcessId, ferrum_process_registry::Signal), serde_json::Value> {
+    use std::str::FromStr;
+    let id_str = args
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| serde_json::json!({ "err": "missing id" }))?;
+    let uuid = uuid::Uuid::from_str(id_str)
+        .map_err(|e| serde_json::json!({ "err": format!("bad id: {e}") }))?;
+    let signal_str = args
+        .get("signal")
+        .and_then(|v| v.as_str())
+        .unwrap_or("term");
+    let signal = match signal_str {
+        "kill" => ferrum_process_registry::Signal::Kill,
+        "term" => ferrum_process_registry::Signal::Term,
+        "int" | "interrupt" => ferrum_process_registry::Signal::Interrupt,
+        "hup" | "hangup" => ferrum_process_registry::Signal::Hangup,
+        _ => return Err(serde_json::json!({ "err": "unknown signal" })),
+    };
+    Ok((ferrum_process_registry::ProcessId(uuid), signal))
+}
+
+fn parse_kill_tree_args(
+    args: serde_json::Value,
+) -> Result<(ferrum_process_registry::ProcessId, u64), serde_json::Value> {
+    use std::str::FromStr;
+    let id_str = args
+        .get("id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| serde_json::json!({ "err": "missing id" }))?;
+    let uuid = uuid::Uuid::from_str(id_str)
+        .map_err(|e| serde_json::json!({ "err": format!("bad id: {e}") }))?;
+    let grace_ms = args
+        .get("grace_ms")
+        .and_then(|v| v.as_u64())
+        .unwrap_or(5000);
+    Ok((ferrum_process_registry::ProcessId(uuid), grace_ms))
+}
+
+/// Bridge between `ferrum_process_registry::ProcessRegistry` and the
+/// IPC mesh. Every state change becomes a `MessageType::ProcessEvent`
+/// packet routed to the App process so it can `evaluate_javascript`
+/// `ferrum-process-event` CustomEvents on every WebView.
+fn install_process_event_forwarder(
+    router: &Arc<FerrumIpcRouter>,
+    registry: &Arc<ferrum_process_registry::ProcessRegistry>,
+) {
+    use async_trait::async_trait;
+    use ferrum_ipc_protocol::codec::serialize_header;
+    use ferrum_ipc_protocol::messages::{
+        MessageHeader, MessageType, ProcessEventKind, ProcessEventPayload,
+    };
+    use ferrum_process_registry::{ProcessListener, ProcessStatus};
+
+    struct IpcForwarder {
+        router: Arc<FerrumIpcRouter>,
+    }
+
+    impl IpcForwarder {
+        fn dispatch_event(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            kind: ProcessEventKind,
+            pid: u32,
+            data: Option<serde_json::Value>,
+        ) {
+            let payload_struct = ProcessEventPayload {
+                kind,
+                id: id.to_string(),
+                pid,
+                data,
+            };
+            let payload = match serde_json::to_vec(&payload_struct) {
+                Ok(p) => p,
+                Err(_) => return,
+            };
+            let header = MessageHeader::new(
+                MessageType::ProcessEvent,
+                0,
+                0,
+                0,
+                payload.len() as u32,
+            );
+            let router = Arc::clone(&self.router);
+            tokio::spawn(async move {
+                use crate::ipc::ProcessIdentity;
+                let _ = router
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                    .await;
+            });
+        }
+    }
+
+    #[async_trait]
+    impl ProcessListener for IpcForwarder {
+        fn on_status_changed(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            status: ProcessStatus,
+        ) {
+            let (kind, pid, data) = match &status {
+                ProcessStatus::Spawning { pid } => (
+                    ProcessEventKind::Spawned,
+                    *pid,
+                    Some(serde_json::json!({ "stage": "spawning", "pid": pid })),
+                ),
+                ProcessStatus::Running { pid } => (
+                    ProcessEventKind::Spawned,
+                    *pid,
+                    Some(serde_json::json!({ "stage": "running", "pid": pid })),
+                ),
+                ProcessStatus::Exited(code) => (
+                    ProcessEventKind::Exited,
+                    0,
+                    Some(serde_json::json!({ "code": code })),
+                ),
+                ProcessStatus::Killed { signal } => (
+                    ProcessEventKind::Killed,
+                    0,
+                    Some(serde_json::json!({ "signal": signal })),
+                ),
+                ProcessStatus::Failed(msg) => (
+                    ProcessEventKind::Failed,
+                    0,
+                    Some(serde_json::json!({ "error": msg })),
+                ),
+            };
+            self.dispatch_event(id, kind, pid, data);
+        }
+
+        fn on_exited(
+            &self,
+            _id: ferrum_process_registry::ProcessId,
+            _code: Option<i32>,
+            _signal: Option<String>,
+        ) {
+            // Status transition already dispatched the event.
+        }
+        fn on_failed(
+            &self,
+            _id: ferrum_process_registry::ProcessId,
+            _message: String,
+        ) {
+            // Status transition already dispatched the event.
+        }
+        async fn on_stdout(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            line: String,
+        ) {
+            self.dispatch_event(
+                id,
+                ProcessEventKind::Stdout,
+                0,
+                Some(serde_json::json!({ "line": line })),
+            );
+        }
+        async fn on_stderr(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            line: String,
+        ) {
+            self.dispatch_event(
+                id,
+                ProcessEventKind::Stderr,
+                0,
+                Some(serde_json::json!({ "line": line })),
+            );
+        }
+    }
+
+    registry.register_listener(Arc::new(IpcForwarder {
+        router: Arc::clone(router),
+    }));
 }
