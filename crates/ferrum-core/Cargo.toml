@@ -39,3 +39,4 @@ ferrum-single-instance = { version = "0.1.0", path = "../ferrum-single-instance"
 ferrum-updater = { version = "0.1.0", path = "../ferrum-updater" }
 base64.workspace = true
 parking_lot.workspace = true
+tray-icon = "0.19"

@@ -210,9 +210,18 @@ pub enum MessageType {
     UpdateApplied = 57,
     /// Main → JS: the updater rolled back to the previous build.
     UpdateRolledBack = 58,
+    
+    // ── System Tray Events (Main → App → JS) ──
+    /// Main → App → JS: a tray icon was clicked or a tray menu item was selected.
+    TrayEvent = 59,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TrayEventPayload {
+    pub id: String,
+}
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct GpuInitPayload {

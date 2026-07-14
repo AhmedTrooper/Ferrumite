@@ -292,6 +292,8 @@ struct AppProcess {
     /// the process keeps running with zero windows — useful for system-tray /
     /// background apps. Configurable via `app:keep_alive_on_window_all_closed`.
     keep_alive_on_window_all_closed: bool,
+    /// System tray icon (if initialized).
+    tray: Option<tray_icon::TrayIcon>,
 }
 
 impl AppProcess {
@@ -310,6 +312,7 @@ impl AppProcess {
             user_content_manager: None,
             incoming,
             keep_alive_on_window_all_closed: false,
+            tray: None,
         }
     }
 
@@ -321,6 +324,27 @@ impl AppProcess {
         for packet in packets.drain(..) {
             self.handle_ipc_packet(&packet);
         }
+        
+        // Poll tray events and forward to Main
+        while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
+            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { id: event.id().0.clone() };
+            if let Ok(payload) = serde_json::to_vec(&payload_struct) {
+                let header = MessageHeader::new(MessageType::TrayEvent, 0, 0, 0, payload.len() as u32);
+                let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                pkt.extend_from_slice(&payload);
+                let _ = self.shared.main_sender.send(pkt);
+            }
+        }
+        while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
+            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { id: event.id().0.clone() };
+            if let Ok(payload) = serde_json::to_vec(&payload_struct) {
+                let header = MessageHeader::new(MessageType::TrayEvent, 0, 0, 0, payload.len() as u32);
+                let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                pkt.extend_from_slice(&payload);
+                let _ = self.shared.main_sender.send(pkt);
+            }
+        }
+
         self.drain_delegate_actions();
     }
 
@@ -712,6 +736,19 @@ impl AppProcess {
         user_content_manager.add_script(Rc::new(UserScript::from(INJECTED_SHIM.to_string())));
         self.servo = Some(Rc::new(servo));
         self.user_content_manager = Some(user_content_manager);
+
+        // Initialize system tray icon (fallback if no icon provided)
+        if self.tray.is_none() {
+            if let Ok(icon) = tray_icon::Icon::from_rgba(vec![255; 4 * 16 * 16], 16, 16) {
+                if let Ok(tray) = tray_icon::TrayIconBuilder::new()
+                    .with_icon(icon)
+                    .build()
+                {
+                    self.tray = Some(tray);
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -1914,6 +1951,22 @@ const INJECTED_SHIM: &str = r#"(function() {
             },
             share: function(id) {
                 return window.ferrum.invoke('shm:share', { id: String(id) });
+            }
+        },
+        tray: {
+            onTrayClick: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_tray_listeners) {
+                    window.__ferrum_tray_listeners = [];
+                }
+                window.__ferrum_tray_listeners.push(cb);
+                return function() {
+                    window.__ferrum_tray_listeners =
+                        window.__ferrum_tray_listeners.filter(function(x) { return x !== cb; });
+                };
+            },
+            setTooltip: function(tooltip) {
+                return window.ferrum.invoke('tray:set-tooltip', { tooltip: String(tooltip) });
             }
         },
         app: {
