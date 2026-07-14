@@ -725,6 +725,136 @@ impl App {
             });
         }
 
+        // ── Auto-updater boot ───────────────────────────────────────
+        // Two steps: (1) open the rollback registry so the per-boot
+        // liveness probe starts ticking; (2) spawn a low-priority
+        // background check that — if it finds a newer manifest and
+        // `auto_apply` is set — kicks off the staged download.
+        if let Some(upd_cfg) = self.core.config().updater.clone() {
+            // (1) Rollback registry: registers the current build as
+            // "booted, awaiting `mark_good()`". The 30-second window
+            // gives the WebView time to call
+            // `window.ferrum.app.markBootGood()` (or we mark it
+            // implicitly after a stable first frame).
+            let app_dir = self.core.updater().app_dir();
+            match ferrum_updater::RollbackRegistry::open(&app_dir, &self.core.config().app.version) {
+                (ferrum_updater::RollbackOpen::Fresh, registry) => {
+                    let _ = registry;
+                    eprintln!("[Main] rollback registry opened (fresh)");
+                }
+                (ferrum_updater::RollbackOpen::Needed { .. }, _registry) => {
+                    eprintln!("[Main] rollback registry flagged `Needed` — last build was bad; reverting");
+                    if let Err(e) = ferrum_updater::rollback::perform_rollback_blocking(&app_dir) {
+                        eprintln!("[Main] rollback failed: {e}");
+                    }
+                }
+                (ferrum_updater::RollbackOpen::Error(msg), _) => {
+                    eprintln!("[Main] rollback registry reported an error: {msg}; ignoring");
+                }
+            }
+
+            // (2) On-launch check. Best-effort: never blocks the user
+            // from interacting with the app. If a manifest is found
+            // and `auto_apply` is true, the updater runtime kicks off
+            // a download in the background.
+            if upd_cfg.check_on_launch {
+                let cfg_clone = upd_cfg.clone();
+                let current_version = self.core.config().app.version.clone();
+                let router_for_update = self.core.router();
+                let runtime_for_update = self.core.updater();
+                let registry_for_update = self.core.process_registry();
+                std::thread::Builder::new()
+                    .name("ferrum-on-launch-update".into())
+                    .spawn(move || {
+                        let rt = tokio::runtime::Builder::new_current_thread()
+                            .enable_all()
+                            .build()
+                            .expect("updater: build local runtime");
+                        rt.block_on(async move {
+                            // Build a transient proxy client for
+                            // the manifest fetch.
+                            let proxy = match ferrum_net::ProxyRegistry::new()
+                                .client(Some("updater-launch".to_string()))
+                            {
+                                Ok(p) => p,
+                                Err(e) => {
+                                    eprintln!("[updater] proxy client: {e}");
+                                    return;
+                                }
+                            };
+                            // Build a sink that just forwards events
+                            // to the App via the router.
+                            let _router_for_sink = router_for_update.clone();
+                            // The actual download progress is published
+                            // by `run_updater_download` below via its
+                            // own internal sink; here we only fetch
+                            // the manifest and surface it to JS.
+                            let _ = _router_for_sink;
+                            match ferrum_updater::check_for_update(
+                                &cfg_clone,
+                                &current_version,
+                                &proxy,
+                            ).await {
+                                Ok(Some(manifest)) => {
+                                    // Surface to JS.
+                                    ferrum_core::publish_update_available(
+                                        &router_for_update,
+                                        &manifest,
+                                    );
+                                    // Stage the download if auto-apply is configured (any
+                                    // strategy other than `Manual` means
+                                    // the framework should fetch it
+                                    // proactively; the user only
+                                    // controls the swap moment).
+                                    if !matches!(
+                                        cfg_clone.auto_apply,
+                                        ferrum_updater::ApplyStrategy::Manual
+                                    ) {
+                                        let app_dir = runtime_for_update.app_dir();
+                                        let manifest_clone = manifest.clone();
+                                        let cfg_clone2 = cfg_clone.clone();
+                                        let router_clone = router_for_update.clone();
+                                        let runtime_clone = runtime_for_update.clone();
+                                        let registry_clone = registry_for_update.clone();
+                                        std::thread::Builder::new()
+                                            .name("ferrum-on-launch-download".into())
+                                            .spawn(move || {
+                                                let rt = tokio::runtime::Builder::new_current_thread()
+                                                    .enable_all()
+                                                    .build()
+                                                    .expect("updater: build download runtime");
+                                                rt.block_on(async move {
+                                                    ferrum_core::run_updater_download(
+                                                        manifest_clone,
+                                                        cfg_clone2,
+                                                        app_dir,
+                                                        runtime_clone,
+                                                        router_clone,
+                                                        registry_clone,
+                                                        ferrum_updater::ApplyStrategy::OnQuit,
+                                                    ).await;
+                                                });
+                                            })
+                                            .ok();
+                                    }
+                                    runtime_for_update.store_manifest(
+                                        manifest,
+                                        cfg_clone.auto_apply.clone(),
+                                    );
+                                }
+                                Ok(None) => {
+                                    // No update available — nothing to do.
+                                }
+                                Err(e) => {
+                                    eprintln!("[updater] on-launch check failed: {e}");
+                                }
+                            }
+                        });
+                    })
+                    .ok();
+            }
+        }
+
         // Block the main thread until the helper exits. When the user
         // closes the winit window, the helper's event loop terminates,
         // the helper's process exits, and `child.wait()` returns.

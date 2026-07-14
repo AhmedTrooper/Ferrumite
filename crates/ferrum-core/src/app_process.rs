@@ -1257,6 +1257,93 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                 let _ = webview.evaluate_javascript(&script, |_| ());
             }
         }
+        MessageType::UpdateAvailable => {
+            // Forward the manifest from Main as a `ferrum-update-available`
+            // CustomEvent. JS subscribes via
+            // `window.ferrum.updater.onAvailable`.
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::UpdateAvailablePayload,
+            >(payload) {
+                let detail = serde_json::json!({
+                    "manifest": p.manifest,
+                    "currentSupported": p.current_supported,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-update-available', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
+        MessageType::UpdateProgress => {
+            // Streaming progress from Main → App. Dispatched as
+            // `ferrum-update-progress` so `window.ferrum.updater.onProgress`
+            // can drive a per-chunk UI.
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::UpdateProgressPayload,
+            >(payload) {
+                let detail = serde_json::json!({
+                    "phase": p.phase,
+                    "percent": p.percent,
+                    "downloaded": p.downloaded,
+                    "total": p.total,
+                    "note": p.note,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-update-progress', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
+        MessageType::UpdateApplied => {
+            // Main acknowledges the swap. JS treats this as "you can
+            // prompt the user to relaunch".
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::UpdateAppliedPayload,
+            >(payload) {
+                let detail = serde_json::json!({
+                    "version": p.new_version,
+                    "channel": "",
+                    "strategy": match p.strategy {
+                        ferrum_ipc_protocol::messages::UpdateStrategyWire::OnLaunch => "on-launch",
+                        ferrum_ipc_protocol::messages::UpdateStrategyWire::OnQuit => "on-quit",
+                        ferrum_ipc_protocol::messages::UpdateStrategyWire::Manual => "manual",
+                    },
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-update-applied', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
+        MessageType::UpdateRolledBack => {
+            // Main tells us the prior build was reinstated. JS can
+            // surface a non-blocking banner.
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::UpdateRolledBackPayload,
+            >(payload) {
+                let detail = serde_json::json!({
+                    "previousVersion": p.restored_build,
+                    "failedBuild": p.failed_build,
+                    "reason": p.reason,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-update-rolled-back', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
         _ => {}
     }
 }
@@ -1851,6 +1938,106 @@ const INJECTED_SHIM: &str = r#"(function() {
                 // caller can also re-read it at any time.
                 return (window.__ferrum_launch_args || []).slice();
             }
+        },
+        updater: {
+            // ── Auto-updater API ───────────────────────────────────
+            //
+            // `check()`           → manifest fetch + signature verify.
+            //                       Resolves `{ ok, available, manifest? }`.
+            // `download(manifest?, strategy?)`
+            //                     → start a streaming background download.
+            //                       Returns immediately with
+            //                       `{ ok, phase: "downloading" }`; the
+            //                       rest of the lifecycle arrives via
+            //                       `onProgress` / `onApplied` / `onFailed`.
+            // `applyNow(strategy?)` → acknowledge a staged update; the
+            //                       framework performs the actual
+            //                       atomic swap on next launch.
+            // `cancel()`          → stop an in-flight download.
+            //
+            // All manifest arguments are the wire payload returned by
+            // `check()` — pass it straight back without modification.
+            check: function(opts) {
+                opts = opts || {};
+                return window.ferrum.invoke('updater:check', {
+                    channel: opts.channel == null ? null : String(opts.channel)
+                });
+            },
+            download: function(manifest, strategy) {
+                var m = manifest || null;
+                var s = strategy == null ? null : String(strategy);
+                return window.ferrum.invoke('updater:download', {
+                    manifest: m,
+                    strategy: s
+                });
+            },
+            applyNow: function(strategy) {
+                var s = strategy == null ? null : String(strategy);
+                return window.ferrum.invoke('updater:apply', { strategy: s });
+            },
+            cancel: function() {
+                return window.ferrum.invoke('updater:cancel', {});
+            },
+            // Returns the local version string the framework booted
+            // with. Sourced from `FERRUMITE_VERSION` at check-time; we
+            // cache it for the lifetime of the page.
+            getCurrentVersion: function() {
+                return window.__ferrum_app_version || '0.0.0';
+            },
+            // ── Event subscriptions ─────────────────────────────────
+            onAvailable: function(cb) {
+                return window.ferrum.listen_binary
+                    ? window.ferrum.listen('updater:available', cb)
+                    : window.ferrum.listen('updater:available', cb);
+            },
+            onProgress: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_update_progress_listeners) {
+                    window.__ferrum_update_progress_listeners = [];
+                }
+                window.__ferrum_update_progress_listeners.push(cb);
+                return function() {
+                    window.__ferrum_update_progress_listeners =
+                        window.__ferrum_update_progress_listeners.filter(
+                            function(x) { return x !== cb; });
+                };
+            },
+            onApplied: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_update_applied_listeners) {
+                    window.__ferrum_update_applied_listeners = [];
+                }
+                window.__ferrum_update_applied_listeners.push(cb);
+                return function() {
+                    window.__ferrum_update_applied_listeners =
+                        window.__ferrum_update_applied_listeners.filter(
+                            function(x) { return x !== cb; });
+                };
+            },
+            onRolledBack: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_update_rollback_listeners) {
+                    window.__ferrum_update_rollback_listeners = [];
+                }
+                window.__ferrum_update_rollback_listeners.push(cb);
+                return function() {
+                    window.__ferrum_update_rollback_listeners =
+                        window.__ferrum_update_rollback_listeners.filter(
+                            function(x) { return x !== cb; });
+                };
+            },
+            onFailed: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_update_failed_listeners) {
+                    window.__ferrum_update_failed_listeners = [];
+                }
+                window.__ferrum_update_failed_listeners.push(cb);
+                return function() {
+                    window.__ferrum_update_failed_listeners =
+                        window.__ferrum_update_failed_listeners.filter(
+                            function(x) { return x !== cb; });
+                };
+            }
         }
     };
     window.__ferrum_launch_args = window.__ferrum_launch_args || [];
@@ -1992,6 +2179,83 @@ const INJECTED_SHIM: &str = r#"(function() {
         });
         if (window.__ferrum_listeners['secondary-instance']) {
             window.__ferrum_listeners['secondary-instance'].forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        }
+    });
+    window.addEventListener('ferrum-update-available', function(e) {
+        var detail = e.detail || {};
+        var payload = {
+            manifest: detail.manifest || null,
+            currentSupported: !!detail.currentSupported
+        };
+        var list = window.__ferrum_update_available_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
+        });
+        if (window.__ferrum_listeners['updater:available']) {
+            window.__ferrum_listeners['updater:available'].forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        }
+    });
+    window.addEventListener('ferrum-update-progress', function(e) {
+        var detail = e.detail || {};
+        var payload = {
+            phase: String(detail.phase || ''),
+            percent: detail.percent == null ? 0 : detail.percent,
+            downloaded: detail.downloaded == null ? 0 : detail.downloaded,
+            total: detail.total == null ? 0 : detail.total,
+            note: detail.note == null ? null : String(detail.note)
+        };
+        var list = window.__ferrum_update_progress_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
+        });
+        // Surface a generic failure hook: if the phase flips to
+        // "failed" we also fan out to onFailed listeners so callers
+        // can hook one without subscribing to both.
+        if (payload.phase === 'failed') {
+            var failed = window.__ferrum_update_failed_listeners || [];
+            failed.forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+            if (window.__ferrum_listeners['updater:failed']) {
+                window.__ferrum_listeners['updater:failed'].forEach(function(cb) {
+                    try { cb(payload); } catch(err) { console.error(err); }
+                });
+            }
+        }
+    });
+    window.addEventListener('ferrum-update-applied', function(e) {
+        var detail = e.detail || {};
+        var payload = {
+            version: String(detail.version || ''),
+            channel: String(detail.channel || ''),
+            strategy: String(detail.strategy || 'on-quit')
+        };
+        var list = window.__ferrum_update_applied_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
+        });
+        if (window.__ferrum_listeners['updater:applied']) {
+            window.__ferrum_listeners['updater:applied'].forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        }
+    });
+    window.addEventListener('ferrum-update-rolled-back', function(e) {
+        var detail = e.detail || {};
+        var payload = {
+            previousVersion: String(detail.previousVersion || ''),
+            reason: detail.reason == null ? '' : String(detail.reason)
+        };
+        var list = window.__ferrum_update_rollback_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
+        });
+        if (window.__ferrum_listeners['updater:rolled-back']) {
+            window.__ferrum_listeners['updater:rolled-back'].forEach(function(cb) {
                 try { cb(payload); } catch(err) { console.error(err); }
             });
         }

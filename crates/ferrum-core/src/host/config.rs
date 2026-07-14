@@ -87,6 +87,10 @@ pub struct FerrumConfig {
     /// + reverse-DNS-style prefix).
     #[serde(default)]
     pub bundle_id: Option<String>,
+    /// Auto-updater configuration. When `None`, no on-launch check
+    /// is performed; JS-initiated flows still work.
+    #[serde(default)]
+    pub updater: Option<ferrum_updater::UpdaterConfig>,
     #[serde(skip)]
     pub loaded_from_disk: bool,
 }
@@ -172,6 +176,7 @@ impl Default for FerrumConfig {
             permissions: PermissionsConfig::default(),
             deep_links: None,
             bundle_id: None,
+            updater: None,
             loaded_from_disk: false,
         }
     }

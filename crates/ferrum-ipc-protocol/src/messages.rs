@@ -181,6 +181,35 @@ pub enum MessageType {
     /// redirected to this primary. Payload is
     /// [`SecondaryInstancePayload`].
     SecondaryInstance = 50,
+
+    // ── Auto-updater (Main → App, App → Main) ──
+    /// JS → Main: ask the updater to fetch the manifest and report
+    /// back. `UpdateCheckRequest` carries the channel name (so JS
+    /// can override the config default on the fly). Reply is a
+    /// normal `CommandResponse` with the manifest JSON.
+    UpdateCheck = 51,
+    /// JS → Main: ask the updater to download + stage the
+    /// manifest. Reply is `CommandResponse { ok: { phase: 'staged' } }`
+    /// on success. Progress arrives as `UpdateProgress` packets.
+    UpdateDownload = 52,
+    /// JS → Main: ask the updater to swap the staged bundle into
+    /// `current/` (and arrange for restart per the strategy). Reply
+    /// is `CommandResponse`; a `MessageType::UpdateApplied` packet
+    /// follows if the swap succeeded.
+    UpdateApply = 53,
+    /// JS → Main: cancel an in-flight download.
+    UpdateCancel = 54,
+    /// Main → JS: a fresh manifest was found during on-launch check.
+    /// Payload is [`UpdateAvailablePayload`].
+    UpdateAvailable = 55,
+    /// Main → JS: progress update for an in-flight download / apply
+    /// flow. Payload is [`UpdateProgressPayload`].
+    UpdateProgress = 56,
+    /// Main → JS: the staged update has been promoted to `current/`
+    /// and the app will restart per the apply strategy.
+    UpdateApplied = 57,
+    /// Main → JS: the updater rolled back to the previous build.
+    UpdateRolledBack = 58,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -983,4 +1012,118 @@ pub struct SecondaryInstancePayload {
     pub argv: Vec<String>,
     /// ISO-8601-ish timestamp the secondary launched at.
     pub launched_at_ms: u64,
+}
+
+// ── Auto-updater wire-format payloads ─────────────────────────────
+
+/// Wire format of the manifest itself. Mirrors
+/// `ferrum_updater::UpdateManifest` exactly so the JS shim can use
+/// the same shape. Extra fields (e.g. `platforms`) are accepted but
+/// not forwarded to JS unless explicitly read.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateManifestWire {
+    pub version: String,
+    pub channel: String,
+    #[serde(default)]
+    pub min_supported: String,
+    pub signed_url: String,
+    pub signature_algo: String,
+    pub signature_b64: String,
+    pub sha256: String,
+    pub size_bytes: u64,
+    #[serde(default)]
+    pub release_notes: String,
+    #[serde(default)]
+    pub mandatory: bool,
+}
+
+/// JS → Main: ask the updater to check for an update.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCheckRequest {
+    /// `null` ⇒ use the channel from `ferrum.config.json`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub channel: Option<String>,
+    /// When `true`, force a re-fetch even if a recent response is
+    /// cached.
+    #[serde(default)]
+    pub force: bool,
+}
+
+/// Main → JS: a manifest is available. Sent once per on-launch
+/// check, and again whenever `updater:check` is invoked from JS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateAvailablePayload {
+    pub manifest: UpdateManifestWire,
+    /// Whether the running version meets the manifest's
+    /// `min_supported` floor. If `false`, the user has no choice but
+    /// to update (the manifest declared itself mandatory).
+    pub current_supported: bool,
+}
+
+/// Where the apply flow places the staged bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum UpdateStrategyWire {
+    OnLaunch,
+    OnQuit,
+    Manual,
+}
+
+/// JS → Main: ask the updater to download + stage the manifest.
+/// `strategy` overrides the config default for this single update.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateDownloadRequest {
+    pub manifest: UpdateManifestWire,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<UpdateStrategyWire>,
+}
+
+/// JS → Main: ask the updater to perform the swap (apply).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateApplyRequest {
+    /// `None` ⇒ use the strategy the manifest was downloaded with.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strategy: Option<UpdateStrategyWire>,
+}
+
+/// JS → Main: cancel an in-flight download. Idempotent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateCancelRequest;
+
+/// Payload of a `MessageType::UpdateProgress` packet. Carries the
+/// current phase, percent (0-100, integer), bytes downloaded, total
+/// bytes, and a free-form note (e.g. error reason on
+/// `phase = "failed"`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateProgressPayload {
+    /// One of: `checking`, `downloading`, `verifying`, `swapping`,
+    /// `waiting-for-restart`, `awaiting-good-boot`, `rolling-back`,
+    /// `done`, `failed`.
+    pub phase: String,
+    /// 0-100 integer; `0` when phase doesn't make sense (e.g.
+    /// `done`, `failed`).
+    pub percent: u32,
+    pub downloaded: u64,
+    pub total: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note: Option<String>,
+}
+
+/// Payload of a `MessageType::UpdateApplied` packet. The app should
+/// restart per the strategy; this is informational so JS can show
+/// a "Update installed — restart pending" toast.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateAppliedPayload {
+    pub new_version: String,
+    pub strategy: UpdateStrategyWire,
+}
+
+/// Payload of a `MessageType::UpdateRolledBack` packet. The new
+/// build was reverted to `.previous-build/`; the app is now
+/// running on the prior version again.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UpdateRolledBackPayload {
+    pub failed_build: String,
+    pub restored_build: String,
+    pub reason: String,
 }
