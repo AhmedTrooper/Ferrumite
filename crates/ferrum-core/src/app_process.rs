@@ -1465,6 +1465,9 @@ const INJECTED_SHIM: &str = r#"(function() {
             return window.ferrum.invoke('event:emit', { event: event, payload: payload });
         },
         window: {
+            create: function(config) {
+                return window.ferrum.invoke('window:create', config || {});
+            },
             close: function(label) {
                 return window.ferrum.invoke('window:close', { label: label });
             },
