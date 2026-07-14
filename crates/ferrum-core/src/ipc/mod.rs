@@ -128,13 +128,16 @@ impl FerrumIpcRouter {
         name: String,
         payload: serde_json::Value,
     ) -> Result<(), IpcRouterError> {
-        let event_data = serde_json::json!({
-            "event": name,
-            "data": payload,
-        });
+        let name_bytes = name.as_bytes();
+        let name_len = name_bytes.len() as u32;
 
-        let payload_bytes = serde_json::to_vec(&event_data)
+        let json_body = serde_json::to_vec(&payload)
             .map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
+
+        let mut payload_bytes = Vec::with_capacity(4 + name_bytes.len() + json_body.len());
+        payload_bytes.extend_from_slice(&name_len.to_be_bytes());
+        payload_bytes.extend_from_slice(name_bytes);
+        payload_bytes.extend_from_slice(&json_body);
 
         let header =
             MessageHeader::new(MessageType::EmitEvent, 0, 0, 0, payload_bytes.len() as u32);
