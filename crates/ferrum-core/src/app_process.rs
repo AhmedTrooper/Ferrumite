@@ -1081,6 +1081,19 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                         );
                         let _ = webview.evaluate_javascript(&script, |_| ());
                         return;
+                    } else {
+                        let name_str = String::from_utf8_lossy(name_bytes);
+                        let data = serde_json::from_slice::<serde_json::Value>(body)
+                            .unwrap_or(serde_json::Value::Null);
+                        let detail = serde_json::json!({ "event": name_str, "data": data });
+                        let body_str = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
+                        let script = format!(
+                            "window.dispatchEvent(new CustomEvent('ferrum-event', \
+                             {{ detail: {body} }}));",
+                            body = body_str
+                        );
+                        let _ = webview.evaluate_javascript(&script, |_| ());
+                        return;
                     }
                 }
             }
