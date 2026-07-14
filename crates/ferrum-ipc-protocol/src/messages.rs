@@ -220,7 +220,9 @@ pub enum MessageType {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrayEventPayload {
+    pub kind: String,
     pub id: String,
+    pub button: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

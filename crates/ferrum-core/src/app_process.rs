@@ -149,6 +149,8 @@ enum DelegateAction {
     RevealWindow(String),
     /// Request a redraw on the named window.
     RequestRedraw(String),
+    /// Set tooltip for tray. (window_label, js_id, tooltip)
+    TraySetTooltip(String, String, String),
 }
 
 impl SharedDelegateState {
@@ -325,23 +327,97 @@ impl AppProcess {
             self.handle_ipc_packet(&packet);
         }
         
-        // Poll tray events and forward to Main
+        // Poll tray events and dispatch to WebViews
         while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
-            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { id: event.id().0.clone() };
-            if let Ok(payload) = serde_json::to_vec(&payload_struct) {
-                let header = MessageHeader::new(MessageType::TrayEvent, 0, 0, 0, payload.len() as u32);
-                let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
-                pkt.extend_from_slice(&payload);
-                let _ = self.shared.main_sender.send(pkt);
+            let (kind, btn) = match &event {
+                tray_icon::TrayIconEvent::Click { button, .. } => {
+                    let b = match button {
+                        tray_icon::MouseButton::Left => "left",
+                        tray_icon::MouseButton::Right => "right",
+                        tray_icon::MouseButton::Middle => "middle",
+                    };
+                    ("click", Some(b.to_string()))
+                },
+                tray_icon::TrayIconEvent::DoubleClick { button, .. } => {
+                    let b = match button {
+                        tray_icon::MouseButton::Left => "left",
+                        tray_icon::MouseButton::Right => "right",
+                        tray_icon::MouseButton::Middle => "middle",
+                    };
+                    ("double-click", Some(b.to_string()))
+                },
+                tray_icon::TrayIconEvent::Enter { .. } => ("enter", None),
+                tray_icon::TrayIconEvent::Move { .. } => ("move", None),
+                tray_icon::TrayIconEvent::Leave { .. } => ("leave", None),
+                _ => ("unknown", None),
+            };
+            
+            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { 
+                kind: kind.to_string(),
+                id: event.id().0.clone(),
+                button: btn,
+            };
+            let body_str = serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
+            if self.registry.is_empty() {
+                // Forward to Main when zero windows exist (keep-alive mode).
+                if let Ok(payload_bytes) = serde_json::to_vec(&payload_struct) {
+                    let seq = self.shared.alloc_seq();
+                    let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                        ferrum_ipc_protocol::messages::MessageType::TrayEvent,
+                        seq,
+                        0,
+                        0,
+                        payload_bytes.len() as u32,
+                    );
+                    let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                    pkt.extend_from_slice(&payload_bytes);
+                    let _ = self.shared.main_sender.send(pkt);
+                }
+            } else {
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-tray-event', \
+                     {{ detail: {body} }}));",
+                    body = body_str
+                );
+                for label in self.registry.labels().cloned().collect::<Vec<_>>() {
+                    if let Some(entry) = self.registry.get(&label) {
+                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                    }
+                }
             }
         }
         while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { id: event.id().0.clone() };
-            if let Ok(payload) = serde_json::to_vec(&payload_struct) {
-                let header = MessageHeader::new(MessageType::TrayEvent, 0, 0, 0, payload.len() as u32);
-                let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
-                pkt.extend_from_slice(&payload);
-                let _ = self.shared.main_sender.send(pkt);
+            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { 
+                kind: "menu".to_string(),
+                id: event.id().0.clone(),
+                button: None,
+            };
+            let body_str = serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
+            if self.registry.is_empty() {
+                if let Ok(payload_bytes) = serde_json::to_vec(&payload_struct) {
+                    let seq = self.shared.alloc_seq();
+                    let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                        ferrum_ipc_protocol::messages::MessageType::TrayEvent,
+                        seq,
+                        0,
+                        0,
+                        payload_bytes.len() as u32,
+                    );
+                    let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                    pkt.extend_from_slice(&payload_bytes);
+                    let _ = self.shared.main_sender.send(pkt);
+                }
+            } else {
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-tray-event', \
+                     {{ detail: {body} }}));",
+                    body = body_str
+                );
+                for label in self.registry.labels().cloned().collect::<Vec<_>>() {
+                    if let Some(entry) = self.registry.get(&label) {
+                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                    }
+                }
             }
         }
 
@@ -350,7 +426,7 @@ impl AppProcess {
 
     /// Drain queued `DelegateAction`s posted by `WebViewDelegate`
     /// callbacks (e.g. First-Frame Auto-Reveal, request_redraw).
-    fn drain_delegate_actions(&self) {
+    fn drain_delegate_actions(&mut self) {
         let actions = self.shared.drain_actions();
         for action in actions {
             match action {
@@ -363,6 +439,35 @@ impl AppProcess {
                 DelegateAction::RequestRedraw(label) => {
                     if let Some(entry) = self.registry.get(&label) {
                         entry.window.request_redraw();
+                    }
+                }
+                DelegateAction::TraySetTooltip(label, js_id, tooltip) => {
+                    let (is_err, err_msg) = if let Some(tray) = self.tray.as_mut() {
+                        if let Err(e) = tray.set_tooltip(Some(tooltip)) {
+                            (true, format!("{:?}", e))
+                        } else {
+                            (false, "".to_string())
+                        }
+                    } else {
+                        (true, "tray not initialized".to_string())
+                    };
+
+                    if let Some(entry) = self.registry.get(&label) {
+                        let id_escaped = js_id.replace('\\', "\\\\").replace('\'', "\\'");
+                        let err_escaped = err_msg.replace('\\', "\\\\").replace('\'', "\\'");
+                        let script = if is_err {
+                            format!(
+                                "if (window.__ferrum_callbacks['{id}']) {{ window.__ferrum_callbacks['{id}'].reject(new Error('{err}')); delete window.__ferrum_callbacks['{id}']; }}",
+                                id = id_escaped,
+                                err = err_escaped
+                            )
+                        } else {
+                            format!(
+                                "if (window.__ferrum_callbacks['{id}']) {{ window.__ferrum_callbacks['{id}'].resolve({{ ok: true }}); delete window.__ferrum_callbacks['{id}']; }}",
+                                id = id_escaped
+                            )
+                        };
+                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
                     }
                 }
             }
@@ -565,6 +670,11 @@ impl AppProcess {
             "app_keep_alive_on_window_all_closed" => {
                 if let Some(b) = cmd.args.get("value").and_then(|v| v.as_bool()) {
                     self.keep_alive_on_window_all_closed = b;
+                    if b {
+                        self.ensure_tray();
+                    } else {
+                        self.tray = None;
+                    }
                 }
             }
             other => {
@@ -738,18 +848,40 @@ impl AppProcess {
         self.user_content_manager = Some(user_content_manager);
 
         // Initialize system tray icon (fallback if no icon provided)
-        if self.tray.is_none() {
-            if let Ok(icon) = tray_icon::Icon::from_rgba(vec![255; 4 * 16 * 16], 16, 16) {
-                if let Ok(tray) = tray_icon::TrayIconBuilder::new()
-                    .with_icon(icon)
-                    .build()
-                {
-                    self.tray = Some(tray);
-                }
-            }
+        // Initialize system tray icon (fallback if no icon provided)
+        // Opt-in: only create tray if the app wants to run in background.
+        if self.keep_alive_on_window_all_closed {
+            self.ensure_tray();
         }
 
         Ok(())
+    }
+
+    /// Try to initialize the system tray if it isn't already created.
+    fn ensure_tray(&mut self) {
+        if self.tray.is_some() {
+            return;
+        }
+        let icon_res = tray_icon::Icon::from_rgba(vec![255; 4 * 16 * 16], 16, 16);
+        if let Ok(icon) = icon_res {
+            let show_i = tray_icon::menu::MenuItem::with_id("tray-show", "Show", true, None);
+            let quit_i = tray_icon::menu::MenuItem::with_id("tray-quit", "Quit", true, None);
+            let menu = tray_icon::menu::Menu::new();
+            let _ = menu.append(&show_i);
+            let _ = menu.append(&quit_i);
+            
+            let tray_res = tray_icon::TrayIconBuilder::new()
+                .with_icon(icon)
+                .with_menu(Box::new(menu))
+                .build();
+                
+            match tray_res {
+                Ok(tray) => self.tray = Some(tray),
+                Err(e) => eprintln!("[App] tray: failed to build tray icon: {:?}", e),
+            }
+        } else {
+            eprintln!("[App] tray: failed to generate fallback icon");
+        }
     }
 
     /// Create one window (and its WebView) on the event-loop thread.
@@ -1439,6 +1571,14 @@ impl WebViewDelegate for WindowDelegate {
         let Ok(body) = serde_json::from_str::<InvokeBody>(json_str) else {
             return;
         };
+        
+        // Intercept local AppProcess commands
+        if body.cmd == "tray:set-tooltip" {
+            let tooltip = body.args.get("tooltip").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            self.shared.push_action(DelegateAction::TraySetTooltip(self.window_label.clone(), body.id.clone(), tooltip));
+            return;
+        }
+
         let seq = self.shared.alloc_seq();
         self.shared.register_pending(seq, body.id.clone());
         let req = CommandRequest {
@@ -2332,6 +2472,14 @@ const INJECTED_SHIM: &str = r#"(function() {
         if (window.__ferrum_listeners['updater:rolled-back']) {
             window.__ferrum_listeners['updater:rolled-back'].forEach(function(cb) {
                 try { cb(payload); } catch(err) { console.error(err); }
+            });
+        }
+    });
+    window.addEventListener('ferrum-tray-event', function(e) {
+        var detail = e.detail || {};
+        if (window.__ferrum_tray_listeners) {
+            window.__ferrum_tray_listeners.forEach(function(cb) {
+                try { cb(detail); } catch(err) { console.error(err); }
             });
         }
     });
