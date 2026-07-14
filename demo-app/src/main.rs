@@ -63,8 +63,14 @@ async fn main() -> ferrum_api::error::Result<()> {
         .invoke_handler("fs:write-text", {
             let fs_base = fs_base.clone();
             move |args| {
-                let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                let rel = match args.get("path").and_then(|v| v.as_str()) {
+                    Some(p) => p,
+                    None => return serde_json::json!({ "ok": false, "err": { "kind": "invalid_args", "message": "missing 'path' string" } }),
+                };
+                let content = match args.get("content").and_then(|v| v.as_str()) {
+                    Some(c) => c,
+                    None => return serde_json::json!({ "ok": false, "err": { "kind": "invalid_args", "message": "missing 'content' string" } }),
+                };
                 // Note: Native plugins currently bypass capability checks in demo-app. 
                 // Enforcer checks are applied automatically for WASM plugins in host_calls.rs.
                 match ferrum_plugin_fs::write_text_file(&fs_base, rel, content.to_string()) {
@@ -76,10 +82,20 @@ async fn main() -> ferrum_api::error::Result<()> {
         .invoke_handler("fs:write-bytes", {
             let fs_base = fs_base.clone();
             move |args| {
-                let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
-                let bytes = args.get("bytes").and_then(|v| v.as_array())
-                    .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|n| n as u8)).collect::<Vec<u8>>())
-                    .unwrap_or_default();
+                let rel = match args.get("path").and_then(|v| v.as_str()) {
+                    Some(p) => p,
+                    None => return serde_json::json!({ "ok": false, "err": { "kind": "invalid_args", "message": "missing 'path' string" } }),
+                };
+                let bytes = match args.get("bytes").and_then(|v| v.as_str()) {
+                    Some(b) => {
+                        use base64::prelude::*;
+                        match BASE64_STANDARD.decode(b) {
+                            Ok(decoded) => decoded,
+                            Err(e) => return serde_json::json!({ "ok": false, "err": { "kind": "invalid_args", "message": format!("invalid base64: {}", e) } }),
+                        }
+                    },
+                    None => return serde_json::json!({ "ok": false, "err": { "kind": "invalid_args", "message": "missing 'bytes' base64 string" } }),
+                };
                 match ferrum_plugin_fs::write_bytes(&fs_base, rel, bytes) {
                     Ok(_) => serde_json::json!({ "ok": true }),
                     Err(e) => serde_json::json!({ "ok": false, "err": e }),

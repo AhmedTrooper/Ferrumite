@@ -1890,6 +1890,7 @@ dependencies = [
 name = "demo-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "ferrum-api",
  "ferrum-plugin-api",
  "ferrum-plugin-fs",

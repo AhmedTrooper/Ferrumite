@@ -7,7 +7,7 @@
 //!   existing plugin lifecycle (the host calls `on_load` / `on_unload`
 //!   when the plugin is mounted);
 //! - a small set of pure-Rust helpers
-//!   ([`list_dir`]/[`read_text_file`]/[`stat`]) that the demo-app wires
+//!   ([`list_dir`]/[`read_text_file`]/[`write_text_file`]/[`write_bytes`]/[`stat`]) that the demo-app wires
 //!   up through `invoke_handler("fs:list-dir", …)` etc. These helpers
 //!   will move into a `ferrum-plugin-fs` WASM module once the wasmtime
 //!   host plumbing for capability-gated IO is finished, but exposing
@@ -92,12 +92,18 @@ pub fn read_text_file(base: &Path, relative: &str) -> Result<String, FsError> {
 /// Write a string to a file as UTF-8, creating or truncating it.
 pub fn write_text_file(base: &Path, relative: &str, content: String) -> Result<(), FsError> {
     let full = resolve_within(base, relative)?;
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).map_err(|e| FsError::Io(e.to_string()))?;
+    }
     fs::write(&full, content.as_bytes()).map_err(|e| FsError::Io(e.to_string()))
 }
 
 /// Write raw bytes to a file, creating or truncating it.
 pub fn write_bytes(base: &Path, relative: &str, bytes: Vec<u8>) -> Result<(), FsError> {
     let full = resolve_within(base, relative)?;
+    if let Some(parent) = full.parent() {
+        fs::create_dir_all(parent).map_err(|e| FsError::Io(e.to_string()))?;
+    }
     fs::write(&full, &bytes).map_err(|e| FsError::Io(e.to_string()))
 }
 
@@ -228,5 +234,28 @@ mod tests {
         let s = stat(dir.path(), "hello.txt").expect("stat");
         assert!(s.is_file);
         assert!(s.size > 0);
+    }
+
+    #[test]
+    fn write_text_creates_file_and_parent_dirs() {
+        let dir = fixture();
+        write_text_file(dir.path(), "new/deep/file.txt", "content".to_string()).expect("write");
+        let body = read_text_file(dir.path(), "new/deep/file.txt").expect("read");
+        assert_eq!(body, "content");
+    }
+
+    #[test]
+    fn write_bytes_overwrites_existing_file() {
+        let dir = fixture();
+        write_bytes(dir.path(), "hello.txt", vec![65, 66, 67]).expect("write");
+        let body = read_text_file(dir.path(), "hello.txt").expect("read");
+        assert_eq!(body, "ABC");
+    }
+
+    #[test]
+    fn write_rejected_on_parent_traversal() {
+        let dir = fixture();
+        let err = write_text_file(dir.path(), "../hack.txt", "evil".to_string()).unwrap_err();
+        assert!(matches!(err, FsError::PathTraversal(_)));
     }
 }
