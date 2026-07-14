@@ -20,8 +20,9 @@ use tokio::runtime::Builder as RuntimeBuilder;
 
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
-    CommandRequest, CommandResponse, HandshakeMessage, MessageHeader, MessageType,
-    WindowCommandPayload, WindowConfig, WindowCreatePayload, WindowQueryResultPayload,
+    CloseConfirmPayload, CommandRequest, CommandResponse, HandshakeMessage, MessageHeader,
+    MessageType, WindowCommandPayload, WindowConfig, WindowCreatePayload, WindowEventKind,
+    WindowEventPayload, WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
 
@@ -32,7 +33,7 @@ use servo::{
     WindowRenderingContext,
 };
 use winit::application::ApplicationHandler;
-use winit::dpi::PhysicalSize;
+use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent as WinitWindowEvent};
 use winit::event_loop::{EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -45,15 +46,12 @@ pub enum AppEvent {
     /// A `WindowCreate` request posted from the IPC thread. Must be
     /// applied on the event-loop thread because winit only allows
     /// window creation from there. The optional `url` carries a
-    /// fully-resolved asset-server URL (e.g.
-    /// `http://127.0.0.1:54321/index.html`) — when present it's
-    /// used directly; otherwise the helper falls back to
-    /// `config.html_path` joined with the asset base or `about:blank`.
+    /// fully-resolved asset-server URL.
     CreateWindow(WindowConfig, Option<String>),
 }
 
 /// Custom `EventLoopWaker` so Servo's script / layout threads can request
-/// `request_redraw()`-equivalent wake-ups from any thread.
+/// wake-ups from any thread.
 #[derive(Clone)]
 struct Waker {
     proxy: EventLoopProxy<AppEvent>,
@@ -139,11 +137,7 @@ struct SharedDelegateState {
     next_seq_id: std::sync::atomic::AtomicU32,
     pending: std::sync::Mutex<HashMap<u32, String>>,
     /// Actions queued by Servo callbacks for `AppProcess` to apply on
-    /// the next event-loop tick. We can't perform winit operations
-    /// (set_visible, request_redraw) directly from inside the delegate
-    /// because the delegate doesn't hold a `Window` handle, and Servo's
-    /// `WebViewDelegate::notify_new_frame_ready` only gives us the
-    /// `WebView`. So we post the action here and let AppProcess run it.
+    /// the next event-loop tick.
     actions: std::sync::Mutex<VecDeque<DelegateAction>>,
 }
 
@@ -187,51 +181,112 @@ impl SharedDelegateState {
     }
 }
 
-/// Per-window state held by `AppProcess`.
+/// Per-window state held by `AppProcess` (and tracked inside `WindowRegistry`).
 struct WindowEntry {
     window: Arc<Window>,
     webview: WebView,
     rendering_context: Rc<WindowRenderingContext>,
     config: WindowConfig,
     /// Whether the first paint from Servo has arrived yet. Used for
-    /// the First-Frame Auto-Reveal pattern: a window created with
-    /// `visible: false` is only shown once we actually have something
-    /// to render. Shared with the `WindowDelegate` via `Arc` so the
-    /// delegate can flip it from Servo's callback thread and the
-    /// AppProcess can read it on the event-loop thread.
+    /// the First-Frame Auto-Reveal pattern.
     first_frame_seen: Arc<AtomicBool>,
+    /// Set to `true` while a `close-requested` event has been delivered
+    /// to JS and we're awaiting JS's `window:close-confirm` reply.
+    close_in_flight: Arc<AtomicBool>,
 }
 
-/// A JS script queued by `WindowDelegate::resolve` for the AppProcess
-/// to evaluate on the WebView once the event loop drains IPC. We can't
-/// keep a stable `WebView` reference inside the delegate (Servo holds
-/// it for us and the chicken/egg ordering makes it awkward), so we
-/// defer the actual `evaluate_javascript` call to the loop owner.
+/// Tracks every OS window owned by the helper. Encapsulates the label
+/// → `WindowEntry` map plus the winit-id → label reverse map and the
+/// per-window mouse-position cache. The `close_in_flight` flag lives on
+/// each `WindowEntry`.
+struct WindowRegistry {
+    by_label: HashMap<String, WindowEntry>,
+    by_winit_id: HashMap<WindowId, String>,
+    cursor_pos: HashMap<WindowId, (f64, f64)>,
+}
+
+impl WindowRegistry {
+    fn new() -> Self {
+        Self {
+            by_label: HashMap::new(),
+            by_winit_id: HashMap::new(),
+            cursor_pos: HashMap::new(),
+        }
+    }
+
+    fn insert(&mut self, label: String, wid: WindowId, entry: WindowEntry) {
+        self.by_winit_id.insert(wid, label.clone());
+        self.cursor_pos.insert(wid, (0.0, 0.0));
+        self.by_label.insert(label, entry);
+    }
+
+    fn remove_by_label(&mut self, label: &str) -> Option<WindowEntry> {
+        let entry = self.by_label.remove(label)?;
+        if let Some(wid) = self
+            .by_winit_id
+            .iter()
+            .find(|(_, l)| l.as_str() == label)
+            .map(|(w, _)| *w)
+        {
+            self.by_winit_id.remove(&wid);
+            self.cursor_pos.remove(&wid);
+        }
+        Some(entry)
+    }
+
+    fn label_for_winit(&self, wid: WindowId) -> Option<&str> {
+        self.by_winit_id.get(&wid).map(String::as_str)
+    }
+
+    fn get(&self, label: &str) -> Option<&WindowEntry> {
+        self.by_label.get(label)
+    }
+
+    fn get_mut(&mut self, label: &str) -> Option<&mut WindowEntry> {
+        self.by_label.get_mut(label)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.by_label.is_empty()
+    }
+
+    fn labels(&self) -> impl Iterator<Item = &String> {
+        self.by_label.keys()
+    }
+
+    fn cursor_pos(&self, wid: WindowId) -> (f64, f64) {
+        self.cursor_pos
+            .get(&wid)
+            .copied()
+            .unwrap_or((0.0, 0.0))
+    }
+
+    fn set_cursor_pos(&mut self, wid: WindowId, x: f64, y: f64) {
+        self.cursor_pos.insert(wid, (x, y));
+    }
+}
+
+/// Top-level app-process state, owned by the winit `ApplicationHandler`.
 struct AppProcess {
     shared: Rc<SharedDelegateState>,
     /// Initial URL + config for the first window. Main is expected to
     /// send a `WindowCreate` packet as the first thing after handshake.
-    /// If it never does (or it arrives after `resumed()`), we fall back
-    /// to a default config.
     pending_first_window: Option<WindowConfig>,
-    /// Optional fully-resolved URL for the first window, populated from
-    /// the first `WindowCreate` IPC packet (set by Main to the asset
-    /// server URL for the user's `html_path`).
     pending_first_url: Option<String>,
-    /// All windows currently owned by this process, keyed by label.
-    windows: HashMap<String, WindowEntry>,
-    /// Winit window-id → label, so we can route events.
-    window_ids: HashMap<WindowId, String>,
-    /// Mouse position per winit window.
-    cursor_pos: HashMap<WindowId, (f64, f64)>,
-    /// One Servo instance shared across all windows.
-    servo: Option<Rc<Servo>>,
-    /// Shared user-content manager so every WebView gets the same
-    /// `window.ferrum` shim.
-    user_content_manager: Option<Rc<UserContentManager>>,
-    incoming: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// All windows currently owned by this process.
+    registry: WindowRegistry,
     /// Cached EventLoopProxy — created before `run_app` consumes the loop.
     proxy: Option<EventLoopProxy<AppEvent>>,
+    /// One Servo instance shared across all windows.
+    servo: Option<Rc<Servo>>,
+    /// Shared user-content manager so every WebView gets the same `window.ferrum` shim.
+    user_content_manager: Option<Rc<UserContentManager>>,
+    incoming: Arc<Mutex<Vec<Vec<u8>>>>,
+    /// When `true`, the last window having been destroyed will cause
+    /// `event_loop.exit()` so the helper process terminates. When `false`,
+    /// the process keeps running with zero windows — useful for system-tray /
+    /// background apps. Configurable via `app:keep_alive_on_window_all_closed`.
+    keep_alive_on_window_all_closed: bool,
 }
 
 impl AppProcess {
@@ -244,13 +299,12 @@ impl AppProcess {
             shared,
             pending_first_window: None,
             pending_first_url: None,
-            windows: HashMap::new(),
-            window_ids: HashMap::new(),
-            cursor_pos: HashMap::new(),
+            registry: WindowRegistry::new(),
+            proxy: Some(proxy),
             servo: None,
             user_content_manager: None,
             incoming,
-            proxy: Some(proxy),
+            keep_alive_on_window_all_closed: false,
         }
     }
 
@@ -272,13 +326,13 @@ impl AppProcess {
         for action in actions {
             match action {
                 DelegateAction::RevealWindow(label) => {
-                    if let Some(entry) = self.windows.get(&label) {
+                    if let Some(entry) = self.registry.get(&label) {
                         entry.window.set_visible(true);
                         entry.window.focus_window();
                     }
                 }
                 DelegateAction::RequestRedraw(label) => {
-                    if let Some(entry) = self.windows.get(&label) {
+                    if let Some(entry) = self.registry.get(&label) {
                         entry.window.request_redraw();
                     }
                 }
@@ -303,13 +357,11 @@ impl AppProcess {
                 if let Ok(p) = serde_json::from_slice::<WindowCreatePayload>(payload) {
                     let cfg = p.config;
                     let url = p.url;
-                    if self.windows.is_empty() {
+                    if self.registry.is_empty() {
                         // No windows yet — capture as first-window bootstrap.
                         self.pending_first_window = Some(cfg);
                         self.pending_first_url = url;
                     } else {
-                        // Subsequent windows: must be created on the
-                        // event-loop thread, so post via proxy.
                         if let Some(proxy) = self.proxy.as_ref() {
                             let _ = proxy.send_event(AppEvent::CreateWindow(cfg, url));
                         }
@@ -321,23 +373,24 @@ impl AppProcess {
                     self.dispatch_window_command(&cmd);
                 }
             }
+            MessageType::CloseConfirm => {
+                if let Ok(conf) = serde_json::from_slice::<CloseConfirmPayload>(payload) {
+                    self.handle_close_confirm(conf);
+                }
+            }
             _ => {
-                // Forward EmitEvent / CommandResponse to every active
-                // window. Single-window apps get the original behaviour;
-                // multi-window apps have every window receive the event
-                // and ignore it if their JS doesn't care.
-                for entry in self.windows.values() {
-                    dispatch_packet_to_webview(&entry.webview, header.msg_type, payload);
+                for label in self.registry.labels().cloned().collect::<Vec<_>>() {
+                    if let Some(entry) = self.registry.get(&label) {
+                        dispatch_packet_to_webview(&entry.webview, header.msg_type, payload);
+                    }
                 }
             }
         }
     }
 
-    /// Apply a `WindowCommand` from Main to the matching window. If the
-    /// command is a query (`is_visible` etc.) we reply with a
-    /// `WindowQueryResult` packet.
-    fn dispatch_window_command(&self, cmd: &WindowCommandPayload) {
-        let Some(entry) = self.windows.get(&cmd.window_label) else {
+    /// Apply a `WindowCommand` from Main to the matching window.
+    fn dispatch_window_command(&mut self, cmd: &WindowCommandPayload) {
+        let Some(entry) = self.registry.get(&cmd.window_label) else {
             eprintln!(
                 "[App] window:{} command '{}' ignored — window not found",
                 cmd.window_label, cmd.command
@@ -345,6 +398,7 @@ impl AppProcess {
             return;
         };
         let win = &entry.window;
+
         match cmd.command.as_str() {
             "minimize" => {
                 let minimized = cmd
@@ -410,6 +464,49 @@ impl AppProcess {
                     ));
                 }
             }
+            "move" => {
+                if let (Some(x), Some(y)) = (
+                    cmd.args.get("x").and_then(|v| v.as_f64()),
+                    cmd.args.get("y").and_then(|v| v.as_f64()),
+                ) {
+                    let _ = win.set_outer_position(PhysicalPosition::new(x as i32, y as i32));
+                }
+            }
+            "set_min_size" => {
+                if let (Some(w), Some(h)) = (
+                    cmd.args.get("width").and_then(|v| v.as_f64()),
+                    cmd.args.get("height").and_then(|v| v.as_f64()),
+                ) {
+                    win.set_min_inner_size(Some(PhysicalSize::new(
+                        w.max(1.0) as u32,
+                        h.max(1.0) as u32,
+                    )));
+                }
+            }
+            "set_max_size" => {
+                if let (Some(w), Some(h)) = (
+                    cmd.args.get("width").and_then(|v| v.as_f64()),
+                    cmd.args.get("height").and_then(|v| v.as_f64()),
+                ) {
+                    win.set_max_inner_size(Some(PhysicalSize::new(
+                        w.max(1.0) as u32,
+                        h.max(1.0) as u32,
+                    )));
+                }
+            }
+            "center" => {
+                // winit 0.30 doesn't expose `set_window_center`. The
+                // proper implementation needs the `EventLoop` to query
+                // the primary monitor's working area, which AppProcess
+                // doesn't have a stable handle to here. We use a
+                // best-effort heuristic: request the window to be
+                // re-sized to its current size, which on some WMs
+                // causes re-center. Apps that need exact centering can
+                // implement their own `center` command and ship a
+                // custom build, or read `set_outer_position` from the
+                // host side.
+                let _ = win.request_inner_size(win.inner_size());
+            }
             "drag" => {
                 let _ = win.drag_window();
             }
@@ -426,10 +523,20 @@ impl AppProcess {
                 self.send_query_result(&cmd.window_label, "is_minimized", v);
             }
             "close" => {
-                // Closing happens via winit's WindowEvent::CloseRequested
-                // path; we just hide it here so the OS doesn't quit
-                // before we can run teardown.
-                win.set_visible(false);
+                // Preventable close: deliver `close-requested` to JS and
+                // wait for `window:close-confirm`. Idempotent — if a
+                // close is already in flight, do nothing.
+                self.request_window_close(&cmd.window_label);
+            }
+            "destroy" => {
+                // Immediate, non-preventable destruction.
+                let label = cmd.window_label.clone();
+                self.destroy_window_now(&label, /* emit_event */ true);
+            }
+            "app_keep_alive_on_window_all_closed" => {
+                if let Some(b) = cmd.args.get("value").and_then(|v| v.as_bool()) {
+                    self.keep_alive_on_window_all_closed = b;
+                }
             }
             other => {
                 eprintln!("[App] Unknown window command: {}", other);
@@ -437,11 +544,134 @@ impl AppProcess {
         }
     }
 
+    /// Deliver a preventable `close-requested` event to JS for a single
+    /// window. Idempotent: if a close for the same window is already in
+    /// flight, this is a no-op so the user can't bypass their own
+    /// confirmation logic by sending multiple close commands.
+    fn request_window_close(&self, label: &str) {
+        let Some(entry) = self.registry.get(label) else {
+            return;
+        };
+        // Atomic swap to ensure only one request kicks off the handshake.
+        if entry
+            .close_in_flight
+            .swap(true, std::sync::atomic::Ordering::AcqRel)
+        {
+            return;
+        }
+        self.emit_window_event(label, WindowEventKind::CloseRequested, None);
+    }
+
+    /// Reply from JS to a previously-delivered `close-requested` event.
+    fn handle_close_confirm(&mut self, conf: CloseConfirmPayload) {
+        if !conf.confirm {
+            // JS vetoed the close — clear the in-flight flag so future
+            // close requests can be re-issued.
+            if let Some(entry) = self.registry.get_mut(&conf.label) {
+                entry
+                    .close_in_flight
+                    .store(false, std::sync::atomic::Ordering::Release);
+            }
+            return;
+        }
+        self.destroy_window_now(&conf.label, /* emit_event */ true);
+    }
+
+    /// Permanently tear down one window: emit `destroyed` to JS, drop the
+    /// `WindowEntry` (releasing the Servo `WebView`, `WindowRenderingContext`,
+    /// and winit `Window`), and emit `window-all-closed` to Main if the
+    /// registry is now empty.
+    fn destroy_window_now(&mut self, label: &str, emit_event: bool) {
+        if self.registry.get(label).is_none() {
+            return;
+        }
+        if emit_event {
+            self.emit_window_event(label, WindowEventKind::Destroyed, None);
+        }
+        let _ = self.registry.remove_by_label(label);
+        if self.registry.is_empty() {
+            self.emit_window_all_closed();
+            if !self.keep_alive_on_window_all_closed {
+                if let Some(proxy) = self.proxy.as_ref() {
+                    // Tell Main to exit; Main holds the
+                    // shutdown_notifier and can fire it.
+                    let _ = proxy.send_event(AppEvent::Wake);
+                }
+            }
+        }
+    }
+
+    /// Forward a single lifecycle event to Main as a `WindowEvent` packet.
+    /// Main is responsible for relaying it to the JS side via the existing
+    /// `ferrum-event` dispatch path.
+    fn emit_window_event(
+        &self,
+        label: &str,
+        kind: WindowEventKind,
+        data: Option<serde_json::Value>,
+    ) {
+        let payload_struct = WindowEventPayload {
+            kind,
+            label: label.to_string(),
+            data,
+        };
+        let payload = match serde_json::to_vec(&payload_struct) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let header = MessageHeader::new(
+            MessageType::WindowEvent,
+            0,
+            0,
+            0,
+            payload.len() as u32,
+        );
+        let mut pkt = serialize_header(&header).to_vec();
+        pkt.extend_from_slice(&payload);
+        let _ = self.shared.main_sender.send(pkt);
+    }
+
+    /// Notify Main that every window has been destroyed. Main's runtime
+    /// decides whether to actually exit the process based on the user's
+    /// `keep_alive_on_window_all_closed` policy.
+    fn emit_window_all_closed(&self) {
+        let header = MessageHeader::new(MessageType::WindowAllClosed, 0, 0, 0, 0);
+        let pkt = serialize_header(&header).to_vec();
+        let _ = self.shared.main_sender.send(pkt);
+    }
+
     fn send_query_result(&self, label: &str, command: &str, value: bool) {
         let payload_struct = WindowQueryResultPayload {
             window_label: label.to_string(),
             command: command.to_string(),
             value: serde_json::Value::Bool(value),
+        };
+        let payload = match serde_json::to_vec(&payload_struct) {
+            Ok(p) => p,
+            Err(_) => return,
+        };
+        let header = MessageHeader::new(
+            MessageType::WindowQueryResult,
+            0,
+            0,
+            0,
+            payload.len() as u32,
+        );
+        let mut pkt = serialize_header(&header).to_vec();
+        pkt.extend_from_slice(&payload);
+        let _ = self.shared.main_sender.send(pkt);
+    }
+
+    fn send_query_result_value(
+        &self,
+        label: &str,
+        command: &str,
+        value: serde_json::Value,
+    ) {
+        let payload_struct = WindowQueryResultPayload {
+            window_label: label.to_string(),
+            command: command.to_string(),
+            value,
         };
         let payload = match serde_json::to_vec(&payload_struct) {
             Ok(p) => p,
@@ -534,14 +764,6 @@ impl AppProcess {
             .expect("ensure_servo set ucm")
             .clone();
 
-        // URL resolution priority:
-// 1. `url` (a fully-resolved URL passed by Main, typically an asset
-//    server URL like `http://127.0.0.1:54321/index.html`).
-// 2. `cfg.html_path` if it's already a full URL (user wrote it that way).
-// 3. `cfg.html_path` treated as relative — we have no asset server
-//    context here, so we still pass it through; Servo will resolve
-//    relative to its own URL if needed.
-// 4. `about:blank` as the absolute fallback.
         let resolved_url = url.unwrap_or_else(|| {
             cfg.html_path
                 .clone()
@@ -557,11 +779,13 @@ impl AppProcess {
         };
 
         let first_frame_seen = Arc::new(AtomicBool::new(false));
+        let close_in_flight = Arc::new(AtomicBool::new(false));
         let label = cfg.label.clone();
         let delegate = WindowDelegate {
             shared: self.shared.clone(),
             window_label: label.clone(),
             first_frame_seen: first_frame_seen.clone(),
+            close_in_flight: close_in_flight.clone(),
         };
 
         let webview = WebViewBuilder::new(&servo, rendering_context.clone())
@@ -578,16 +802,16 @@ impl AppProcess {
 
         let wid = window.id();
         let window_arc = Arc::new(window);
-        self.window_ids.insert(wid, label.clone());
-        self.cursor_pos.insert(wid, (0.0, 0.0));
-        self.windows.insert(
-            label,
+        self.registry.insert(
+            label.clone(),
+            wid,
             WindowEntry {
                 window: window_arc,
                 webview,
                 rendering_context,
                 config: cfg,
                 first_frame_seen,
+                close_in_flight,
             },
         );
     }
@@ -598,7 +822,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
         // Drain any IPC that arrived before the event loop started —
         // Main's first `WindowCreate` packet usually lands here.
         self.pump_ipc();
-        if !self.windows.is_empty() {
+        if !self.registry.is_empty() {
             return;
         }
         let cfg = self
@@ -621,8 +845,6 @@ impl ApplicationHandler<AppEvent> for AppProcess {
     }
 
     fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, event: AppEvent) {
-        // Drain pending IPC first so freshly-arrived WindowCreate
-        // packets become queued AppEvents or already-captured bootstrap.
         self.pump_ipc();
         match event {
             AppEvent::Wake => {
@@ -647,23 +869,28 @@ impl ApplicationHandler<AppEvent> for AppProcess {
         }
         self.pump_ipc();
 
-        let Some(label) = self.window_ids.get(&window_id).cloned() else {
+        let Some(label) = self.registry.label_for_winit(window_id).map(|s| s.to_string()) else {
             return;
         };
-        let entry = match self.windows.get(&label) {
+        let entry = match self.registry.get(&label) {
             Some(e) => e,
             None => return,
         };
         let webview = entry.webview.clone();
         let rendering_context = entry.rendering_context.clone();
+        let close_in_flight = entry.close_in_flight.clone();
 
         match event {
             WinitWindowEvent::CloseRequested => {
-                self.windows.remove(&label);
-                self.window_ids.remove(&window_id);
-                self.cursor_pos.remove(&window_id);
-                if self.windows.is_empty() {
-                    event_loop.exit();
+                // Honor the JS-side handshake: if no close is in flight yet,
+                // send `close-requested` to JS and let the OS close cancel.
+                // We `prevent_default` semantics by NOT destroying here;
+                // destruction only happens after JS confirms.
+                // Idempotent: a second CloseRequested while one is in
+                // flight is intentionally ignored — the OS will keep
+                // firing this but the user already has a chance to respond.
+                if !close_in_flight.swap(true, std::sync::atomic::Ordering::AcqRel) {
+                    self.emit_window_event(&label, WindowEventKind::CloseRequested, None);
                 }
             }
             WinitWindowEvent::RedrawRequested => {
@@ -672,9 +899,47 @@ impl ApplicationHandler<AppEvent> for AppProcess {
             }
             WinitWindowEvent::Resized(size) => {
                 webview.resize(size);
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::Resized,
+                    Some(serde_json::json!({
+                        "width": size.width,
+                        "height": size.height,
+                    })),
+                );
+            }
+            WinitWindowEvent::Moved(pos) => {
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::Moved,
+                    Some(serde_json::json!({
+                        "x": pos.x,
+                        "y": pos.y,
+                    })),
+                );
+            }
+            WinitWindowEvent::Focused(focused) => {
+                self.emit_window_event(
+                    &label,
+                    if focused {
+                        WindowEventKind::Focused
+                    } else {
+                        WindowEventKind::Blurred
+                    },
+                    None,
+                );
+            }
+            WinitWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::ScaleFactorChanged,
+                    Some(serde_json::json!({
+                        "scale_factor": scale_factor,
+                    })),
+                );
             }
             WinitWindowEvent::CursorMoved { position, .. } => {
-                self.cursor_pos.insert(window_id, (position.x, position.y));
+                self.registry.set_cursor_pos(window_id, position.x, position.y);
                 let point = WebViewPoint::Device(servo::DevicePoint::new(
                     position.x as f32,
                     position.y as f32,
@@ -695,11 +960,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                     z: 0.0,
                     mode,
                 };
-                let cursor = self
-                    .cursor_pos
-                    .get(&window_id)
-                    .copied()
-                    .unwrap_or((0.0, 0.0));
+                let cursor = self.registry.cursor_pos(window_id);
                 let point =
                     WebViewPoint::Device(servo::DevicePoint::new(cursor.0 as f32, cursor.1 as f32));
                 let _ =
@@ -717,11 +978,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                     winit::event::MouseButton::Middle => MouseButton::Middle,
                     _ => return,
                 };
-                let cursor = self
-                    .cursor_pos
-                    .get(&window_id)
-                    .copied()
-                    .unwrap_or((0.0, 0.0));
+                let cursor = self.registry.cursor_pos(window_id);
                 let point =
                     WebViewPoint::Device(servo::DevicePoint::new(cursor.0 as f32, cursor.1 as f32));
                 let _ = webview.notify_input_event(InputEvent::MouseButton(MouseButtonEvent::new(
@@ -822,22 +1079,16 @@ struct WindowDelegate {
     shared: Rc<SharedDelegateState>,
     window_label: String,
     first_frame_seen: Arc<AtomicBool>,
+    close_in_flight: Arc<AtomicBool>,
 }
 
 impl WebViewDelegate for WindowDelegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
-        // First-Frame Auto-Reveal: if the window was created with
-        // `visible: false`, reveal + focus the OS window exactly once
-        // when Servo first reports a paint-ready frame.
+        // First-Frame Auto-Reveal
         if !self.first_frame_seen.swap(true, Ordering::AcqRel) {
             self.shared
                 .push_action(DelegateAction::RevealWindow(self.window_label.clone()));
         }
-        // request_redraw() needs a Window handle, which Servo holds
-        // internally. The actual paint+present cycle is driven by
-        // AppProcess::window_event when winit emits RedrawRequested.
-        // We queue a RequestRedraw action so the event loop wakes up
-        // and processes one frame even if no other input has arrived.
         self.shared
             .push_action(DelegateAction::RequestRedraw(self.window_label.clone()));
     }
@@ -885,6 +1136,7 @@ const INJECTED_SHIM: &str = r#"(function() {
     window.__ferrum_callbacks = window.__ferrum_callbacks || {};
     window.__ferrum_listeners = window.__ferrum_listeners || {};
     window.__ferrum_binary_listeners = window.__ferrum_binary_listeners || {};
+    window.__ferrum_window_listeners = window.__ferrum_window_listeners || {};
     window.ferrum = {
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
@@ -913,6 +1165,30 @@ const INJECTED_SHIM: &str = r#"(function() {
         },
         emit: function(event, payload) {
             return window.ferrum.invoke('event:emit', { event: event, payload: payload });
+        },
+        window: {
+            close: function(label) {
+                return window.ferrum.invoke('window:close', { label: label });
+            },
+            confirmClose: function(label, confirm) {
+                return window.ferrum.invoke('window:close-confirm', {
+                    label: label, confirm: confirm !== false
+                });
+            },
+            destroy: function(label) {
+                return window.ferrum.invoke('window:destroy', { label: label });
+            },
+            onEvent: function(name, cb) {
+                var key = String(name);
+                if (!window.__ferrum_window_listeners[key]) {
+                    window.__ferrum_window_listeners[key] = [];
+                }
+                window.__ferrum_window_listeners[key].push(cb);
+                return function() {
+                    window.__ferrum_window_listeners[key] = window.__ferrum_window_listeners[key].filter(
+                        function(x) { return x !== cb; });
+                };
+            }
         }
     };
     window.addEventListener('ferrum-event', function(e) {
@@ -935,6 +1211,20 @@ const INJECTED_SHIM: &str = r#"(function() {
             });
         }
     });
+    window.addEventListener('ferrum-window-event', function(e) {
+        var detail = e.detail || {};
+        var kind = detail.kind;
+        var label = detail.label;
+        var data = detail.data;
+        var fire = function(list, payload) {
+            if (!list) return;
+            list.forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        };
+        fire(window.__ferrum_window_listeners[kind], { label: label, data: data });
+        fire(window.__ferrum_window_listeners['*'], { label: label, kind: kind, data: data });
+    });
 })();
 "#;
 
@@ -956,8 +1246,6 @@ mod tests {
             fullscreen: false,
             html_path: None,
         };
-        // We can't easily read back the attrs, but we can verify it
-        // doesn't panic and produces a usable value.
         let _ = attrs_from_config(&cfg);
     }
 
@@ -970,7 +1258,7 @@ mod tests {
             height: 0.0,
             ..WindowConfig::default()
         };
-        // Should not call .with_inner_size with a 0×0 PhysicalSize.
         let _ = attrs_from_config(&cfg);
     }
+
 }

@@ -119,6 +119,20 @@ pub enum MessageType {
     WindowCreate = 37,
     WindowCreated = 38,
     WindowQueryResult = 39,
+
+    // ── Window lifecycle events + close confirmation ──
+    /// Helper → Main → JS: forwarded native window events
+    /// (resized/moved/focus/blur/minimized/maximized/scale-factor-changed/close-requested/destroyed).
+    WindowEvent = 40,
+    /// Main → helper: JS response to a `close-requested` event.
+    /// When `confirm == true`, the helper destroys the window.
+    /// When `confirm == false`, the helper cancels the close and
+    /// leaves the window visible.
+    CloseConfirm = 41,
+    /// Helper → Main → Main process: emitted when the last visible
+    /// window has been destroyed. Main decides whether to keep the
+    /// process alive based on a user-registered keep_alive policy.
+    WindowAllClosed = 42,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -403,4 +417,47 @@ pub struct WindowQueryResultPayload {
     pub window_label: String,
     pub command: String,
     pub value: serde_json::Value,
+}
+
+// ── Window Lifecycle Events ───────────────────────────────────────────────
+
+/// Categorical name of a native window lifecycle event forwarded from the
+/// helper to Main (and then to JS via `ferrum-window-event`). Values are
+/// stable string identifiers — never reuse a name once retired, because
+/// application code may listen by name.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum WindowEventKind {
+    CloseRequested,
+    Destroyed,
+    Resized,
+    Moved,
+    Focused,
+    Blurred,
+    Minimized,
+    Deminimized,
+    Maximized,
+    Unmaximized,
+    ScaleFactorChanged,
+    ThemeChanged,
+}
+
+/// Event payload from helper → Main → JS. `kind` is the stable event name,
+/// `label` is the originating window, and `data` is event-specific JSON
+/// (size for `resized`, position for `moved`, etc.).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowEventPayload {
+    pub kind: WindowEventKind,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data: Option<serde_json::Value>,
+}
+
+/// Reply from JS to a previously-emitted `close-requested` event. When
+/// `confirm == true`, the helper proceeds with destruction; when `false`,
+/// the helper cancels the close and leaves the window visible.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CloseConfirmPayload {
+    pub label: String,
+    pub confirm: bool,
 }

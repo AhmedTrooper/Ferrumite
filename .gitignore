@@ -1,2 +1,4 @@
 .antigravitycli/
+.puku/
+.puku-cli/
 target/
