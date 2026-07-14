@@ -60,6 +60,32 @@ async fn main() -> ferrum_api::error::Result<()> {
                 Err(e) => serde_json::json!({ "ok": false, "err": e }),
             }
         })
+        .invoke_handler("fs:write-text", {
+            let fs_base = fs_base.clone();
+            move |args| {
+                let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let content = args.get("content").and_then(|v| v.as_str()).unwrap_or("");
+                // Note: Native plugins currently bypass capability checks in demo-app. 
+                // Enforcer checks are applied automatically for WASM plugins in host_calls.rs.
+                match ferrum_plugin_fs::write_text_file(&fs_base, rel, content.to_string()) {
+                    Ok(_) => serde_json::json!({ "ok": true }),
+                    Err(e) => serde_json::json!({ "ok": false, "err": e }),
+                }
+            }
+        })
+        .invoke_handler("fs:write-bytes", {
+            let fs_base = fs_base.clone();
+            move |args| {
+                let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
+                let bytes = args.get("bytes").and_then(|v| v.as_array())
+                    .map(|arr| arr.iter().filter_map(|v| v.as_u64().map(|n| n as u8)).collect::<Vec<u8>>())
+                    .unwrap_or_default();
+                match ferrum_plugin_fs::write_bytes(&fs_base, rel, bytes) {
+                    Ok(_) => serde_json::json!({ "ok": true }),
+                    Err(e) => serde_json::json!({ "ok": false, "err": e }),
+                }
+            }
+        })
         .invoke_handler("fs:stat", move |args| {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or("");
             match ferrum_plugin_fs::stat(&fs_base_for_stat, rel) {

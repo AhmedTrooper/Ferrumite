@@ -2212,7 +2212,8 @@ fn register_window_commands(router: &Arc<FerrumIpcRouter>) {
         "window:create".to_string(),
         move |args: serde_json::Value| {
             let config: ferrum_ipc_protocol::messages::WindowConfig =
-                serde_json::from_value(args.clone()).unwrap_or_default();
+                serde_json::from_value(args.clone())
+                    .map_err(|e| serde_json::json!({ "err": format!("bad window config: {}", e) }))?;
             let url = args.get("url").and_then(|v| v.as_str()).map(|s| s.to_string());
             let payload = ferrum_ipc_protocol::messages::WindowCreatePayload { config, url };
             let payload_bytes = serde_json::to_vec(&payload).map_err(|e| {

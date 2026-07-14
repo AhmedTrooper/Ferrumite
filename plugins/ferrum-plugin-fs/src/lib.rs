@@ -89,6 +89,18 @@ pub fn read_text_file(base: &Path, relative: &str) -> Result<String, FsError> {
     })
 }
 
+/// Write a string to a file as UTF-8, creating or truncating it.
+pub fn write_text_file(base: &Path, relative: &str, content: String) -> Result<(), FsError> {
+    let full = resolve_within(base, relative)?;
+    fs::write(&full, content.as_bytes()).map_err(|e| FsError::Io(e.to_string()))
+}
+
+/// Write raw bytes to a file, creating or truncating it.
+pub fn write_bytes(base: &Path, relative: &str, bytes: Vec<u8>) -> Result<(), FsError> {
+    let full = resolve_within(base, relative)?;
+    fs::write(&full, &bytes).map_err(|e| FsError::Io(e.to_string()))
+}
+
 /// `stat`-like summary for a single path.
 #[derive(Debug, Serialize)]
 pub struct FileStat {
