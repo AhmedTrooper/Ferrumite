@@ -12,6 +12,7 @@ members = [
     "crates/ferrum-sandbox",
     "crates/ferrum-macro",
     "crates/ferrum-helper",
+    "crates/ferrum-single-instance",
     "crates/ferrum-net",
     "crates/ferrum-os",
     "crates/ferrum-shm",
@@ -57,6 +58,7 @@ dashmap = "6.2.1"
 thiserror = "2.0.18"
 parking_lot = "0.12.5"
 uuid = { version = "1.23.5", features = ["v4"] }
+crossbeam-channel = "0.5.16"
 
 # Code Generation Tools
 syn = { version = "2.0.68", features = ["full", "extra-traits"] }

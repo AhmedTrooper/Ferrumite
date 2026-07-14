@@ -51,6 +51,13 @@ pub struct FerrumEngineCore {
     /// re-attaches by OS id, so only the id string crosses the IPC
     /// boundary.
     shm_registry: Arc<ferrum_shm_bridge::ShmRegistry>,
+    /// Primary-side single-instance handle. `None` when the OS-level
+    /// lock could not be acquired (because another Ferrumite app
+    /// instance owned it). When `Some`, the held `crossbeam_channel`
+    /// receiver yields one [`SingleInstanceEvent`] per secondary
+    /// invocation; a dedicated forwarder turns each into the
+    /// appropriate IPC packet to the App process.
+    single_instance: Option<ferrum_single_instance::Primary>,
 }
 
 impl FerrumEngineCore {
@@ -117,6 +124,7 @@ impl FerrumEngineCore {
             secret_store,
             os_services,
             shm_registry,
+            single_instance: None,
         })
     }
 
@@ -165,6 +173,7 @@ impl FerrumEngineCore {
             secret_store,
             os_services,
             shm_registry,
+            single_instance: None,
         }
     }
 
@@ -360,6 +369,23 @@ impl FerrumEngineCore {
     #[inline]
     pub fn secret_store(&self) -> Arc<ferrum_config::SecretStore> {
         Arc::clone(&self.secret_store)
+    }
+
+    /// Take ownership of the primary-side single-instance handle.
+    ///
+    /// Returns `None` if either (a) the lock was not acquired (i.e. a
+    /// secondary flowed through and exited) or (b) the handle has
+    /// already been moved into the forwarder. Calling this twice is
+    /// safe; the second call returns `None`.
+    pub fn take_single_instance(&mut self) -> Option<ferrum_single_instance::Primary> {
+        self.single_instance.take()
+    }
+
+    /// Borrow the primary-side handle. The forwarder in `run_loop`
+    /// uses this to drain secondary events.
+    #[inline]
+    pub fn single_instance(&self) -> Option<&ferrum_single_instance::Primary> {
+        self.single_instance.as_ref()
     }
 }
 
@@ -1544,4 +1570,135 @@ fn install_notification_event_forwarder(
             }
         })
         .expect("spawn notification forwarder");
+}
+
+// ── Single-instance event forwarder ─────────────────────────────────
+
+/// Drains the primary-side [`ferrum_single_instance::Primary`]
+/// receiver and republishes each [`SingleInstanceEvent`] as an IPC
+/// packet to the App process. The App process's
+/// `dispatch_packet_to_webview` translates them into
+/// `ferrum-deeplink` / `ferrum-secondary-instance` CustomEvents on
+/// every WebView.
+///
+/// Spawns a dedicated OS thread because the receiver is a
+/// `crossbeam_channel` (sync); the router is async. We do the
+/// router hop on a Tokio task and yield back to the recv loop so
+/// no single event can stall the pump.
+pub fn spawn_single_instance_forwarder(
+    router: Arc<FerrumIpcRouter>,
+    primary: ferrum_single_instance::Primary,
+) {
+    use ferrum_ipc_protocol::messages::{
+        DeepLinkEventPayload, DeepLinkOrigin, MessageHeader, MessageType,
+        SecondaryInstancePayload,
+    };
+
+    std::thread::Builder::new()
+        .name("ferrum-single-instance-forwarder".into())
+        .spawn(move || {
+            while let Ok(event) = primary.recv() {
+                match event {
+                    ferrum_single_instance::SingleInstanceEvent::SecondaryLaunched {
+                        from_pid,
+                        argv,
+                        deep_links,
+                    } => {
+                        // Two packets: one "secondary-instance"
+                        // event (always fires) and one
+                        // "deep-link" event (only when URLs were
+                        // actually forwarded). The JS shim listens
+                        // to both.
+                        if !deep_links.is_empty() {
+                            let dl_payload = DeepLinkEventPayload {
+                                urls: deep_links.clone(),
+                                origin: DeepLinkOrigin::SecondaryInstance,
+                                argv: argv.clone(),
+                            };
+                            if let Ok(body) = serde_json::to_vec(&dl_payload) {
+                                let header = MessageHeader::new(
+                                    MessageType::DeepLinkEvent,
+                                    0,
+                                    0,
+                                    0,
+                                    body.len() as u32,
+                                );
+                                let r = Arc::clone(&router);
+                                tokio::spawn(async move {
+                                    use crate::ipc::ProcessIdentity;
+                                    let _ = r
+                                        .dispatch_packet(
+                                            ProcessIdentity::App,
+                                            &header,
+                                            &body,
+                                        )
+                                        .await;
+                                });
+                            }
+                        }
+                        let si_payload = SecondaryInstancePayload {
+                            from_pid,
+                            argv: argv.clone(),
+                            launched_at_ms: now_ms(),
+                        };
+                        if let Ok(body) = serde_json::to_vec(&si_payload) {
+                            let header = MessageHeader::new(
+                                MessageType::SecondaryInstance,
+                                0,
+                                0,
+                                0,
+                                body.len() as u32,
+                            );
+                            let r = Arc::clone(&router);
+                            tokio::spawn(async move {
+                                use crate::ipc::ProcessIdentity;
+                                let _ = r
+                                    .dispatch_packet(
+                                        ProcessIdentity::App,
+                                        &header,
+                                        &body,
+                                    )
+                                    .await;
+                            });
+                        }
+                    }
+                }
+            }
+        })
+        .expect("spawn single-instance forwarder");
+}
+
+/// Forward the cold-start deep links (i.e. URLs that appeared in the
+/// primary's own `argv`) as `DeepLinkEvent` packets. Called once
+/// during `App::run` so the JS shim sees them on initial page load.
+pub fn forward_cold_start_deep_links(
+    router: Arc<FerrumIpcRouter>,
+    urls: Vec<String>,
+    argv: Vec<String>,
+) {
+    use ferrum_ipc_protocol::messages::{
+        DeepLinkEventPayload, DeepLinkOrigin, MessageHeader, MessageType,
+    };
+    if urls.is_empty() {
+        return;
+    }
+    let payload = DeepLinkEventPayload {
+        urls,
+        origin: DeepLinkOrigin::ColdStart,
+        argv,
+    };
+    let Ok(body) = serde_json::to_vec(&payload) else { return };
+    let header = MessageHeader::new(MessageType::DeepLinkEvent, 0, 0, 0, body.len() as u32);
+    let r = Arc::clone(&router);
+    tokio::spawn(async move {
+        use crate::ipc::ProcessIdentity;
+        let _ = r.dispatch_packet(ProcessIdentity::App, &header, &body).await;
+    });
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }

@@ -21,4 +21,5 @@ tracing.workspace = true
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 ferrum-process-registry = { version = "0.1.0", path = "../ferrum-process-registry" }
 ferrum-net = { version = "0.1.0", path = "../ferrum-net" }
+ferrum-single-instance = { version = "0.1.0", path = "../ferrum-single-instance" }
 

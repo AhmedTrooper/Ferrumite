@@ -169,6 +169,18 @@ pub enum MessageType {
     /// processes spawned with `stdout_mode == "chunk"` or
     /// `stderr_mode == "chunk"`.
     ProcessStreamChunk = 48,
+
+    // ── Single-instance + deep-link forwarding ──
+    /// Main → App → JS: a deep-link URL was received. Payload is
+    /// [`DeepLinkEventPayload`]. Fires when (a) the primary launches
+    /// with a `myscheme://...` argv token (cold-start deep link) or
+    /// (b) a secondary instance shipped a URL over the
+    /// single-instance channel (warm-start deep link).
+    DeepLinkEvent = 49,
+    /// Main → App → JS: another instance tried to launch and was
+    /// redirected to this primary. Payload is
+    /// [`SecondaryInstancePayload`].
+    SecondaryInstance = 50,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -927,4 +939,48 @@ pub struct ProcessStreamChunkWire {
     pub seq: u64,
     pub data_b64: String,
     pub offset_in_stream: u64,
+}
+
+// ── Single-instance + deep-link payloads ─────────────────────────────
+
+/// Where the deep-link event originated. JS can inspect this to
+/// decide whether to spawn a fresh UI or merge with an existing
+/// navigation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DeepLinkOrigin {
+    /// The primary process itself was launched with a `scheme://`
+    /// token in its `argv`.
+    ColdStart,
+    /// A secondary instance was launched, forwarded its argv over
+    /// the single-instance IPC, and exited.
+    SecondaryInstance,
+}
+
+/// Payload of a `MessageType::DeepLinkEvent` packet. The App process
+/// translates this into a `ferrum-deeplink` CustomEvent on every
+/// WebView. `urls` is the filtered deep-link list (only entries that
+/// matched one of the registered schemes); `argv` is the full
+/// secondary argv for debugging / advanced routing.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepLinkEventPayload {
+    pub urls: Vec<String>,
+    pub origin: DeepLinkOrigin,
+    pub argv: Vec<String>,
+}
+
+/// Payload of a `MessageType::SecondaryInstance` packet. Fires
+/// whenever a second process tried to acquire the single-instance
+/// lock and was redirected to this one. The App process translates
+/// it into a `ferrum-secondary-instance` CustomEvent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecondaryInstancePayload {
+    /// Pid of the secondary process that just exited.
+    pub from_pid: u32,
+    /// Plain (non-URL) CLI arguments forwarded by the secondary.
+    /// Useful when the primary wants to surface "what did the user
+    /// try to do" to the JS shim.
+    pub argv: Vec<String>,
+    /// ISO-8601-ish timestamp the secondary launched at.
+    pub launched_at_ms: u64,
 }

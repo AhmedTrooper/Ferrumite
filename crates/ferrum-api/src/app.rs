@@ -471,6 +471,77 @@ impl App {
             core_clone.run_loop().await;
         });
 
+        // ── Single-instance + deep-link acquisition ─────────────────
+        // Acquired BEFORE spawning the helper so a secondary instance
+        // exits immediately without paying the cost of forking the
+        // helper binary. The forwarder thread drains secondary
+        // events into the IPC router, so the App process surfaces
+        // them as CustomEvents on every WebView.
+        let raw_argv: Vec<String> = std::env::args().collect();
+        let dl_cfg_opt = self.core.config().deep_links.clone();
+        if let Some(dl_cfg) = dl_cfg_opt {
+            if dl_cfg.disabled {
+                eprintln!("[Main] single-instance disabled via ferrum.config.json");
+            } else {
+                let bundle_id = dl_cfg
+                    .bundle_id
+                    .clone()
+                    .or_else(|| self.core.config().bundle_id.clone())
+                    .unwrap_or_else(|| dl_cfg.effective_bundle_id(&self.core.config().app.name));
+                let cfg = ferrum_single_instance::DeepLinkConfig::new(dl_cfg.schemes.clone());
+                let argv = raw_argv.clone();
+                let router_for_si = self.core.router();
+                match ferrum_single_instance::acquire(
+                    &bundle_id, &cfg, &argv, std::process::id(),
+                ) {
+                    Ok(ferrum_single_instance::InstanceStatus::Primary(primary)) => {
+                        eprintln!(
+                            "[Main] single-instance primary acquired for {}",
+                            bundle_id
+                        );
+                        // Cold-start deep links = argv entries that
+                        // match a scheme. These are forwarded once
+                        // via `DeepLinkEvent` (origin=ColdStart).
+                        let cold_links =
+                            ferrum_single_instance::deep_link_entries(&argv, &cfg);
+                        if !cold_links.is_empty() {
+                            ferrum_core::forward_cold_start_deep_links(
+                                Arc::clone(&router_for_si),
+                                cold_links,
+                                argv.clone(),
+                            );
+                        }
+                        // Spawn the per-event forwarder thread. The
+                        // primary handle is moved into it; the OS
+                        // lock is held until the process exits.
+                        ferrum_core::spawn_single_instance_forwarder(
+                            Arc::clone(&router_for_si),
+                            primary,
+                        );
+                    }
+                    Ok(ferrum_single_instance::InstanceStatus::Secondary(_sec)) => {
+                        eprintln!(
+                            "[Main] another instance owns {}; forwarded argv and exiting",
+                            bundle_id
+                        );
+                        // Exit cleanly. The framework's normal
+                        // shutdown path (process_registry tree-kill,
+                        // OS lock release via process exit, etc.)
+                        // is unnecessary because we're a throwaway
+                        // secondary. Just return Ok so the user's
+                        // `main()` finishes without a panic.
+                        self.core.trigger_shutdown();
+                        return Ok(());
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[Main] single-instance acquisition failed: {e}; continuing without it"
+                        );
+                    }
+                }
+            }
+        }
+
         // ── Spawn the helper process ─────────────────────────────────
         let helper_path = self.locate_helper_binary();
         let helper_str_path = helper_path

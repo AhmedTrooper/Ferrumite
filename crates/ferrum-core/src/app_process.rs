@@ -1205,6 +1205,58 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                 let _ = webview.evaluate_javascript(&script, |_| ());
             }
         }
+        MessageType::DeepLinkEvent => {
+            // Forward the deep-link event from Main as a
+            // `ferrum-deeplink` CustomEvent so every WebView can
+            // listen via `window.ferrum.app.onDeepLink`.
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::DeepLinkEventPayload,
+            >(payload) {
+                let origin_str = match p.origin {
+                    ferrum_ipc_protocol::messages::DeepLinkOrigin::ColdStart => "cold-start",
+                    ferrum_ipc_protocol::messages::DeepLinkOrigin::SecondaryInstance =>
+                        "secondary-instance",
+                };
+                let detail = serde_json::json!({
+                    "urls": p.urls,
+                    "origin": origin_str,
+                    "argv": p.argv,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.__ferrum_launch_args = window.__ferrum_launch_args || []; \
+                     if ({argv_body}) {{ \
+                         window.__ferrum_launch_args = {argv_body}; \
+                     }} \
+                     window.dispatchEvent(new CustomEvent('ferrum-deeplink', \
+                      {{ detail: {body} }}));",
+                    argv_body = serde_json::to_string(&p.argv)
+                        .unwrap_or_else(|_| "[]".into()),
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
+        MessageType::SecondaryInstance => {
+            // Forward the secondary-instance event from Main as a
+            // `ferrum-secondary-instance` CustomEvent.
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::SecondaryInstancePayload,
+            >(payload) {
+                let detail = serde_json::json!({
+                    "from_pid": p.from_pid,
+                    "argv": p.argv,
+                    "launched_at_ms": p.launched_at_ms,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-secondary-instance', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
         _ => {}
     }
 }
@@ -1754,8 +1806,54 @@ const INJECTED_SHIM: &str = r#"(function() {
             share: function(id) {
                 return window.ferrum.invoke('shm:share', { id: String(id) });
             }
+        },
+        app: {
+            // ── Deep-link forwarding ──
+            // Subscribe to incoming `myscheme://` URLs. The callback
+            // receives an object:
+            //   { urls: ['myscheme://...', ...], origin: 'cold-start' | 'secondary-instance', argv: [...] }
+            // Returns a function that unsubscribes.
+            onDeepLink: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_deeplink_listeners) {
+                    window.__ferrum_deeplink_listeners = [];
+                }
+                window.__ferrum_deeplink_listeners.push(cb);
+                return function() {
+                    window.__ferrum_deeplink_listeners =
+                        window.__ferrum_deeplink_listeners.filter(function(x) { return x !== cb; });
+                };
+            },
+            // ── Secondary-instance forwarding ──
+            // Fires whenever a second process tried to launch this
+            // app and was redirected to the running primary. The
+            // callback receives:
+            //   { from_pid: <u32>, argv: [...], launched_at_ms: <u64> }
+            onSecondInstance: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_secondary_listeners) {
+                    window.__ferrum_secondary_listeners = [];
+                }
+                window.__ferrum_secondary_listeners.push(cb);
+                return function() {
+                    window.__ferrum_secondary_listeners =
+                        window.__ferrum_secondary_listeners.filter(function(x) { return x !== cb; });
+                };
+            },
+            // ── Launch args ──
+            // Returns the argv the *current* process was started with
+            // (as observed by the framework's Main process at boot).
+            // Useful for cold-start routing — e.g. "did the user open
+            // us with a file path?".
+            getLaunchArgs: function() {
+                // We publish argv via a `ferrum-launch-args` event
+                // dispatched synchronously on shim load (below). The
+                // caller can also re-read it at any time.
+                return (window.__ferrum_launch_args || []).slice();
+            }
         }
     };
+    window.__ferrum_launch_args = window.__ferrum_launch_args || [];
     window.addEventListener('ferrum-event', function(e) {
         var detail = e.detail || {};
         var eventName = detail.event;
@@ -1862,6 +1960,41 @@ const INJECTED_SHIM: &str = r#"(function() {
         list.forEach(function(cb) {
             try { cb(payload); } catch(err) { console.error(err); }
         });
+    });
+    window.addEventListener('ferrum-deeplink', function(e) {
+        var detail = e.detail || {};
+        var urls = Array.isArray(detail.urls) ? detail.urls.slice() : [];
+        var origin = detail.origin === 'secondary-instance' ? 'secondary-instance' : 'cold-start';
+        var argv = Array.isArray(detail.argv) ? detail.argv.slice() : [];
+        var payload = { urls: urls, origin: origin, argv: argv };
+        var list = window.__ferrum_deeplink_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
+        });
+        // Fire the deep links into the global `ferrum-listener`
+        // registry so `ferrum.app.listen("deeplink", cb)` works too.
+        if (window.__ferrum_listeners['deeplink']) {
+            window.__ferrum_listeners['deeplink'].forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        }
+    });
+    window.addEventListener('ferrum-secondary-instance', function(e) {
+        var detail = e.detail || {};
+        var payload = {
+            from_pid: detail.from_pid == null ? 0 : detail.from_pid,
+            argv: Array.isArray(detail.argv) ? detail.argv.slice() : [],
+            launched_at_ms: detail.launched_at_ms == null ? 0 : detail.launched_at_ms
+        };
+        var list = window.__ferrum_secondary_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
+        });
+        if (window.__ferrum_listeners['secondary-instance']) {
+            window.__ferrum_listeners['secondary-instance'].forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        }
     });
 })();
 "#;

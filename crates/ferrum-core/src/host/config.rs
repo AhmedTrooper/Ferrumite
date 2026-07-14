@@ -76,8 +76,68 @@ pub struct FerrumConfig {
     pub shortcuts: HashMap<String, String>,
     #[serde(default)]
     pub permissions: PermissionsConfig,
+    /// Single-instance + deep-link configuration. When present, the
+    /// framework enforces single-instance (using `bundle_id` as the
+    /// lock namespace) and treats any argv token whose scheme is in
+    /// `schemes` as a deep-link URL forwarded to the JS shim.
+    #[serde(default)]
+    pub deep_links: Option<DeepLinksConfig>,
+    /// Optional explicit bundle id (e.g. `com.example.myapp`). When
+    /// absent, the framework derives one from `app.name` (kebab-cased
+    /// + reverse-DNS-style prefix).
+    #[serde(default)]
+    pub bundle_id: Option<String>,
     #[serde(skip)]
     pub loaded_from_disk: bool,
+}
+
+/// Single-instance + URL-scheme config block.
+///
+/// ```json
+/// {
+///   "deep_links": {
+///     "bundle_id": "com.example.myapp",
+///     "schemes": ["myapp", "myapp-staging"],
+///     "disabled": false
+///   }
+/// }
+/// ```
+///
+/// `disabled: true` is useful for tests and CLI tools that want to
+/// skip the single-instance check entirely.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeepLinksConfig {
+    pub bundle_id: Option<String>,
+    #[serde(default)]
+    pub schemes: Vec<String>,
+    #[serde(default)]
+    pub disabled: bool,
+}
+
+impl DeepLinksConfig {
+    pub fn effective_bundle_id(&self, app_name: &str) -> String {
+        if let Some(b) = &self.bundle_id {
+            return b.clone();
+        }
+        // Derive from app name: reverse-DNS-ish. Strip non-identifier
+        // chars, lowercase, and prepend `com.ferrumite.`.
+        let slug: String = app_name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() {
+                    c.to_ascii_lowercase()
+                } else {
+                    '-'
+                }
+            })
+            .collect();
+        let trimmed = slug.trim_matches('-');
+        if trimmed.is_empty() {
+            "com.ferrumite.app".to_string()
+        } else {
+            format!("com.ferrumite.{}", trimmed)
+        }
+    }
 }
 
 impl Default for AppConfig {
@@ -110,6 +170,8 @@ impl Default for FerrumConfig {
             windows: Vec::new(),
             shortcuts,
             permissions: PermissionsConfig::default(),
+            deep_links: None,
+            bundle_id: None,
             loaded_from_disk: false,
         }
     }

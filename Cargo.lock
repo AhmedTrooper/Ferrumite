@@ -2409,6 +2409,7 @@ dependencies = [
  "ferrum-ipc-protocol",
  "ferrum-net",
  "ferrum-process-registry",
+ "ferrum-single-instance",
  "ipc-channel 0.18.3",
  "raw-window-handle",
  "serde",
@@ -2453,6 +2454,7 @@ dependencies = [
  "ferrum-sandbox",
  "ferrum-shm",
  "ferrum-shm-bridge",
+ "ferrum-single-instance",
  "flatbuffers",
  "ipc-channel 0.18.3",
  "libc",
@@ -2616,6 +2618,23 @@ dependencies = [
  "thiserror 2.0.18",
  "tracing",
  "uuid",
+]
+
+[[package]]
+name = "ferrum-single-instance"
+version = "0.1.0"
+dependencies = [
+ "crossbeam-channel",
+ "ipc-channel 0.18.3",
+ "libc",
+ "nix 0.31.3",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.18",
+ "tracing",
+ "uuid",
+ "windows 0.62.2",
 ]
 
 [[package]]
