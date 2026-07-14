@@ -1,0 +1,20 @@
+[package]
+name = "ferrum-net"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+ipc-channel = { workspace = true }
+parking_lot = "0.12.5"
+boa_engine = "0.21.1"
+reqwest = { version = "0.13.4", features = ["rustls", "socks"] }
+thiserror = "2.0.18"
+async-trait = "0.1.89"
+uuid = { version = "1.23.5", features = ["v4", "serde"] }
+url = { workspace = true, features = ["serde"] }

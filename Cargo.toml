@@ -11,6 +11,7 @@ members = [
     "crates/ferrum-sandbox",
     "crates/ferrum-macro",
     "crates/ferrum-helper",
+    "crates/ferrum-net",
     "crates/ferrum-shm",
     "plugins/ferrum-plugin-fs"
 ]

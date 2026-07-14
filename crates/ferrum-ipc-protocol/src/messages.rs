@@ -139,6 +139,12 @@ pub enum MessageType {
     /// process. Carries `kind ∈ {spawned, exited, failed, status,
     /// stdout, stderr}` plus the entry's `id`, `pid`, and event data.
     ProcessEvent = 43,
+
+    // ── Proxy layer (Main → JS, JS → Main) ──
+    /// JS → Main: change the active proxy configuration. The payload
+    /// describes which scope (call / window / app / global) is being
+    /// updated and the new config. `None` clears the scope.
+    ProxyConfigChanged = 44,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -501,4 +507,58 @@ pub struct ProcessEventPayload {
     pub pid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
+}
+
+// ── Proxy Configuration (JS ⇄ Main) ─────────────────────────────────────
+
+/// Stable scope identifier for proxy configuration. Mirrors `ferrum_net::ProxyScope`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxyScope {
+    /// Per-call override (highest priority; supplied in `ferrum.net.fetch` opts).
+    Call,
+    /// Bound to a single window label.
+    Window,
+    /// Bound to the entire app process.
+    App,
+    /// Global default consulted when no other scope applies.
+    Global,
+}
+
+/// Tag for where a proxy config originated (manual / PAC / system / etc).
+/// Mirrors `ferrum_net::ProxySourceKind`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ProxySourceKind {
+    Off,
+    Manual,
+    System,
+    Wpad,
+    Pac,
+    Inherited,
+}
+
+/// Wire-format proxy configuration. Sent from JS to Main to install a
+/// proxy at a particular scope. `None` clears the scope.
+///
+/// Fields use `serde_json::Value` for URLs so callers don't need to know
+/// the `url::Url` parser — the host resolves them at install time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyConfigPayload {
+    pub scope: ProxyScope,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope_id: Option<String>,
+    pub kind: ProxySourceKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub http: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub https: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub no_proxy: Option<String>,
+    /// PAC script source. When present, the proxy layer installs a PAC
+    /// script evaluated for URLs not handled by an explicit config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pac: Option<String>,
 }

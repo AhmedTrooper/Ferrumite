@@ -29,6 +29,12 @@ pub struct FerrumEngineCore {
     /// workers, helper subprocesses) flows through this registry so it
     /// can be enumerated, signaled, and tree-terminated on app quit.
     process_registry: Arc<ferrum_process_registry::ProcessRegistry>,
+    /// Built-in proxy layer. Holds the active scope configs (call /
+    /// window / app / global), the optional PAC script, and the shared
+    /// [`ProxyClient`] used by the asset server and plugins for outbound
+    /// HTTP. The static resolver itself is cheap to clone via `Arc` and
+    /// is wrapped by `PacResolver` when a PAC script is installed.
+    proxy_registry: Arc<ferrum_net::ProxyRegistry>,
 }
 
 impl FerrumEngineCore {
@@ -44,11 +50,16 @@ impl FerrumEngineCore {
         ));
         let shutdown_notifier = Arc::new(Notify::new());
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
+        let proxy_registry = ferrum_net::ProxyRegistry::new();
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
         // processes.
         register_process_commands(&router, &process_registry);
+
+        // Register `proxy:config` invoke command so JS (or Rust) can
+        // install/clear proxy configs at any of the four scopes.
+        register_proxy_commands(&router, &proxy_registry);
 
         // Install a listener that relays registry events to every
         // connected WebView via `MessageType::ProcessEvent` packets.
@@ -62,6 +73,7 @@ impl FerrumEngineCore {
             shutdown_notifier,
             config,
             process_registry,
+            proxy_registry,
         })
     }
 
@@ -76,7 +88,9 @@ impl FerrumEngineCore {
         ));
         let shutdown_notifier = Arc::new(Notify::new());
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
+        let proxy_registry = ferrum_net::ProxyRegistry::new();
         register_process_commands(&router, &process_registry);
+        register_proxy_commands(&router, &proxy_registry);
         install_process_event_forwarder(&router, &process_registry);
         Self {
             router,
@@ -84,6 +98,7 @@ impl FerrumEngineCore {
             shutdown_notifier,
             config: Arc::new(config),
             process_registry,
+            proxy_registry,
         }
     }
 
@@ -255,6 +270,14 @@ impl FerrumEngineCore {
     #[inline]
     pub fn process_registry(&self) -> Arc<ferrum_process_registry::ProcessRegistry> {
         Arc::clone(&self.process_registry)
+    }
+
+    /// Exposes the built-in proxy registry. The asset server, plugins,
+    /// and any Rust-side HTTP code should obtain their [`ProxyClient`]
+    /// from here so the active scope configs are honoured.
+    #[inline]
+    pub fn proxy_registry(&self) -> Arc<ferrum_net::ProxyRegistry> {
+        Arc::clone(&self.proxy_registry)
     }
 }
 
@@ -608,4 +631,92 @@ fn install_process_event_forwarder(
     registry.register_listener(Arc::new(IpcForwarder {
         router: Arc::clone(router),
     }));
+}
+
+/// Register the `proxy:config` invoke command on the router. JS code calls
+/// this through the standard `invoke('proxy:config', { ... })` pipeline.
+///
+/// The wire-format payload is [`ferrum_ipc_protocol::ProxyConfigPayload`]
+/// — we translate it to [`ferrum_net::ProxyConfig`] / [`ProxyScope`] / etc.
+/// at the boundary so the IPC protocol crate stays free of ferrum-net.
+fn register_proxy_commands(
+    router: &Arc<FerrumIpcRouter>,
+    registry: &Arc<ferrum_net::ProxyRegistry>,
+) {
+    use ferrum_ipc_protocol::messages::{
+        ProxyConfigPayload, ProxyScope as WireScope, ProxySourceKind as WireKind,
+    };
+    use ferrum_net::{ProxyScope, ProxySourceKind};
+
+    // Reusable closure that performs the actual config install. Kept
+    // outside the handler so the handler closure itself doesn't have to
+    // capture the `!Send` `ProxyRegistry` (which transitively holds a
+    // `boa_engine::Context`).
+    fn install_from_payload(
+        registry: &Arc<ferrum_net::ProxyRegistry>,
+        payload: ProxyConfigPayload,
+    ) -> Result<serde_json::Value, serde_json::Value> {
+        let scope = match payload.scope {
+            WireScope::Call => ProxyScope::Call,
+            WireScope::Window => ProxyScope::Window,
+            WireScope::App => ProxyScope::App,
+            WireScope::Global => ProxyScope::Global,
+        };
+        let kind = match payload.kind {
+            WireKind::Off => ProxySourceKind::Off,
+            WireKind::Manual => ProxySourceKind::Manual,
+            WireKind::System => ProxySourceKind::System,
+            WireKind::Wpad => ProxySourceKind::Wpad,
+            WireKind::Pac => ProxySourceKind::Pac,
+            WireKind::Inherited => ProxySourceKind::Inherited,
+        };
+        let empty = payload.http.is_none()
+            && payload.https.is_none()
+            && payload.fallback.is_none()
+            && payload.pac.is_none();
+        if empty && matches!(kind, ProxySourceKind::Off) {
+            registry.install(scope, None);
+            return Ok(serde_json::json!({
+                "ok": true,
+                "scope": payload.scope,
+                "cleared": true
+            }));
+        }
+        let cfg = ferrum_net::ProxyRegistry::build_config(
+            scope,
+            payload.scope_id.clone(),
+            kind,
+            payload.http.clone(),
+            payload.https.clone(),
+            payload.fallback.clone(),
+            payload.no_proxy.clone(),
+        )
+        .map_err(|e| serde_json::json!({ "err": format!("{e}") }))?;
+        if let Some(pac_src) = payload.pac.as_deref() {
+            registry.install_pac_source(Some(pac_src.to_string()));
+        }
+        registry.install(scope, Some(cfg));
+        Ok(serde_json::json!({ "ok": true, "scope": payload.scope }))
+    }
+
+    let registry_arc = Arc::clone(registry);
+    let handler = move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+        let payload: ProxyConfigPayload = serde_json::from_value(args)
+            .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+        install_from_payload(&registry_arc, payload)
+    };
+
+    // The router's register_command is async. We register synchronously by
+    // spinning up a short-lived runtime — `register_proxy_commands` is
+    // always called during bootstrap, before any other runtime is up.
+    let router_for_register = Arc::clone(router);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("proxy: build local runtime for register");
+    rt.block_on(async {
+        router_for_register
+            .register_command("proxy:config".to_string(), handler)
+            .await
+    });
 }

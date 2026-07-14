@@ -1159,6 +1159,7 @@ const INJECTED_SHIM: &str = r#"(function() {
     window.__ferrum_binary_listeners = window.__ferrum_binary_listeners || {};
     window.__ferrum_window_listeners = window.__ferrum_window_listeners || {};
     window.__ferrum_process_listeners = window.__ferrum_process_listeners || {};
+    window.__ferrum_proxy_listeners = window.__ferrum_proxy_listeners || {};
     window.ferrum = {
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
@@ -1254,6 +1255,79 @@ const INJECTED_SHIM: &str = r#"(function() {
             onFailed: function(cb)  { return window.ferrum.process.onEvent('failed', cb); },
             onStdout: function(cb)  { return window.ferrum.process.onEvent('stdout', cb); },
             onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); }
+        },
+        net: {
+            // Configure the proxy layer. `scope` is one of
+            //   'call' | 'window' | 'app' | 'global'
+            // `options` may include: http, https, fallback, no_proxy,
+            // pac (a JS string body), scope_id, kind (off|manual|system|wpad|pac|inherited).
+            // Passing { kind: 'off' } with no other fields clears the scope.
+            config: function(scope, options) {
+                return window.ferrum.invoke('proxy:config', {
+                    scope: scope || 'global',
+                    scope_id: options && options.scope_id ? options.scope_id : null,
+                    kind: (options && options.kind) || 'manual',
+                    http: (options && options.http) || null,
+                    https: (options && options.https) || null,
+                    fallback: (options && options.fallback) || null,
+                    no_proxy: (options && options.no_proxy) || null,
+                    pac: (options && options.pac) || null
+                });
+            },
+            // Per-call proxy override used by `fetch` (set before calling
+            // fetch to influence how this request is routed).
+            setCallProxy: function(options) {
+                return window.ferrum.net.config('call', options || {});
+            },
+            // Convenience wrapper: configure + dispatch a fetch through
+            // the proxy layer. Returns a Promise that resolves with the
+            // response body string (or rejects on transport error).
+            fetch: function(url, options) {
+                options = options || {};
+                var proxyOpts = options.proxy || null;
+                var headerOverrides = options.headers || {};
+                var method = (options.method || 'GET').toUpperCase();
+                var scope = proxyOpts ? 'call' : null;
+                var promise = null;
+                if (scope) {
+                    promise = window.ferrum.net.setCallProxy(proxyOpts);
+                }
+                var doFetch = function() {
+                    return new Promise(function(resolve, reject) {
+                        try {
+                            var r = window.fetch(url, {
+                                method: method,
+                                headers: headerOverrides,
+                                body: options.body == null ? null : options.body,
+                                credentials: options.credentials || 'omit'
+                            });
+                            r.then(function(resp) {
+                                resp.text().then(function(body) {
+                                    resolve({
+                                        status: resp.status,
+                                        ok: resp.ok,
+                                        headers: Object.fromEntries(resp.headers.entries()),
+                                        body: body
+                                    });
+                                }, reject);
+                            }, reject);
+                        } catch(err) { reject(err); }
+                    });
+                };
+                return promise ? promise.then(doFetch, doFetch) : doFetch();
+            },
+            onEvent: function(name, cb) {
+                var key = String(name);
+                if (!window.__ferrum_proxy_listeners[key]) {
+                    window.__ferrum_proxy_listeners[key] = [];
+                }
+                window.__ferrum_proxy_listeners[key].push(cb);
+                return function() {
+                    window.__ferrum_proxy_listeners[key] = window.__ferrum_proxy_listeners[key].filter(
+                        function(x) { return x !== cb; });
+                };
+            },
+            onConfigChanged: function(cb) { return window.ferrum.net.onEvent('config-changed', cb); }
         }
     };
     window.addEventListener('ferrum-event', function(e) {
@@ -1304,6 +1378,17 @@ const INJECTED_SHIM: &str = r#"(function() {
         };
         fire(window.__ferrum_process_listeners[kind], { id: id, pid: pid, data: data });
         fire(window.__ferrum_process_listeners['*'], { id: id, pid: pid, kind: kind, data: data });
+    });
+    window.addEventListener('ferrum-proxy-event', function(e) {
+        var detail = e.detail || {};
+        var fire = function(list, payload) {
+            if (!list) return;
+            list.forEach(function(cb) {
+                try { cb(payload); } catch(err) { console.error(err); }
+            });
+        };
+        fire(window.__ferrum_proxy_listeners[detail.event], detail.data);
+        fire(window.__ferrum_proxy_listeners['*'], detail);
     });
 })();
 "#;

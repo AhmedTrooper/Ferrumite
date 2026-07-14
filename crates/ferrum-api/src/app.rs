@@ -422,6 +422,20 @@ impl App {
         self.registry.get(label)
     }
 
+    /// Returns a shared [`ferrum_net::ProxyClient`] keyed by `caller`
+    /// (typically a window label or `"main"`). Outbound HTTP from the
+    /// asset server, plugins, or any custom Rust-side module should
+    /// route through this client so the active proxy configuration is
+    /// honoured.
+    pub fn proxy_client(
+        &self,
+        caller: Option<&str>,
+    ) -> std::result::Result<ferrum_net::ProxyClient, ferrum_net::ProxyError> {
+        self.core
+            .proxy_registry()
+            .client(caller.map(|s| s.to_string()))
+    }
+
     /// List all registered window labels. Mirrors the
     /// `WindowRegistry::list_labels` API.
     pub fn list_windows(&self) -> Vec<String> {
