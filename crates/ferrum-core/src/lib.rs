@@ -6,6 +6,8 @@ pub mod ipc;
 pub mod plugin_host;
 pub mod plugin_worker;
 
+pub use ferrum_macro::ferrum_command as command;
+
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
 use std::sync::Arc;
