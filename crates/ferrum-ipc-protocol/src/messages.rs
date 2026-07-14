@@ -145,6 +145,12 @@ pub enum MessageType {
     /// describes which scope (call / window / app / global) is being
     /// updated and the new config. `None` clears the scope.
     ProxyConfigChanged = 44,
+
+    // ── Persistent app config (Main → JS) ──
+    /// Main → JS: the config store changed (in-memory mutation or live
+    /// disk reload). The payload identifies the scope, path, new value,
+    /// and the origin of the change.
+    ConfigChanged = 45,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -561,4 +567,99 @@ pub struct ProxyConfigPayload {
     /// script evaluated for URLs not handled by an explicit config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pac: Option<String>,
+}
+
+// ── Persistent App Config + Secrets (JS ⇄ Main) ────────────────────────
+
+/// Stable scope identifier for config payloads. Mirrors
+/// `ferrum_config::Scope`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum ConfigScope {
+    /// Per-window config. `label` is the window's stable identifier.
+    Window { label: String },
+    /// App-wide config.
+    App,
+    /// Global default.
+    Global,
+}
+
+/// What operation a [`ConfigPayload`] represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConfigOp {
+    /// Read a value (returns the current JSON).
+    Get,
+    /// Set / overwrite a value.
+    Set,
+    /// Remove a value (`path` is required).
+    Remove,
+    /// Reset every value at the given scope.
+    Reset,
+}
+
+/// Read or mutate a config entry. The handler on Main responds with a
+/// normal `CommandResponse`. For change notifications pushed from Main to
+/// JS we use [`MessageType::ConfigChanged`] (see below).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigPayload {
+    pub scope: ConfigScope,
+    pub op: ConfigOp,
+    /// Dotted path (e.g. `"ui.theme"`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// New value (only meaningful for `op = set`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+}
+
+/// Read, write, or delete a secret stored in the OS keyring.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecretPayload {
+    /// Key under which the secret is stored.
+    pub key: String,
+    /// Operation to perform (get/set/delete). Required because the
+    /// absence of `value` is ambiguous.
+    pub op: SecretOp,
+    /// Secret material (only meaningful for `op = set`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+}
+
+/// What operation a [`SecretPayload`] represents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SecretOp {
+    /// Read a value (returns the current string).
+    Get,
+    /// Set / overwrite a value.
+    Set,
+    /// Delete a value.
+    Delete,
+}
+
+/// Wire-format config change event, pushed from Main → JS whenever the
+/// store updates (either from in-memory mutation or a live-reload from
+/// disk).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConfigChangedPayload {
+    pub scope: ConfigScope,
+    /// Dotted path that changed, or `"*"` when the change originates from
+    /// a disk reload and we don't know the exact path.
+    pub path: String,
+    /// New value, or `None` when the path was removed. For full-document
+    /// disk reloads this carries the new full value tree.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<serde_json::Value>,
+    /// Where the change came from.
+    pub origin: ConfigChangeWireOrigin,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ConfigChangeWireOrigin {
+    /// A direct in-memory mutation via `set` / `remove` / `reset`.
+    Memory,
+    /// The on-disk file changed and the watcher reloaded it.
+    Disk,
 }

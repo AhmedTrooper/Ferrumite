@@ -35,6 +35,12 @@ pub struct FerrumEngineCore {
     /// HTTP. The static resolver itself is cheap to clone via `Arc` and
     /// is wrapped by `PacResolver` when a PAC script is installed.
     proxy_registry: Arc<ferrum_net::ProxyRegistry>,
+    /// Persistent app configuration + OS-keyring-backed secrets. All
+    /// reads/writes flow through here so JS and Rust code see the same
+    /// view. Live-reload from disk is enabled by default.
+    config_store: Arc<ferrum_config::ConfigStore>,
+    /// Secret store. Namespaced by the app's reverse-DNS bundle id.
+    secret_store: Arc<ferrum_config::SecretStore>,
 }
 
 impl FerrumEngineCore {
@@ -51,6 +57,11 @@ impl FerrumEngineCore {
         let shutdown_notifier = Arc::new(Notify::new());
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
         let proxy_registry = ferrum_net::ProxyRegistry::new();
+        let config_store = ferrum_config::ConfigStore::new(config_file_dir());
+        let _ = config_store.watch();
+        let bundle_id = std::env::var("FERRUMITE_BUNDLE_ID")
+            .unwrap_or_else(|_| "com.ferrumite.app".into());
+        let secret_store = ferrum_config::SecretStore::new(bundle_id);
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
@@ -60,6 +71,11 @@ impl FerrumEngineCore {
         // Register `proxy:config` invoke command so JS (or Rust) can
         // install/clear proxy configs at any of the four scopes.
         register_proxy_commands(&router, &proxy_registry);
+
+        // Register `config:*` and `secret:*` invoke commands so JS can
+        // read/write persistent config + OS-keyring secrets.
+        register_config_commands(&router, &config_store, &secret_store);
+        install_config_change_forwarder(&router, &config_store);
 
         // Install a listener that relays registry events to every
         // connected WebView via `MessageType::ProcessEvent` packets.
@@ -74,6 +90,8 @@ impl FerrumEngineCore {
             config,
             process_registry,
             proxy_registry,
+            config_store,
+            secret_store,
         })
     }
 
@@ -89,8 +107,13 @@ impl FerrumEngineCore {
         let shutdown_notifier = Arc::new(Notify::new());
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
         let proxy_registry = ferrum_net::ProxyRegistry::new();
+        let config_store = ferrum_config::ConfigStore::new(
+            std::env::temp_dir().join("ferrum_config_bootstrap_for_test"),
+        );
+        let secret_store = ferrum_config::SecretStore::new("com.ferrumite.test");
         register_process_commands(&router, &process_registry);
         register_proxy_commands(&router, &proxy_registry);
+        register_config_commands(&router, &config_store, &secret_store);
         install_process_event_forwarder(&router, &process_registry);
         Self {
             router,
@@ -99,6 +122,8 @@ impl FerrumEngineCore {
             config: Arc::new(config),
             process_registry,
             proxy_registry,
+            config_store,
+            secret_store,
         }
     }
 
@@ -279,6 +304,33 @@ impl FerrumEngineCore {
     pub fn proxy_registry(&self) -> Arc<ferrum_net::ProxyRegistry> {
         Arc::clone(&self.proxy_registry)
     }
+
+    /// Exposes the persistent app config store. The store is
+    /// hierarchical (window / app / global), file-backed, and live-reloads
+    /// from disk. Reads and writes from JS flow through this.
+    #[inline]
+    pub fn config_store(&self) -> Arc<ferrum_config::ConfigStore> {
+        Arc::clone(&self.config_store)
+    }
+
+    /// Exposes the OS-keyring-backed secret store. Backed by macOS
+    /// Keychain, Windows Credential Manager, or Linux Secret Service
+    /// depending on the host platform.
+    #[inline]
+    pub fn secret_store(&self) -> Arc<ferrum_config::SecretStore> {
+        Arc::clone(&self.secret_store)
+    }
+}
+
+/// Compute the on-disk config directory: `<project>/.ferrumite/config`
+/// (resolved relative to the current working directory). The directory
+/// is created on demand by [`ferrum_config::ConfigStore::new`].
+fn config_file_dir() -> std::path::PathBuf {
+    let dir = std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join(".ferrumite")
+        .join("config");
+    dir
 }
 
 /// Register `process:spawn`, `process:list`, `process:get`,
@@ -718,5 +770,184 @@ fn register_proxy_commands(
         router_for_register
             .register_command("proxy:config".to_string(), handler)
             .await
+    });
+}
+
+/// Register `config:get`, `config:set`, `config:remove`, `config:reset`,
+/// `secret:get`, `secret:set`, and `secret:delete` invoke commands on the
+/// router. Each one translates a wire-format payload into the equivalent
+/// [`ferrum_config`] call and returns the result as JSON.
+///
+/// We intentionally keep the handler synchronous: the registry operations
+/// are all in-memory + small fsyncs, so we don't need an async runtime
+/// per command.
+fn register_config_commands(
+    router: &Arc<FerrumIpcRouter>,
+    config_store: &Arc<ferrum_config::ConfigStore>,
+    secret_store: &Arc<ferrum_config::SecretStore>,
+) {
+    use ferrum_ipc_protocol::messages::{
+        ConfigOp, ConfigPayload, ConfigScope as WireScope, SecretOp, SecretPayload,
+    };
+    use ferrum_config::Scope;
+
+    fn wire_to_scope(w: WireScope) -> Scope {
+        match w {
+            WireScope::Window { label } => Scope::Window { label },
+            WireScope::App => Scope::App,
+            WireScope::Global => Scope::Global,
+        }
+    }
+
+    let config_store_a = Arc::clone(config_store);
+    let config_handler = move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+        let payload: ConfigPayload = serde_json::from_value(args)
+            .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+        let scope = wire_to_scope(payload.scope);
+        match payload.op {
+            ConfigOp::Get => {
+                let path = payload
+                    .path
+                    .as_deref()
+                    .ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+                match config_store_a.get(&scope, path) {
+                    Some(v) => Ok(serde_json::json!({ "ok": true, "value": v })),
+                    None => Err(serde_json::json!({
+                        "err": format!("not found: {path}")
+                    })),
+                }
+            }
+            ConfigOp::Set => {
+                let path = payload
+                    .path
+                    .clone()
+                    .ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+                let value = payload
+                    .value
+                    .clone()
+                    .ok_or_else(|| serde_json::json!({ "err": "missing value" }))?;
+                config_store_a
+                    .set(scope, path, value)
+                    .map_err(|e| serde_json::json!({ "err": format!("{e}") }))?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            ConfigOp::Remove => {
+                let path = payload
+                    .path
+                    .as_deref()
+                    .ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+                config_store_a
+                    .remove(scope, path)
+                    .map_err(|e| serde_json::json!({ "err": format!("{e}") }))?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            ConfigOp::Reset => {
+                config_store_a
+                    .reset(scope)
+                    .map_err(|e| serde_json::json!({ "err": format!("{e}") }))?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+        }
+    };
+
+    let secret_store_a = Arc::clone(secret_store);
+    let secret_handler = move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+        let payload: SecretPayload = serde_json::from_value(args)
+            .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+        match payload.op {
+            SecretOp::Get => match secret_store_a.get(&payload.key) {
+                Ok(s) => Ok(serde_json::json!({ "ok": true, "value": s })),
+                Err(ferrum_config::SecretError::NotFound(_)) => {
+                    Err(serde_json::json!({ "err": "not found" }))
+                }
+                Err(e) => Err(serde_json::json!({ "err": format!("{e}") })),
+            },
+            SecretOp::Set => {
+                let v = payload
+                    .value
+                    .as_deref()
+                    .ok_or_else(|| serde_json::json!({ "err": "missing value" }))?;
+                secret_store_a
+                    .set(&payload.key, v)
+                    .map_err(|e| serde_json::json!({ "err": format!("{e}") }))?;
+                Ok(serde_json::json!({ "ok": true }))
+            }
+            SecretOp::Delete => match secret_store_a.delete(&payload.key) {
+                Ok(()) => Ok(serde_json::json!({ "ok": true })),
+                Err(ferrum_config::SecretError::NotFound(_)) => {
+                    Err(serde_json::json!({ "err": "not found" }))
+                }
+                Err(e) => Err(serde_json::json!({ "err": format!("{e}") })),
+            },
+        }
+    };
+
+    let router_for_register = Arc::clone(router);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("config: build local runtime for register");
+    rt.block_on(async {
+        router_for_register
+            .register_command("config:exec".to_string(), config_handler)
+            .await;
+        router_for_register
+            .register_command("secret:exec".to_string(), secret_handler)
+            .await;
+    });
+}
+
+/// Subscribe to the [`ConfigStore`]'s change list and forward every event
+/// as a `MessageType::ConfigChanged` packet to the App process. The App
+/// translates the packet into a `ferrum-config-changed` CustomEvent on
+/// every WebView.
+fn install_config_change_forwarder(
+    router: &Arc<FerrumIpcRouter>,
+    config_store: &Arc<ferrum_config::ConfigStore>,
+) {
+    use ferrum_ipc_protocol::messages::{
+        ConfigChangedPayload, ConfigChangeWireOrigin, ConfigScope as WireScope,
+        MessageHeader, MessageType,
+    };
+    use ferrum_config::{ConfigChange, ConfigChangeOrigin, Scope};
+
+    fn wire_scope(s: &Scope) -> WireScope {
+        match s {
+            Scope::Window { label } => WireScope::Window { label: label.clone() },
+            Scope::App => WireScope::App,
+            Scope::Global => WireScope::Global,
+        }
+    }
+
+    let router = Arc::clone(router);
+    config_store.on_change(move |change: ConfigChange| {
+        let origin = match change.origin {
+            ConfigChangeOrigin::Memory => ConfigChangeWireOrigin::Memory,
+            ConfigChangeOrigin::Disk => ConfigChangeWireOrigin::Disk,
+        };
+        let payload = ConfigChangedPayload {
+            scope: wire_scope(&change.scope),
+            path: change.path,
+            value: change.value,
+            origin,
+        };
+        let body = match serde_json::to_vec(&payload) {
+            Ok(b) => b,
+            Err(_) => return,
+        };
+        let header = MessageHeader::new(
+            MessageType::ConfigChanged,
+            0,
+            0,
+            0,
+            body.len() as u32,
+        );
+        let router = Arc::clone(&router);
+        tokio::spawn(async move {
+            use crate::ipc::ProcessIdentity;
+            let _ = router
+                .dispatch_packet(ProcessIdentity::App, &header, &body)
+                .await;
+        });
     });
 }

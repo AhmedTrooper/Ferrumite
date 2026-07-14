@@ -1,0 +1,22 @@
+[package]
+name = "ferrum-config"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[features]
+default = ["watch"]
+# Filesystem watcher for live config reload. Disable for environments
+# where notify's FSEvents/inotify backends aren't desired.
+watch = ["dep:notify"]
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+tracing = { workspace = true }
+thiserror = "2.0.18"
+parking_lot = "0.12.5"
+notify = { version = "8.0.0", optional = true }
+keyring = "4.1.4"

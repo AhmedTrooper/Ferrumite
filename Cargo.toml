@@ -5,6 +5,7 @@ members = [
     "crates/ferrum-api",
     "crates/ferrum-plugin-api",
     "crates/ferrum-core",
+    "crates/ferrum-config",
     "crates/ferrum-ipc-protocol",
     "crates/ferrum-process-registry",
     "crates/ferrum-runtime",

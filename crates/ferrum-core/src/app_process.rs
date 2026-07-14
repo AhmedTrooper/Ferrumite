@@ -20,8 +20,9 @@ use tokio::runtime::Builder as RuntimeBuilder;
 
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
-    CloseConfirmPayload, CommandRequest, CommandResponse, HandshakeMessage, MessageHeader,
-    MessageType, ProcessEventKind, ProcessEventPayload, WindowCommandPayload, WindowConfig,
+    CloseConfirmPayload, CommandRequest, CommandResponse, ConfigChangeWireOrigin,
+    ConfigChangedPayload, ConfigScope, HandshakeMessage, MessageHeader, MessageType,
+    ProcessEventKind, ProcessEventPayload, WindowCommandPayload, WindowConfig,
     WindowCreatePayload, WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
@@ -1011,6 +1012,30 @@ impl ApplicationHandler<AppEvent> for AppProcess {
     }
 }
 
+/// Convert a [`ConfigChangedPayload`] into a JSON object suitable for
+/// embedding inside a `ferrum-config-changed` CustomEvent detail. The
+/// shape mirrors `ConfigPayload` so the JS shim's `onChange` handlers
+/// can consume `scope`, `path`, `value`, `origin` uniformly.
+fn config_change_detail(p: &ConfigChangedPayload) -> serde_json::Value {
+    let scope = match &p.scope {
+        ConfigScope::Window { label } => {
+            serde_json::json!({ "kind": "window", "label": label })
+        }
+        ConfigScope::App => serde_json::json!({ "kind": "app" }),
+        ConfigScope::Global => serde_json::json!({ "kind": "global" }),
+    };
+    let origin = match p.origin {
+        ConfigChangeWireOrigin::Memory => "memory",
+        ConfigChangeWireOrigin::Disk => "disk",
+    };
+    serde_json::json!({
+        "scope": scope,
+        "path": p.path,
+        "value": p.value,
+        "origin": origin,
+    })
+}
+
 /// Forward a Main → helper packet directly to a WebView for evaluation.
 /// Used by `AppProcess::handle_ipc_packet` for non-window-management
 /// messages (EmitEvent, CommandResponse).
@@ -1084,6 +1109,22 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                 let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
                 let script = format!(
                     "window.dispatchEvent(new CustomEvent('ferrum-process-event', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
+        MessageType::ConfigChanged => {
+            // Forward Main's config-store change to JS as a
+            // `ferrum-config-changed` CustomEvent. The JS shim's
+            // `window.ferrum.config.onChange` helper dispatches by scope +
+            // path.
+            if let Ok(p) = serde_json::from_slice::<ConfigChangedPayload>(payload) {
+                let detail = config_change_detail(&p);
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-config-changed', \
                      {{ detail: {body} }}));",
                     body = body
                 );
@@ -1328,6 +1369,94 @@ const INJECTED_SHIM: &str = r#"(function() {
                 };
             },
             onConfigChanged: function(cb) { return window.ferrum.net.onEvent('config-changed', cb); }
+        },
+        config: {
+            // `scope` is one of 'window' (with optional label) | 'app' | 'global'.
+            // `path` is a dotted path (e.g. "ui.theme"). `value` is required for
+            // 'set'. The handler on Main returns
+            //   { ok: true, value: <json> }   on get / set success
+            //   { ok: true }                  on remove / reset success
+            //   { err: '<msg>' }              on failure
+            _scopeToWire: function(scope, label) {
+                if (typeof scope !== 'string') scope = 'app';
+                if (scope === 'window') {
+                    return { kind: 'window', label: label || null };
+                }
+                if (scope === 'global') return { kind: 'global' };
+                return { kind: 'app' };
+            },
+            get: function(scope, path, label) {
+                return window.ferrum.invoke('config:exec', {
+                    scope: window.ferrum.config._scopeToWire(scope, label),
+                    op: 'get',
+                    path: path
+                });
+            },
+            set: function(scope, path, value, label) {
+                return window.ferrum.invoke('config:exec', {
+                    scope: window.ferrum.config._scopeToWire(scope, label),
+                    op: 'set',
+                    path: path,
+                    value: value == null ? null : value
+                });
+            },
+            remove: function(scope, path, label) {
+                return window.ferrum.invoke('config:exec', {
+                    scope: window.ferrum.config._scopeToWire(scope, label),
+                    op: 'remove',
+                    path: path
+                });
+            },
+            reset: function(scope, label) {
+                return window.ferrum.invoke('config:exec', {
+                    scope: window.ferrum.config._scopeToWire(scope, label),
+                    op: 'reset'
+                });
+            },
+            // Subscribe to live config changes. `cb` is invoked with
+            //   { scope: { kind, label? }, path, value, origin }
+            // where `origin` is 'memory' (direct mutation) or 'disk' (live
+            // reload). The optional `scopeFilter` and `pathFilter` restrict
+            // the events the listener receives (string prefix match on
+            // path; '*' on scope matches every scope).
+            onChange: function(cb, scopeFilter, pathFilter) {
+                if (!window.__ferrum_config_listeners) {
+                    window.__ferrum_config_listeners = { '*': [], by_path: {} };
+                }
+                var entry = { cb: cb, scope: scopeFilter || '*', path: pathFilter || null };
+                window.__ferrum_config_listeners['*'].push(entry);
+                return function() {
+                    window.__ferrum_config_listeners['*'] =
+                        window.__ferrum_config_listeners['*'].filter(function(x) {
+                            return x !== entry;
+                        });
+                };
+            }
+        },
+        secret: {
+            // `key` names the secret. `value` is required for `set`. Returns
+            //   { ok: true, value: '<string>' } on get
+            //   { ok: true }                   on set / delete
+            //   { err: '<msg>' }               on failure (including not-found)
+            get: function(key) {
+                return window.ferrum.invoke('secret:exec', {
+                    key: String(key),
+                    op: 'get'
+                });
+            },
+            set: function(key, value) {
+                return window.ferrum.invoke('secret:exec', {
+                    key: String(key),
+                    op: 'set',
+                    value: value == null ? '' : String(value)
+                });
+            },
+            delete: function(key) {
+                return window.ferrum.invoke('secret:exec', {
+                    key: String(key),
+                    op: 'delete'
+                });
+            }
         }
     };
     window.addEventListener('ferrum-event', function(e) {
@@ -1389,6 +1518,29 @@ const INJECTED_SHIM: &str = r#"(function() {
         };
         fire(window.__ferrum_proxy_listeners[detail.event], detail.data);
         fire(window.__ferrum_proxy_listeners['*'], detail);
+    });
+    window.addEventListener('ferrum-config-changed', function(e) {
+        var detail = e.detail || {};
+        var scope = detail.scope || { kind: 'app' };
+        var path = String(detail.path || '*');
+        var matches = function(entry) {
+            if (entry.scope && entry.scope !== '*') {
+                var want = entry.scope;
+                var have = scope.kind || 'app';
+                if (want !== have) return false;
+                if (want === 'window' && entry.label && scope.label !== entry.label) return false;
+            }
+            if (entry.path) {
+                if (entry.path !== path && path.indexOf(entry.path) !== 0) return false;
+            }
+            return true;
+        };
+        var list = (window.__ferrum_config_listeners || {})['*'] || [];
+        list.forEach(function(entry) {
+            if (matches(entry)) {
+                try { entry.cb(detail); } catch(err) { console.error(err); }
+            }
+        });
     });
 })();
 "#;
