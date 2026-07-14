@@ -1,0 +1,473 @@
+# Ferrumite — Problem Tracker
+
+> **Workflow**: Fix 1 problem at a time. After each fix run `cargo check`. If check passes, use the commit message below.
+> **Format**: `git add . && git commit -m "message"`
+> **Rule**: Never fix multiple problems in one attempt.
+
+---
+
+## Status Legend
+
+| Symbol | Meaning |
+|--------|---------|
+| ⬜ | Not started |
+| 🔧 | In progress |
+| ✅ | Complete (cargo check passed) |
+
+---
+
+## Problems
+
+---
+
+### P-01 — Runtime Panic: nested `block_on` inside tokio runtime
+
+- **Status**: ✅ Completed
+- **Severity**: 🔴 CRITICAL — crashes on every `cargo run -p ferrum-api`
+- **Root cause**: `FerrumIpcRouter.handlers` is a `tokio::sync::Mutex`. Every `register_*` function in `lib.rs` builds its own local `tokio::runtime::Builder::new_current_thread().block_on(...)` to satisfy the async `register_command`. When `ferrum-api` (`#[tokio::main]`) calls `bootstrap()`, all these nested `block_on` calls panic.
+- **Files**:
+  - `crates/ferrum-core/src/ipc/mod.rs`
+  - `crates/ferrum-core/src/lib.rs` (all `register_*` functions)
+- **Approach**:
+  1. In `ipc/mod.rs` change `handlers: tokio::sync::Mutex<HashMap<...>>` → `handlers: parking_lot::Mutex<HashMap<...>>`
+  2. Make `register_command` a plain sync `fn` — just `self.handlers.lock().insert(name, handler)`
+  3. In `run_loop` change `router.handlers.lock().await` → `router.handlers.lock()`
+  4. In every `register_*` function, delete the local `let rt = tokio::runtime::Builder::new_current_thread()...block_on(...)` blocks and call `register_command` directly (it is now sync)
+  5. Remove the `tokio::spawn` wrappers in `register_process_commands` that only existed to satisfy the async signature
+- **Commit**:
+```
+git add . && git commit -m "fix: switch IpcRouter handler map to parking_lot::Mutex to allow sync registration from within async runtime"
+```
+
+---
+
+### P-02 — All compiler warnings cleanup
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟡 Warnings only — does not affect runtime
+- **Root cause**: Multiple unused imports and dead-code fields accumulated across several crates as stubs were added.
+- **Files and exact fixes**:
+
+| File | Line | Fix |
+|------|------|-----|
+| `app_process.rs` | 23 | Remove `CommandResponse` from import |
+| `app_process.rs` | 25 | Remove `ProcessEventKind` from import |
+| `app_process.rs` | 667 | Add `#[allow(dead_code)]` above `send_query_result_value` |
+| `app_process.rs` | 191,194 | Add `#[allow(dead_code)]` above `config` and `first_frame_seen` fields on `WindowEntry` |
+| `plugin_host/mod.rs` | 2 | Remove `ChannelGrantPayload`, `PluginSpawnPayload` |
+| `plugin_host/mod.rs` | 4 | Remove `IpcOneShotServer`, `IpcReceiver` |
+| `plugin_host/mod.rs` | 32-34 | Prefix `workers`, `renderer_endpoint`, `gpu_endpoint` with `_` |
+| `plugin_worker/mod.rs` | 4,7,8,9 | Remove `PluginWorkerExecPayload`, `IpcReceiver`, `Component`, `Engine`, `Linker`, `Store` |
+| `lib.rs` | 671 | Remove `use ferrum_ipc_protocol::codec::serialize_header` |
+| `lib.rs` | 1161-1162 | Remove `ClipboardReadTextRequest`, `DialogMessageResponse` |
+| `ferrum-single-instance/lib.rs` | 136 | Add `#[allow(dead_code)]` on `LockGuard.inner` (RAII guard) |
+| `ferrum-single-instance/unix_impl.rs` | 26 | Add `#[allow(dead_code)]` on `PlatformLock.file` (RAII guard) |
+| `ferrum-os/notifications.rs` | 125 | Add `#[allow(dead_code)]` on `ActionListeners.label_to_id` |
+| `ferrum-updater/rollback.rs` | 68 | Add `#[allow(dead_code)]` on `RegistryInner.dir` |
+
+- **Commit**:
+```
+git add . && git commit -m "chore: fix all compiler warnings - remove unused imports and annotate intentional dead code fields"
+```
+
+---
+
+### P-03 — `emit_event` wire format not verified
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Silent bug — JS events may never fire
+- **Root cause**: `dispatch_packet_to_webview` in `app_process.rs:1046` parses `EmitEvent` payloads as `[4-byte BE name_len][name bytes][body bytes]`. The `emit_event()` function in `ipc/mod.rs` must produce this exact binary frame. If it writes raw JSON `{"event":"...","data":{...}}` instead, the name-length parser silently fails and no event reaches JS.
+- **Files**:
+  - `crates/ferrum-core/src/ipc/mod.rs` — `emit_event()` and `emit_binary_event()`
+- **Approach**:
+  1. Read `emit_event()` in `ipc/mod.rs`
+  2. Verify it writes: `u32::to_be_bytes(name.len())` + `name.as_bytes()` + `json_body_bytes`
+  3. If it writes a JSON envelope instead, rewrite to the correct binary format
+  4. Verify `emit_binary_event()` writes: `u32::to_be_bytes(name.len())` + `name.as_bytes()` + `raw_bytes` (the binary detection at `app_process.rs:1053` checks `body[0] != b'{'`)
+- **Commit**:
+```
+git add . && git commit -m "fix: verify and correct EmitEvent binary frame format to match dispatch_packet_to_webview parser"
+```
+
+---
+
+### P-04 — Dynamic `window:create` not exposed to JS
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — JS cannot open new windows at runtime
+- **Root cause**: The Rust side already handles `MessageType::WindowCreate` in `app_process.rs:358` and `AppEvent::CreateWindow` in the event loop. But there is no `window:create` command registered on the router in `lib.rs`, and the `INJECTED_SHIM` JS object has no `create` method on `window.ferrum.window`.
+- **Files**:
+  - `crates/ferrum-core/src/lib.rs` — register the invoke command in `bootstrap()`
+  - `crates/ferrum-core/src/app_process.rs` — add `create` method to `INJECTED_SHIM`
+- **Approach**:
+  1. In `INJECTED_SHIM`, add to `window.ferrum.window`: `create: function(config) { return window.ferrum.invoke('window:create', config || {}); }`
+  2. In `lib.rs` `bootstrap()`, register a `window:create` handler that deserializes `WindowConfig` from args, builds a `WindowCreatePayload`, and dispatches a `MessageType::WindowCreate` packet to `ProcessIdentity::App`
+- **Commit**:
+```
+git add . && git commit -m "feat: expose window:create invoke command and add JS shim method for runtime window creation"
+```
+
+---
+
+### P-05 — File write missing from `ferrum-plugin-fs`
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Feature gap — plugin filesystem is read-only
+- **Root cause**: `ferrum-plugin-fs` only has `read_text_file`, `read_bytes`, `list_dir`, `stat`. No write commands exist, so JS apps cannot persist any data through the plugin FS layer.
+- **Files**:
+  - `crates/ferrum-plugin-fs/src/lib.rs`
+- **Approach**:
+  1. Add `write_text_file(base, relative, content: String)` — reuse existing `resolve_within()` path guard, then `std::fs::write(resolved, content.as_bytes())`
+  2. Add `write_bytes(base, relative, bytes: Vec<u8>)` — same guard, `std::fs::write(resolved, &bytes)`
+  3. Register `fs:write-text` and `fs:write-bytes` invoke handlers in `on_load`
+  4. Check `fs:write` permission via `enforcer.verify_path_permission(token, path, "fs:write")` before executing
+- **Commit**:
+```
+git add . && git commit -m "feat: add write_text_file and write_bytes to ferrum-plugin-fs with capability-gated path enforcement"
+```
+
+---
+
+### P-06 — System tray not implemented
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — no tray icon support despite `keep_alive_on_window_all_closed` flag existing
+- **Root cause**: `AppProcess` has a `keep_alive_on_window_all_closed: bool` flag explicitly for background/tray apps, but there is no `TrayIcon` implementation anywhere. The flag exists but has no tray to go with it.
+- **Files**:
+  - `crates/ferrum-core/src/app_process.rs`
+  - `crates/ferrum-core/Cargo.toml`
+  - `crates/ferrum-ipc-protocol/src/messages.rs`
+- **Approach**:
+  1. Add `tray-icon = "0.19"` to `ferrum-core/Cargo.toml`
+  2. Add `TrayEvent` variant to `MessageType` enum in `ferrum-ipc-protocol`
+  3. Add `tray: Option<tray_icon::TrayIcon>` to `AppProcess`
+  4. Initialize `TrayIcon` after `ensure_servo()` succeeds
+  5. In `pump_ipc()`, poll `MenuEvent::receiver().try_recv()` and forward as `TrayEvent` packet to Main
+  6. Add `window.ferrum.tray` to `INJECTED_SHIM` with `onTrayClick`, `setTooltip` methods
+- **Commit**:
+```
+git add . && git commit -m "feat: implement system tray support via tray-icon crate with TrayEvent IPC message and JS shim"
+```
+
+---
+
+### P-07 — `#[ferrum::command]` proc-macro is a stub
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 DX gap — every command must be a raw verbose closure
+- **Root cause**: `crates/ferrum-macro/src/lib.rs` is near-empty. There is no `#[ferrum::command]` attribute macro. Developers must write `|args: serde_json::Value| -> Result<Value, Value>` closures manually and extract each argument by key.
+- **Files**:
+  - `crates/ferrum-macro/src/lib.rs`
+  - `crates/ferrum-macro/Cargo.toml`
+- **Approach**:
+  1. Add `proc-macro2 = "1"`, `syn = { version = "2", features = ["full"] }`, `quote = "1"` to `Cargo.toml`
+  2. Implement `#[ferrum::command]` proc-macro that parses function signature and generates a wrapper closure extracting each named arg from the `args: Value` JSON object with proper type coercion
+  3. Re-export from `ferrum-core` as `ferrum_core::command`
+- **Commit**:
+```
+git add . && git commit -m "feat: implement ferrum::command proc-macro for ergonomic typed command handler registration"
+```
+
+---
+
+### P-08 — WASM plugin runtime not executing
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Feature gap — WASM plugins are 0% functional at runtime
+- **Root cause**: `plugin_worker/mod.rs` has `WasmPluginStoreData` and `host_calls.rs` has the full `__ferrum_abi_invoke` host binding, but `wasmtime::Engine`, `Store`, and `Component` are never instantiated. No `.wasm` file is ever loaded or called.
+- **Files**:
+  - `crates/ferrum-core/src/plugin_worker/mod.rs`
+  - `crates/ferrum-core/src/plugin_worker/host_calls.rs`
+- **Approach**:
+  1. On `PluginWorkerExec` message, read `wasm_path` from payload
+  2. `Engine::new(&Config::new())` → `Store::new(&engine, WasmPluginStoreData { ... })`
+  3. `Component::from_file(&engine, wasm_path)`
+  4. `Linker::new(&engine)` → call existing `bind_host_abi_primitives(&mut linker)`
+  5. `linker.instantiate(&mut store, &component)` → call exported function by name
+  6. Send result as `MessageType::CommandResponse`
+  - **Note**: Fix P-01 first — runtime panic blocks all testing
+- **Commit**:
+```
+git add . && git commit -m "feat: wire wasmtime Engine Store and Component instantiation in plugin_worker to enable WASM plugin execution"
+```
+
+---
+
+### P-09 — seccomp BPF syscall filter is a stub
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Security gap — namespace isolation runs but no syscall allowlist is applied
+- **Root cause**: `ferrum-sandbox/src/linux.rs` calls `unshare(CLONE_NEWPID | CLONE_NEWNET)` but `activate_seccomp_filter()` has a `TODO` comment with no actual BPF rules. The sandbox provides namespace isolation only, not syscall filtering.
+- **Files**:
+  - `crates/ferrum-sandbox/src/linux.rs`
+  - `crates/ferrum-sandbox/Cargo.toml`
+- **Approach**:
+  1. Add `seccompiler = "0.4"` to `Cargo.toml`
+  2. In `activate_seccomp_filter()`, build a `BpfProgram` with `SeccompFilter::new(rules, default_action, ...)`
+  3. Renderer allowlist: `read, write, mmap, mprotect, futex, openat, close, ioctl, brk, exit_group, getrandom`
+  4. Plugin allowlist: `read, write, mmap, futex, brk, exit_group`
+  5. Call `seccompiler::apply_filter(&program)` after `unshare()`
+- **Commit**:
+```
+git add . && git commit -m "feat: implement seccomp BPF syscall allowlist in ferrum-sandbox for renderer and plugin profiles"
+```
+
+---
+
+---
+
+### P-10 — File watcher for user code not exposed
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — JS apps cannot watch files for changes
+- **Root cause**: `ferrum-config` already uses the `notify` crate internally for `ConfigStore::watch()` to live-reload `ferrum.config.json`. But there is no general-purpose file-watch invoke command exposed to JS. App code (e.g. watching a log file, a data directory) has no way to subscribe to FS change events.
+- **Files**:
+  - `crates/ferrum-core/src/lib.rs` — register `fs:watch` and `fs:unwatch` commands
+  - `crates/ferrum-core/src/app_process.rs` — add `ferrum-fs-change` CustomEvent dispatch to `INJECTED_SHIM`
+  - `crates/ferrum-core/Cargo.toml` — add `notify` dependency if not already a direct dep (it may be transitive via `ferrum-config`)
+- **Approach**:
+  1. Add `notify = "6"` to `ferrum-core/Cargo.toml` (or re-export from `ferrum-config`)
+  2. In `lib.rs` bootstrap, register `fs:watch` handler — takes `{ path, recursive }`, spins up a `notify::RecommendedWatcher`, stores it keyed by a UUID in a `DashMap<String, Watcher>`
+  3. On change event, emit `MessageType::EmitEvent` packet with event name `ferrum-fs-change` and payload `{ path, kind: "create"|"modify"|"remove" }` to the App process
+  4. Register `fs:unwatch` handler — drops the watcher by UUID
+  5. Add `window.ferrum.fs = { watch: fn, unwatch: fn }` to `INJECTED_SHIM`
+- **Commit**:
+```
+git add . && git commit -m "feat: add fs:watch and fs:unwatch invoke commands with notify crate to expose file change events to JS"
+```
+
+---
+
+### P-11 — Drag and drop into window not handled
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — files dragged onto the app window are silently ignored
+- **Root cause**: winit fires `WindowEvent::DroppedFile(PathBuf)` and `WindowEvent::HoveredFile(PathBuf)` / `WindowEvent::HoveredFileCancelled` but none of these are matched in `app_process.rs`'s `window_event` handler (the match arm is `_ => {}`). The events are swallowed.
+- **Files**:
+  - `crates/ferrum-core/src/app_process.rs` — `window_event` match (line ~885)
+  - `crates/ferrum-ipc-protocol/src/messages.rs` — add `DragDrop` and `DragHover` to `WindowEventKind`
+- **Approach**:
+  1. Add `DragDrop`, `DragHover`, `DragHoverCancelled` variants to `WindowEventKind` enum in `ferrum-ipc-protocol`
+  2. In `app_process.rs` `window_event` match, add:
+     - `WinitWindowEvent::DroppedFile(path)` → `emit_window_event(label, WindowEventKind::DragDrop, Some(json!({ "path": path.to_string_lossy() })))`
+     - `WinitWindowEvent::HoveredFile(path)` → `emit_window_event(label, WindowEventKind::DragHover, Some(json!({ "path": path.to_string_lossy() })))`
+     - `WinitWindowEvent::HoveredFileCancelled` → `emit_window_event(label, WindowEventKind::DragHoverCancelled, None)`
+  3. In `dispatch_packet_to_webview`, handle the `WindowEvent` packet for these kinds by dispatching a `ferrum-window-event` CustomEvent (already wired — the JS shim listens on `ferrum-window-event` and fans out by `kind`)
+  4. Optionally add `window.ferrum.window.onDrop`, `window.ferrum.window.onDragHover` convenience wrappers to `INJECTED_SHIM`
+- **Commit**:
+```
+git add . && git commit -m "feat: handle winit DroppedFile and HoveredFile events and forward as DragDrop window events to JS"
+```
+
+---
+
+### P-12 — Enforcer `tokio::RwLock` called from wasmtime sync context via `block_on`
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Latent panic — will crash once WASM plugins actually run (P-08)
+- **Root cause**: This is **separate from P-01**. P-01 fixes the IpcRouter handlers map. This is a second location: in `plugin_worker/host_calls.rs`, the `__ferrum_abi_invoke` host call does `tokio::runtime::Handle::current().block_on(async { data.enforcer.verify_action_privilege(...).await })`. The `CentralizedCapabilityEnforcer` in `host/enforcer.rs` uses `tokio::sync::RwLock` internally. Calling `.block_on()` from inside a wasmtime sync host call that runs on a tokio worker thread causes the same nested runtime panic as P-01. Explicitly called out in Response 1 as "All enforcer state → parking_lot".
+- **Files**:
+  - `crates/ferrum-core/src/host/enforcer.rs` — internal `RwLock` type
+  - `crates/ferrum-core/src/plugin_worker/host_calls.rs` — remove `block_on`, call directly
+- **Approach**:
+  1. In `enforcer.rs`, change all `tokio::sync::RwLock` fields to `parking_lot::RwLock`
+  2. Change all `enforcer.some_field.read().await` / `.write().await` to `.read()` / `.write()` (sync)
+  3. In `host_calls.rs`, remove the `tokio::runtime::Handle::current().block_on(async { ... })` wrapper around `verify_action_privilege` — call it as a plain sync function
+  4. `verify_action_privilege` itself must become a sync `fn` (not `async fn`) since it no longer needs to await a tokio lock
+  - **Note**: Fix P-01 first so the IpcRouter async loop can still call the enforcer — after this change the enforcer is sync-safe from both wasmtime and async contexts
+- **Commit**:
+```
+git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking_lot::RwLock so wasmtime host calls can invoke it without block_on"
+```
+
+---
+
+## Recommended Fix Order
+
+| Order | ID | Why |
+|-------|----|-----|
+| 1 | **P-01** | Unblocks all `cargo run` testing |
+| 2 | **P-02** | Cleans all warnings so `cargo check` output is clear |
+| 3 | **P-12** | Second `block_on` panic site — fix before any WASM testing |
+| 4 | **P-03** | Low-risk read + possible 1-line fix |
+| 5 | **P-04** | Pure addition, no breaking changes |
+| 6 | **P-05** | Contained in one crate |
+| 7 | **P-11** | Small addition, only touches `app_process.rs` and IPC messages |
+| 8 | **P-10** | Adds watcher, needs forwarder wired |
+| 9 | **P-07** | Isolated crate, no cross-crate impact |
+| 10 | **P-06** | New dependency + IPC message type |
+| 11 | **P-08** | Needs P-01 + P-12 both fixed to test |
+| 12 | **P-09** | Kernel-level, highest risk, test last |
+| 13 | **P-14** | macOS sandbox — same file as Linux, low coupling |
+| 14 | **P-15** | Windows sandbox — same pattern |
+| 15 | **P-13** | IPC broadcast routing — pure router addition |
+| 16 | **P-16** | Splash screen — test coverage only |
+| 17 | **P-18** | Plugin broker — needed before WASM multi-process |
+| 18 | **P-19** | Updater atomic swap — staging.rs partially done |
+| 19 | **P-20** | Rollback boot liveness — mark_good/mark_boot |
+| 20 | **P-17** | Window shadow/vibrancy — platform-specific, last |
+
+---
+
+### P-13 — Multi-window IPC broadcast vs per-window routing not wired
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — `emit_to(label)` targets a specific window but the router always broadcasts to all windows
+- **Root cause**: From comparison table section 1: "Window label exists; broadcast vs per-window routing not fully wired." The `EmitEvent` packet sent from Main is forwarded to **all** WebViews in `dispatch_packet_to_webview` (called for every label in `registry.labels()`). There is no per-label filter on the receiver side. A `emit_to("settings")` call from Rust will fire the event in all open windows, not just `settings`.
+- **Files**:
+  - `crates/ferrum-ipc-protocol/src/messages.rs` — add optional `target_label` field to `EmitEvent` or a new `MessageType::EmitEventTo`
+  - `crates/ferrum-core/src/app_process.rs` — `handle_ipc_packet` match for `EmitEvent` must check label before dispatching
+  - `crates/ferrum-core/src/lib.rs` — `emit_event` / `emit_to` router methods
+- **Approach**:
+  1. Add `target_label: Option<String>` to the `EmitEvent` payload framing (or use a new `MessageType::EmitEventTo`)
+  2. In `handle_ipc_packet`, when `target_label` is `Some(label)`, dispatch only to that window's WebView; when `None`, broadcast to all (current behavior)
+  3. Update `emit_to(label, event, data)` in `ipc/mod.rs` to set the `target_label` field
+- **Commit**:
+```
+git add . && git commit -m "feat: add per-window targeted EmitEventTo routing so emit_to fires only in the specified window"
+```
+
+---
+
+### P-14 — macOS sandbox skeleton not implemented
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Security gap on macOS — `enforce_macos_sandbox()` is a stub
+- **Root cause**: From comparison table section 2: "`enforce_macos_sandbox` function" is a 🔧 skeleton. The Linux side has namespace isolation (P-09 adds BPF on top). macOS has no equivalent enforcement at all.
+- **Files**:
+  - `crates/ferrum-sandbox/src/macos.rs`
+  - `crates/ferrum-sandbox/Cargo.toml`
+- **Approach**:
+  1. Add `sandbox-init` bindings via `libc` or a thin `cc`-compiled shim
+  2. In `enforce_macos_sandbox()`, call `sandbox_init(profile, flags, &errorbuf)` with a Seatbelt profile string appropriate to the `SandboxProfile` variant
+  3. For the renderer profile use a restrictive profile that allows only network + file read; for plugin use an even tighter profile with no network
+  4. Handle `sandbox_init` return code — non-zero means enforcement failed, return `Err`
+- **Commit**:
+```
+git add . && git commit -m "feat: implement macOS Seatbelt sandbox_init call in ferrum-sandbox for renderer and plugin profiles"
+```
+
+---
+
+### P-15 — Windows sandbox skeleton not implemented
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Security gap on Windows — `enforce_windows_sandbox()` is a stub
+- **Root cause**: From comparison table section 2: "`enforce_windows_sandbox` function" is a 🔧 skeleton. No Job Object or integrity level restriction is applied on Windows.
+- **Files**:
+  - `crates/ferrum-sandbox/src/windows.rs`
+  - `crates/ferrum-sandbox/Cargo.toml`
+- **Approach**:
+  1. Add `windows = { version = "0.58", features = ["Win32_System_JobObjects", "Win32_Security"] }` to `Cargo.toml`
+  2. In `enforce_windows_sandbox()`, create a Job Object with `SetInformationJobObject` using `JobObjectBasicUIRestrictions` to restrict UI access for plugin processes
+  3. For renderer profile: restrict memory limit + UI interaction via `JOBOBJECT_EXTENDED_LIMIT_INFORMATION`
+  4. Use `SetTokenInformation` with `TokenIntegrityLevel` to drop the process to Low integrity before executing untrusted code
+- **Commit**:
+```
+git add . && git commit -m "feat: implement Windows Job Object and integrity level enforcement in ferrum-sandbox"
+```
+
+---
+
+### P-16 — Splash screen show-before-ready flow untested
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Reliability gap — splash screen documented but the actual hide-on-first-paint handshake is not verified
+- **Root cause**: From comparison table section 3: "Documented in `docs/splash_screen_integration.md`; actual show-before-ready flow untested." The First-Frame Auto-Reveal pattern exists in `app_process.rs` via `DelegateAction::RevealWindow` (fires on `notify_new_frame_ready`). But the splash screen pattern (show a cheap splash, load the real window hidden, swap when ready) has no integration test and the documented JS API (`window.ferrum.splashscreen`) is not present in `INJECTED_SHIM`.
+- **Files**:
+  - `crates/ferrum-core/src/app_process.rs` — add `splashscreen` namespace to `INJECTED_SHIM`
+  - `crates/ferrum-core/src/lib.rs` — register `splashscreen:close` invoke command
+  - `docs/splash_screen_integration.md` — verify documented API matches implementation
+- **Approach**:
+  1. Add `window.ferrum.splashscreen = { close: function() { return window.ferrum.invoke('splashscreen:close', {}); } }` to `INJECTED_SHIM`
+  2. Register `splashscreen:close` handler in `lib.rs` — it sends a `WindowCommand` `destroy` to the splash window label
+  3. Add an integration test: create two windows (splash + main), verify splash is destroyed after main's first frame fires
+- **Commit**:
+```
+git add . && git commit -m "feat: add splashscreen:close invoke command and JS shim method to complete splash screen integration"
+```
+
+---
+
+### P-17 — Window shadow / vibrancy not implemented
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟡 Polish gap — premium apps expect blur-behind / vibrancy effects on macOS
+- **Root cause**: From comparison table section 3: "Window shadow / vibrancy ❌ Not implemented." winit 0.30 has limited vibrancy support but `window-vibrancy` crate wraps the platform APIs cleanly.
+- **Files**:
+  - `crates/ferrum-core/src/app_process.rs` — `create_window` and `dispatch_window_command`
+  - `crates/ferrum-core/Cargo.toml`
+- **Approach**:
+  1. Add `window-vibrancy = "0.5"` to `Cargo.toml` (wraps NSVisualEffectView on macOS, SetWindowCompositionAttribute on Windows)
+  2. Add `vibrancy` field to `WindowConfig` (e.g. `vibrancy: Option<String>` with values `"sidebar" | "fullscreen-ui" | "hud"`)
+  3. In `create_window`, after the window is built, call `apply_vibrancy(&window, NSVisualEffectMaterial::Sidebar, ...)` if configured
+  4. Register `window:set-vibrancy` `WindowCommand` variant in `dispatch_window_command`
+  5. Add JS shim method `window.ferrum.window.setVibrancy(label, material)`
+- **Commit**:
+```
+git add . && git commit -m "feat: add window vibrancy support via window-vibrancy crate with WindowConfig field and JS shim method"
+```
+
+---
+
+### P-18 — Plugin broker multi-process execution stubbed
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Feature gap — plugin broker cannot launch or supervise WASM worker processes
+- **Root cause**: From comparison table section 7: "`plugin_broker` event loop scaffolded; process management logic stubbed." `plugin_host/mod.rs` has the IPC handshake skeleton but never actually spawns a `ferrum-helper --type=plugin` child process, never sends `PluginSpawnPayload`, and never receives capability grant responses.
+- **Files**:
+  - `crates/ferrum-core/src/plugin_host/mod.rs`
+  - `crates/ferrum-helper/src/main.rs` — add `--type=plugin` dispatch branch
+- **Approach**:
+  1. In `plugin_host/mod.rs`, implement the broker loop: receive `PluginSpawnPayload` from Main, spawn `ferrum-helper --type=plugin --bootstrap-channel=<token>` via `std::process::Command`
+  2. Add the plugin process to `ProcessRegistry` for supervision
+  3. Send `ChannelGrantPayload` back to Main confirming the worker is live
+  4. Wire the `IpcReceiver` to forward `InvokeCommand` packets to the plugin worker and route responses back
+  5. In `ferrum-helper/main.rs`, add `--type=plugin` arm that calls `run_plugin_worker_process(bootstrap_token)`
+  - **Note**: Requires P-08 (WASM execution) and P-12 (enforcer sync) to be complete first
+- **Commit**:
+```
+git add . && git commit -m "feat: implement plugin broker spawn loop to launch ferrum-helper plugin workers and wire IPC grant handshake"
+```
+
+---
+
+### P-19 — Auto-updater staged download + atomic swap integration partial
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Reliability gap — update can be downloaded but the staged swap into place is not wired end-to-end
+- **Root cause**: From comparison table section 8: "`staging.rs` / `apply_update` APIs designed; integration with update flow partial." `ferrum-updater/src/staging.rs` defines `stage_bundle` and `apply_update` but in `ferrum-api/src/app.rs` the `run_updater_download` call downloads the bundle and then calls `apply_update` — but the rollback registry is not updated, the `marker_good` / `mark_boot` handshake is not triggered, and the staged directory cleanup on failure is not connected.
+- **Files**:
+  - `crates/ferrum-updater/src/staging.rs`
+  - `crates/ferrum-updater/src/runtime.rs`
+  - `crates/ferrum-api/src/app.rs` — updater download/apply block
+- **Approach**:
+  1. After `stage_bundle` succeeds, call `rollback_registry.mark_boot(new_version)` to record the pending boot
+  2. After `apply_update` (atomic rename of staged dir to app dir), emit `MessageType::UpdateApplied` to App process
+  3. On startup, call `rollback_registry.mark_good()` if the last boot succeeded (compare stored boot version to current version)
+  4. If `mark_good` was not called after N boots, `RollbackRegistry::should_rollback()` returns `true` — call `restore_previous_build()` and emit `UpdateRolledBack`
+  5. Connect staged directory cleanup (`staging.rs::cleanup_staging`) to both success and failure paths
+- **Commit**:
+```
+git add . && git commit -m "feat: wire updater staged swap to rollback registry mark_boot and mark_good for boot liveness tracking"
+```
+
+---
+
+### P-20 — Rollback registry boot liveness not integrated
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Reliability gap — bad updates cannot be auto-reverted
+- **Root cause**: From comparison table section 8: "`RollbackRegistry` + `mark_good` / `mark_boot` defined" but not integrated into the app startup path. `ferrum-updater/src/rollback.rs` defines the full registry but nothing calls `mark_good()` at the beginning of a successful boot, meaning a crashlooping bad update would never trigger auto-rollback.
+- **Files**:
+  - `crates/ferrum-updater/src/rollback.rs`
+  - `crates/ferrum-api/src/app.rs` — `App::run` or `App::builder` startup sequence
+- **Approach**:
+  1. In `App::run` (or immediately after `bootstrap()`), check `RollbackRegistry::load(&app_dir)` — if `should_rollback()` returns `true`, call `restore_previous_build()` and restart
+  2. After the first successful frame render (after `DelegateAction::RevealWindow` fires), call `rollback_registry.mark_good()` to record that this version boots correctly
+  3. `mark_boot(version)` must be called in P-19 immediately before the swap so the registry knows what version is being tried
+  - **Note**: P-19 must be done first — this is the second half of the same rollback story
+- **Commit**:
+```
+git add . && git commit -m "feat: integrate rollback registry mark_good into app startup to enable auto-revert of crashlooping updates"
+```

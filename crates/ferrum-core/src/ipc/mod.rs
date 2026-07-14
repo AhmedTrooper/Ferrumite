@@ -29,12 +29,12 @@ pub enum ProcessIdentity {
 }
 
 pub type CommandHandler =
-    Box<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;
+    Arc<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;
 
 /// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
 pub struct FerrumIpcRouter {
     senders: Arc<Mutex<HashMap<ProcessIdentity, IpcSender<Vec<u8>>>>>,
-    pub(crate) handlers: Arc<Mutex<HashMap<String, CommandHandler>>>,
+    pub(crate) handlers: Arc<parking_lot::Mutex<HashMap<String, CommandHandler>>>,
     incoming_tx: mpsc::UnboundedSender<(ProcessIdentity, Vec<u8>)>,
     incoming_rx: Arc<Mutex<mpsc::UnboundedReceiver<(ProcessIdentity, Vec<u8>)>>>,
 }
@@ -45,37 +45,37 @@ impl FerrumIpcRouter {
         let (tx, rx) = mpsc::unbounded_channel();
         Self {
             senders: Arc::new(Mutex::new(HashMap::new())),
-            handlers: Arc::new(Mutex::new(HashMap::new())),
+            handlers: Arc::new(parking_lot::Mutex::new(HashMap::new())),
             incoming_tx: tx,
             incoming_rx: Arc::new(Mutex::new(rx)),
         }
     }
 
     /// Registers a command handler for JS-to-Rust calls.
-    pub async fn register_command<F>(&self, name: String, handler: F)
+    pub fn register_command<F>(&self, name: String, handler: F)
     where
         F: Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value>
             + Send
             + Sync
             + 'static,
     {
-        let mut handlers = self.handlers.lock().await;
-        handlers.insert(name, Box::new(handler));
+        let mut handlers = self.handlers.lock();
+        handlers.insert(name, Arc::new(handler));
     }
 
     /// Checks if a command with the specified name is registered.
-    pub async fn has_command(&self, name: &str) -> bool {
-        let handlers = self.handlers.lock().await;
+    pub fn has_command(&self, name: &str) -> bool {
+        let handlers = self.handlers.lock();
         handlers.contains_key(name)
     }
 
     /// Invokes a registered command handler.
-    pub async fn invoke_command(
+    pub fn invoke_command(
         &self,
         name: &str,
         args: serde_json::Value,
     ) -> Option<Result<serde_json::Value, serde_json::Value>> {
-        let handlers = self.handlers.lock().await;
+        let handlers = self.handlers.lock();
         handlers.get(name).map(|handler| handler(args))
     }
 

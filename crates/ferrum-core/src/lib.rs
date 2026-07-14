@@ -237,8 +237,7 @@ impl FerrumEngineCore {
                     .emit_event(
                         "heartbeat".to_string(),
                         serde_json::json!({ "tick": count, "uptime": count * 2 }),
-                    )
-                    .await;
+                    );
             }
         });
 
@@ -258,8 +257,7 @@ impl FerrumEngineCore {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let color = &colors[index % colors.len()];
                 let _ = router_binary
-                    .emit_binary_event("color_pulse".to_string(), color.clone())
-                    .await;
+                    .emit_binary_event("color_pulse".to_string(), color.clone());
                 index += 1;
             }
         });
@@ -278,8 +276,12 @@ impl FerrumEngineCore {
                             match header.msg_type {
                                 ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
                                     if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
-                                        let handlers = router.handlers.lock().await;
-                                        if let Some(handler) = handlers.get(&req.name) {
+                                        let handler_opt = {
+                                            let handlers = router.handlers.lock();
+                                            handlers.get(&req.name).cloned()
+                                        };
+                                        
+                                        if let Some(handler) = handler_opt {
                                             println!("[Main Process] Executing internal command handler for: {} with args: {:?}", req.name, req.args);
                                             let result = handler(req.args);
                                             let transport_val = match result {
@@ -300,7 +302,7 @@ impl FerrumEngineCore {
                                             let _ = router.dispatch_packet(
                                                 identity,
                                                 &response_header,
-                                                &response_payload
+                                                &response_payload,
                                             ).await;
                                         } else {
                                             println!("[Main Process] Command '{}' not found in Main, delegating to PluginBroker...", req.name);
@@ -497,8 +499,7 @@ fn register_process_commands(
                         Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
                     }
                 },
-            )
-            .await;
+            );
     });
 
     // process:list
@@ -513,8 +514,7 @@ fn register_process_commands(
                     .map(|s| serde_json::to_value(&s).unwrap_or(serde_json::Value::Null))
                     .collect();
                 Ok(serde_json::json!({ "ok": summaries }))
-            })
-            .await;
+            });
     });
 
     // process:get
@@ -534,8 +534,7 @@ fn register_process_commands(
                     .get(id)
                     .ok_or_else(|| serde_json::json!({ "err": "not found" }))?;
                 Ok(serde_json::to_value(&entry).unwrap_or(serde_json::Value::Null))
-            })
-            .await;
+            });
     });
 
     // process:kill
@@ -555,8 +554,7 @@ fn register_process_commands(
                     .map_err(|_| serde_json::json!({ "err": "kill thread died" }))?
                     .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
                 Ok(serde_json::json!({ "ok": true }))
-            })
-            .await;
+            });
     });
 
     // process:kill-tree
@@ -580,8 +578,7 @@ fn register_process_commands(
                         .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
                     Ok(serde_json::json!({ "ok": { "killed": total } }))
                 },
-            )
-            .await;
+            );
     });
 
     // process:shutdown-all
@@ -607,8 +604,7 @@ fn register_process_commands(
                         .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
                     Ok(serde_json::json!({ "ok": true }))
                 },
-            )
-            .await;
+            );
     });
 
     // Avoid unused-import warning for HashMap (kept for forward
@@ -718,8 +714,7 @@ fn install_process_event_forwarder(
             tokio::spawn(async move {
                 use crate::ipc::ProcessIdentity;
                 let _ = router
-                    .dispatch_packet(ProcessIdentity::App, &header, &payload)
-                    .await;
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload);
             });
         }
 
@@ -762,8 +757,7 @@ fn install_process_event_forwarder(
             tokio::spawn(async move {
                 use crate::ipc::ProcessIdentity;
                 let _ = router
-                    .dispatch_packet(ProcessIdentity::App, &header, &payload)
-                    .await;
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload);
             });
         }
     }
@@ -942,15 +936,10 @@ fn register_proxy_commands(
     // spinning up a short-lived runtime — `register_proxy_commands` is
     // always called during bootstrap, before any other runtime is up.
     let router_for_register = Arc::clone(router);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("proxy: build local runtime for register");
-    rt.block_on(async {
+    
         router_for_register
             .register_command("proxy:config".to_string(), handler)
-            .await
-    });
+    
 }
 
 /// Register `config:get`, `config:set`, `config:remove`, `config:reset`,
@@ -1063,18 +1052,12 @@ fn register_config_commands(
     };
 
     let router_for_register = Arc::clone(router);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("config: build local runtime for register");
-    rt.block_on(async {
+    
         router_for_register
-            .register_command("config:exec".to_string(), config_handler)
-            .await;
+            .register_command("config:exec".to_string(), config_handler);
         router_for_register
-            .register_command("secret:exec".to_string(), secret_handler)
-            .await;
-    });
+            .register_command("secret:exec".to_string(), secret_handler);
+    
 }
 
 /// Subscribe to the [`ConfigStore`]'s change list and forward every event
@@ -1126,8 +1109,7 @@ fn install_config_change_forwarder(
         tokio::spawn(async move {
             use crate::ipc::ProcessIdentity;
             let _ = router
-                .dispatch_packet(ProcessIdentity::App, &header, &body)
-                .await;
+                .dispatch_packet(ProcessIdentity::App, &header, &body);
         });
     });
 }
@@ -1384,22 +1366,18 @@ fn register_os_commands(
     };
 
     let router_for_register = Arc::clone(router);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("os: build local runtime for register");
-    rt.block_on(async {
-        router_for_register.register_command("os:notification:send".into(), send_handler).await;
-        router_for_register.register_command("os:notification:cancel".into(), cancel_handler).await;
-        router_for_register.register_command("os:dialog:open-file".into(), open_file_handler).await;
-        router_for_register.register_command("os:dialog:open-folder".into(), open_folder_handler).await;
-        router_for_register.register_command("os:dialog:save-file".into(), save_file_handler).await;
-        router_for_register.register_command("os:dialog:message".into(), message_handler).await;
-        router_for_register.register_command("os:clipboard:read-text".into(), read_text_handler).await;
-        router_for_register.register_command("os:clipboard:write-text".into(), write_text_handler).await;
-        router_for_register.register_command("os:clipboard:read-image".into(), read_image_handler).await;
-        router_for_register.register_command("os:clipboard:write-image".into(), write_image_handler).await;
-    });
+    
+        router_for_register.register_command("os:notification:send".into(), send_handler);
+        router_for_register.register_command("os:notification:cancel".into(), cancel_handler);
+        router_for_register.register_command("os:dialog:open-file".into(), open_file_handler);
+        router_for_register.register_command("os:dialog:open-folder".into(), open_folder_handler);
+        router_for_register.register_command("os:dialog:save-file".into(), save_file_handler);
+        router_for_register.register_command("os:dialog:message".into(), message_handler);
+        router_for_register.register_command("os:clipboard:read-text".into(), read_text_handler);
+        router_for_register.register_command("os:clipboard:write-text".into(), write_text_handler);
+        router_for_register.register_command("os:clipboard:read-image".into(), read_image_handler);
+        router_for_register.register_command("os:clipboard:write-image".into(), write_image_handler);
+    
 
 }
 
@@ -1516,18 +1494,14 @@ fn register_shm_commands(
     };
 
     let router_for_register = Arc::clone(router);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("shm: build local runtime for register");
-    rt.block_on(async {
-        router_for_register.register_command("shm:alloc".into(), alloc_handler).await;
-        router_for_register.register_command("shm:attach".into(), attach_handler).await;
-        router_for_register.register_command("shm:write".into(), write_handler).await;
-        router_for_register.register_command("shm:read".into(), read_handler).await;
-        router_for_register.register_command("shm:free".into(), free_handler).await;
-        router_for_register.register_command("shm:share".into(), share_handler).await;
-    });
+    
+        router_for_register.register_command("shm:alloc".into(), alloc_handler);
+        router_for_register.register_command("shm:attach".into(), attach_handler);
+        router_for_register.register_command("shm:write".into(), write_handler);
+        router_for_register.register_command("shm:read".into(), read_handler);
+        router_for_register.register_command("shm:free".into(), free_handler);
+        router_for_register.register_command("shm:share".into(), share_handler);
+    
 }
 
 fn translate_open_file_opts(req: &ferrum_ipc_protocol::messages::DialogOpenFileRequest) -> ferrum_os::OpenFileOpts {
@@ -1606,8 +1580,7 @@ fn install_notification_event_forwarder(
                 tokio::spawn(async move {
                     use crate::ipc::ProcessIdentity;
                     let _ = router
-                        .dispatch_packet(ProcessIdentity::App, &header, &body)
-                        .await;
+                        .dispatch_packet(ProcessIdentity::App, &header, &body);
                 });
             }
         })
@@ -1673,8 +1646,7 @@ pub fn spawn_single_instance_forwarder(
                                             ProcessIdentity::App,
                                             &header,
                                             &body,
-                                        )
-                                        .await;
+                                        );
                                 });
                             }
                         }
@@ -1699,8 +1671,7 @@ pub fn spawn_single_instance_forwarder(
                                         ProcessIdentity::App,
                                         &header,
                                         &body,
-                                    )
-                                    .await;
+                                    );
                             });
                         }
                     }
@@ -1804,10 +1775,7 @@ fn register_updater_commands(
         Arc::new(parking_lot::Mutex::new(cfg));
 
     let router_for_register = Arc::clone(router);
-    let rt = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("updater: build local runtime for register");
+
 
     let updater_for_check = Arc::clone(updater);
     let cfg_for_check = Arc::clone(&cfg_arc);
@@ -1876,8 +1844,7 @@ fn register_updater_commands(
                     rt.block_on(async move {
                         use crate::ipc::ProcessIdentity;
                         let _ = router
-                            .dispatch_packet(ProcessIdentity::App, &header, &body)
-                            .await;
+                            .dispatch_packet(ProcessIdentity::App, &header, &body);
                     });
                 });
                 Ok(serde_json::json!({ "ok": true, "available": true }))
@@ -1930,8 +1897,7 @@ fn register_updater_commands(
                             router_clone,
                             process_registry_clone,
                             strategy,
-                        )
-                        .await;
+                        );
                     });
                 })
                 .map_err(|e| serde_json::json!({ "err": format!("spawn: {e}") }))?;
@@ -1979,12 +1945,10 @@ fn register_updater_commands(
         }
     };
 
-    rt.block_on(async {
-        router_for_register.register_command("updater:check".into(), check_handler).await;
-        router_for_register.register_command("updater:download".into(), download_handler).await;
-        router_for_register.register_command("updater:apply".into(), apply_handler).await;
-        router_for_register.register_command("updater:cancel".into(), cancel_handler).await;
-    });
+        router_for_register.register_command("updater:check".into(), check_handler);
+        router_for_register.register_command("updater:download".into(), download_handler);
+        router_for_register.register_command("updater:apply".into(), apply_handler);
+        router_for_register.register_command("updater:cancel".into(), cancel_handler);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2127,8 +2091,7 @@ fn publish_progress_blocking(
     rt.block_on(async {
         use crate::ipc::ProcessIdentity;
         let _ = router
-            .dispatch_packet(ProcessIdentity::App, &header, &body)
-            .await;
+            .dispatch_packet(ProcessIdentity::App, &header, &body);
     });
 }
 
@@ -2199,8 +2162,7 @@ pub fn publish_update_available(
     rt.block_on(async {
         use crate::ipc::ProcessIdentity;
         let _ = router
-            .dispatch_packet(ProcessIdentity::App, &header, &body)
-            .await;
+            .dispatch_packet(ProcessIdentity::App, &header, &body);
     });
 }
 

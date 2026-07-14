@@ -191,7 +191,7 @@ impl AppBuilder {
 
         let router = core.router();
         for (name, handler) in self.commands {
-            router.register_command(name, handler).await;
+            router.register_command(name, handler);
         }
 
         // Register the framework's built-in commands (event:emit,
@@ -230,8 +230,7 @@ impl AppBuilder {
                         "Missing 'event' argument".to_string(),
                     ))
                 }
-            })
-            .await;
+            });
 
         // Register the real `window:*` family. Each handler validates
         // the corresponding capability via the enforcer, then dispatches
@@ -295,8 +294,7 @@ impl AppBuilder {
                         dispatch_window_command(&router_inner, &label, &internal_cmd, args);
                         Ok(serde_json::Value::Null)
                     },
-                )
-                .await;
+                );
         }
 
         // `window:create` is special — it accepts a full `WindowConfig`
@@ -367,8 +365,7 @@ impl AppBuilder {
 
                     Ok(serde_json::Value::String(config.label))
                 },
-            )
-            .await;
+            );
 
         Ok(App {
             core,
