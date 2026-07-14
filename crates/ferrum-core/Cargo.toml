@@ -34,3 +34,6 @@ async-trait = "0.1.89"
 ferrum-net = { version = "0.1.0", path = "../ferrum-net" }
 ferrum-config = { version = "0.1.0", path = "../ferrum-config" }
 ferrum-os = { version = "0.1.0", path = "../ferrum-os" }
+ferrum-shm-bridge = { version = "0.1.0", path = "../ferrum-shm-bridge" }
+base64.workspace = true
+parking_lot.workspace = true

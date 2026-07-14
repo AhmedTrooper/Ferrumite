@@ -5,7 +5,7 @@ use std::collections::VecDeque;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::spec::ParentRef;
+use crate::spec::{ParentRef, StdioMode};
 use crate::status::ProcessStatus;
 
 /// Opaque, globally-unique identifier. Distinct from the kernel `pid`,
@@ -66,6 +66,16 @@ pub struct ProcessEntry {
     /// Bounded ring for captured stdout/stderr.
     pub stdout_ring: VecDeque<ProcessStdoutLine>,
     stdout_capacity: usize,
+    /// Per-stream mode selected at spawn. The supervisor reads these
+    /// in `supervise` to decide between `pump_stdout` (line-buffered)
+    /// and `pump_stdout_chunked` (raw bytes).
+    pub stdout_mode: StdioMode,
+    pub stderr_mode: StdioMode,
+    /// Cumulative byte offset for `StdioMode::Chunk` consumers.
+    /// Tracked separately from `stdout_ring` because chunked streams
+    /// don't push lines.
+    pub stdout_chunk_offset: u64,
+    pub stderr_chunk_offset: u64,
 }
 
 impl ProcessEntry {
@@ -78,6 +88,8 @@ impl ProcessEntry {
         parent: ParentRef,
         kill_on_parent_exit: bool,
         capture_buffer: usize,
+        stdout_mode: StdioMode,
+        stderr_mode: StdioMode,
     ) -> Self {
         Self {
             id,
@@ -93,6 +105,10 @@ impl ProcessEntry {
             kill_on_parent_exit,
             stdout_ring: VecDeque::with_capacity(capture_buffer),
             stdout_capacity: capture_buffer,
+            stdout_mode,
+            stderr_mode,
+            stdout_chunk_offset: 0,
+            stderr_chunk_offset: 0,
         }
     }
 

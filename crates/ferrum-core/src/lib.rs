@@ -46,6 +46,11 @@ pub struct FerrumEngineCore {
     /// image access. Every subsystem shares an explicit
     /// [`OsServiceConfig`] so limits/defaults stay application-owned.
     os_services: Arc<ferrum_os::OsServices>,
+    /// Shared-memory segment registry for zero-copy JS ↔ Rust bulk
+    /// transfers. Lives on the Main process; the App process
+    /// re-attaches by OS id, so only the id string crosses the IPC
+    /// boundary.
+    shm_registry: Arc<ferrum_shm_bridge::ShmRegistry>,
 }
 
 impl FerrumEngineCore {
@@ -68,6 +73,7 @@ impl FerrumEngineCore {
             .unwrap_or_else(|_| "com.ferrumite.app".into());
         let secret_store = ferrum_config::SecretStore::new(bundle_id);
         let os_services = Arc::new(ferrum_os::OsServices::from_env());
+        let shm_registry = Arc::new(ferrum_shm_bridge::ShmRegistry::new());
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
@@ -90,6 +96,10 @@ impl FerrumEngineCore {
         register_os_commands(&router, &os_services);
         install_notification_event_forwarder(&router, &os_services);
 
+        // Register `shm:*` invoke commands so JS can allocate, write,
+        // read, share, free, and attach to shared memory segments.
+        register_shm_commands(&router, &shm_registry);
+
         // Install a listener that relays registry events to every
         // connected WebView via `MessageType::ProcessEvent` packets.
         // The App process's `dispatch_packet_to_webview` handles
@@ -106,6 +116,7 @@ impl FerrumEngineCore {
             config_store,
             secret_store,
             os_services,
+            shm_registry,
         })
     }
 
@@ -132,11 +143,16 @@ impl FerrumEngineCore {
         os_cfg.max_clipboard_image_pixels = 64 * 64;
         os_cfg.clipboard_image_byte_warning_threshold = 1024;
         let os_services = Arc::new(ferrum_os::OsServices::new(os_cfg));
+        let shm_registry = Arc::new(ferrum_shm_bridge::ShmRegistry::new());
+        // Tighten the SHM cap in tests so a malformed payload can't
+        // allocate multi-megabyte buffers during CI runs.
+        shm_registry.set_max_bytes(1024 * 1024);
         register_process_commands(&router, &process_registry);
         register_proxy_commands(&router, &proxy_registry);
         register_config_commands(&router, &config_store, &secret_store);
         register_os_commands(&router, &os_services);
         install_notification_event_forwarder(&router, &os_services);
+        register_shm_commands(&router, &shm_registry);
         install_process_event_forwarder(&router, &process_registry);
         Self {
             router,
@@ -148,6 +164,7 @@ impl FerrumEngineCore {
             config_store,
             secret_store,
             os_services,
+            shm_registry,
         }
     }
 
@@ -581,17 +598,30 @@ fn install_process_event_forwarder(
     registry: &Arc<ferrum_process_registry::ProcessRegistry>,
 ) {
     use async_trait::async_trait;
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use base64::Engine as _;
     use ferrum_ipc_protocol::codec::serialize_header;
     use ferrum_ipc_protocol::messages::{
         MessageHeader, MessageType, ProcessEventKind, ProcessEventPayload,
+        ProcessStreamChunkWire, StreamChannel,
     };
-    use ferrum_process_registry::{ProcessListener, ProcessStatus};
+    use ferrum_process_registry::{ProcessId, ProcessListener, ProcessStatus};
+    use parking_lot::Mutex;
+    use std::collections::HashMap;
 
     struct IpcForwarder {
         router: Arc<FerrumIpcRouter>,
+        /// Monotonic per-(process, channel) sequence counter for chunk
+        /// events. Bumped under a parking_lot mutex because the chunk
+        /// pump calls into us off-thread.
+        chunk_seq: Mutex<HashMap<(ProcessId, StreamChannel), u64>>,
     }
 
     impl IpcForwarder {
+        fn new(router: Arc<FerrumIpcRouter>) -> Self {
+            Self { router, chunk_seq: Mutex::new(HashMap::new()) }
+        }
+
         fn dispatch_event(
             &self,
             id: ferrum_process_registry::ProcessId,
@@ -611,6 +641,50 @@ fn install_process_event_forwarder(
             };
             let header = MessageHeader::new(
                 MessageType::ProcessEvent,
+                0,
+                0,
+                0,
+                payload.len() as u32,
+            );
+            let router = Arc::clone(&self.router);
+            tokio::spawn(async move {
+                use crate::ipc::ProcessIdentity;
+                let _ = router
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                    .await;
+            });
+        }
+
+        fn dispatch_chunk(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            channel: StreamChannel,
+            bytes: &[u8],
+            offset_in_stream: u64,
+        ) {
+            let seq = {
+                let mut guard = self.chunk_seq.lock();
+                let counter = guard.get_mut(&(id, channel)).copied().unwrap_or(0);
+                let next = counter.saturating_add(1);
+                guard.insert((id, channel), next);
+                next
+            };
+            let wire = ProcessStreamChunkWire {
+                id: id.to_string(),
+                channel,
+                seq,
+                data_b64: BASE64.encode(bytes),
+                offset_in_stream,
+            };
+            let payload = match serde_json::to_vec(&wire) {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::warn!(?e, "failed to serialize ProcessStreamChunkWire");
+                    return;
+                }
+            };
+            let header = MessageHeader::new(
+                MessageType::ProcessStreamChunk,
                 0,
                 0,
                 0,
@@ -702,11 +776,25 @@ fn install_process_event_forwarder(
                 Some(serde_json::json!({ "line": line })),
             );
         }
+        async fn on_stdout_chunk(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            bytes: Vec<u8>,
+            offset_in_stream: u64,
+        ) {
+            self.dispatch_chunk(id, StreamChannel::Stdout, &bytes, offset_in_stream);
+        }
+        async fn on_stderr_chunk(
+            &self,
+            id: ferrum_process_registry::ProcessId,
+            bytes: Vec<u8>,
+            offset_in_stream: u64,
+        ) {
+            self.dispatch_chunk(id, StreamChannel::Stderr, &bytes, offset_in_stream);
+        }
     }
 
-    registry.register_listener(Arc::new(IpcForwarder {
-        router: Arc::clone(router),
-    }));
+    registry.register_listener(Arc::new(IpcForwarder::new(Arc::clone(router))));
 }
 
 /// Register the `proxy:config` invoke command on the router. JS code calls
@@ -984,6 +1072,12 @@ impl FerrumEngineCore {
     pub fn os_services(&self) -> Arc<ferrum_os::OsServices> {
         Arc::clone(&self.os_services)
     }
+
+    /// Access the SHM segment registry. The returned `Arc` is shared
+    /// with the IPC handlers registered during bootstrap.
+    pub fn shm_registry(&self) -> Arc<ferrum_shm_bridge::ShmRegistry> {
+        Arc::clone(&self.shm_registry)
+    }
 }
 
 /// Register all `os:notification:*`, `os:dialog:*`, and `os:clipboard:*`
@@ -1239,6 +1333,133 @@ fn register_os_commands(
         router_for_register.register_command("os:clipboard:write-image".into(), write_image_handler).await;
     });
 
+}
+
+/// Register all `shm:*` invoke commands. Each handler is synchronous —
+/// `ShmRegistry` is `Send + Sync` and backed by `DashMap`, so there's no
+/// need for an async hop. We do still need a short-lived current-thread
+/// tokio runtime to satisfy the router's async `register_command` API,
+/// matching the `register_os_commands` / `register_proxy_commands`
+/// pattern.
+fn register_shm_commands(
+    router: &Arc<FerrumIpcRouter>,
+    shm: &Arc<ferrum_shm_bridge::ShmRegistry>,
+) {
+    use base64::engine::general_purpose::STANDARD as BASE64;
+    use base64::Engine as _;
+    use ferrum_ipc_protocol::messages::{
+        ShmAllocRequest, ShmAttachRequest, ShmFreeRequest, ShmReadRequest, ShmWriteRequest,
+    };
+
+    fn err(e: impl std::fmt::Display) -> serde_json::Value {
+        serde_json::json!({ "err": format!("{e}") })
+    }
+
+    let shm_for_handlers = Arc::clone(shm);
+
+    // ── shm:alloc ──
+    let alloc_handler = {
+        let s = Arc::clone(&shm_for_handlers);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ShmAllocRequest = serde_json::from_value(args)
+                .map_err(|e| err(format!("bad payload: {e}")))?;
+            let h = s.alloc(req.byte_len).map_err(err)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "id": h.id,
+                "byte_len": h.byte_len,
+                "owner_pid": h.owner_pid,
+            }))
+        }
+    };
+
+    // ── shm:attach ──
+    let attach_handler = {
+        let s = Arc::clone(&shm_for_handlers);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ShmAttachRequest = serde_json::from_value(args)
+                .map_err(|e| err(format!("bad payload: {e}")))?;
+            let h = s.attach(&req.id).map_err(err)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "id": h.id,
+                "byte_len": h.byte_len,
+                "owner_pid": h.owner_pid,
+            }))
+        }
+    };
+
+    // ── shm:write ──
+    let write_handler = {
+        let s = Arc::clone(&shm_for_handlers);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ShmWriteRequest = serde_json::from_value(args)
+                .map_err(|e| err(format!("bad payload: {e}")))?;
+            let bytes = BASE64
+                .decode(req.data_b64.as_bytes())
+                .map_err(|e| err(format!("base64 decode: {e}")))?;
+            s.write(&req.id, req.offset, &bytes).map_err(err)?;
+            Ok(serde_json::json!({ "ok": true, "wrote": bytes.len() }))
+        }
+    };
+
+    // ── shm:read ──
+    let read_handler = {
+        let s = Arc::clone(&shm_for_handlers);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ShmReadRequest = serde_json::from_value(args)
+                .map_err(|e| err(format!("bad payload: {e}")))?;
+            let bytes = s.read(&req.id, req.offset, req.len).map_err(err)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "data_b64": BASE64.encode(&bytes),
+            }))
+        }
+    };
+
+    // ── shm:free ──
+    let free_handler = {
+        let s = Arc::clone(&shm_for_handlers);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ShmFreeRequest = serde_json::from_value(args)
+                .map_err(|e| err(format!("bad payload: {e}")))?;
+            s.free(&req.id).map_err(err)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    };
+
+    // ── shm:share (re-share an existing handle without re-allocating) ──
+    let share_handler = {
+        let s = Arc::clone(&shm_for_handlers);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            // The wire payload reuses `ShmAttachRequest` because both
+            // share the same single `id` field.
+            let req: ShmAttachRequest = serde_json::from_value(args)
+                .map_err(|e| err(format!("bad payload: {e}")))?;
+            let meta = s.share(&req.id).map_err(err)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "id": meta.id,
+                "byte_len": meta.byte_len,
+                "owner_pid": meta.owner_pid,
+                "version": meta.version,
+            }))
+        }
+    };
+
+    let router_for_register = Arc::clone(router);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("shm: build local runtime for register");
+    rt.block_on(async {
+        router_for_register.register_command("shm:alloc".into(), alloc_handler).await;
+        router_for_register.register_command("shm:attach".into(), attach_handler).await;
+        router_for_register.register_command("shm:write".into(), write_handler).await;
+        router_for_register.register_command("shm:read".into(), read_handler).await;
+        router_for_register.register_command("shm:free".into(), free_handler).await;
+        router_for_register.register_command("shm:share".into(), share_handler).await;
+    });
 }
 
 fn translate_open_file_opts(req: &ferrum_ipc_protocol::messages::DialogOpenFileRequest) -> ferrum_os::OpenFileOpts {

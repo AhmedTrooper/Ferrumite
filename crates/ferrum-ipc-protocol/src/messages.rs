@@ -156,6 +156,19 @@ pub enum MessageType {
     /// Main → App → JS: a notification action was invoked, or the
     /// notification was closed. Payload is [`NotificationEventPayload`].
     NotificationEvent = 46,
+
+    // ── SHM bulk transfer (Main → App) ──
+    /// Main → App → JS: a shared memory segment handle is being shared.
+    /// Payload is [`ShmSegmentMeta`]. The JS side receives the OS id
+    /// and can attach by string via `ferrum.shm.attach(id)`.
+    ShmSegmentHandle = 47,
+
+    // ── Raw process stream chunks (Main → App → JS) ──
+    /// Main → App → JS: a chunked stdout/stderr read from a tracked
+    /// process. Payload is [`ProcessStreamChunkWire`]. Only fires for
+    /// processes spawned with `stdout_mode == "chunk"` or
+    /// `stderr_mode == "chunk"`.
+    ProcessStreamChunk = 48,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -822,4 +835,96 @@ pub struct ClipboardImageResponse {
     pub width: u32,
     pub height: u32,
     pub rgba_base64: String,
+}
+
+// ── SHM bridge (JS ↔ Main, request/response rides CommandResponse) ──
+
+/// JS → Main: allocate a new SHM segment. When `share` is `true`, the
+/// response is also pushed as a `ShmSegmentHandle` packet so other
+/// windows / renderers can attach by id without an extra round-trip.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmAllocRequest {
+    pub byte_len: usize,
+    #[serde(default)]
+    pub share: bool,
+}
+
+/// JS → Main: copy `data_b64` into the segment at `offset`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmWriteRequest {
+    pub id: String,
+    pub offset: usize,
+    pub data_b64: String,
+}
+
+/// JS → Main: copy `len` bytes starting at `offset` out of the segment.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmReadRequest {
+    pub id: String,
+    pub offset: usize,
+    pub len: usize,
+}
+
+/// Response to [`ShmReadRequest`]. Raw bytes are base64-encoded to keep
+/// the IPC envelope UTF-8 safe; the JS shim decodes back into a
+/// `Uint8Array`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmReadResponse {
+    pub data_b64: String,
+}
+
+/// JS → Main: free an allocated or attached segment and unlink the OS id.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmFreeRequest {
+    pub id: String,
+}
+
+/// JS → Main: attach to an existing segment by OS id.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmAttachRequest {
+    pub id: String,
+}
+
+/// Standard handle response used by `shm:alloc`, `shm:attach`, and the
+/// inline payload of `shm:share`. Mirrors `ferrum_shm_bridge::ShmHandle`
+/// so callers don't need a second crate import.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmHandleResponse {
+    pub id: String,
+    pub byte_len: usize,
+    pub owner_pid: u32,
+}
+
+/// Payload of a `MessageType::ShmSegmentHandle` packet. Mirrors
+/// `ferrum_shm_bridge::ShmSegmentMeta` with a monotonic `version` so
+/// receivers can detect stale references after a `free`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShmSegmentMeta {
+    pub id: String,
+    pub byte_len: usize,
+    pub owner_pid: u32,
+    pub version: u64,
+}
+
+// ── Raw process stream chunks (Main → App → JS) ──
+
+/// Identifies which stream the chunk came from.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
+#[serde(rename_all = "lowercase")]
+pub enum StreamChannel {
+    Stdout,
+    Stderr,
+}
+
+/// Payload of a `MessageType::ProcessStreamChunk` packet. The chunk
+/// bytes are base64-encoded so the JSON envelope stays UTF-8 safe; the
+/// App process decodes back into a `Uint8Array` before dispatching the
+/// `ferrum-process-stream-chunk` CustomEvent.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessStreamChunkWire {
+    pub id: String,
+    pub channel: StreamChannel,
+    pub seq: u64,
+    pub data_b64: String,
+    pub offset_in_stream: u64,
 }

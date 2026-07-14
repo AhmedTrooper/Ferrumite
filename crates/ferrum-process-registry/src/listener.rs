@@ -40,4 +40,16 @@ pub trait ProcessListener: Send + Sync + 'static {
     async fn on_stderr(&self, id: ProcessId, line: String) {
         let _ = (id, line);
     }
+    /// Fires for each raw byte chunk from stdout when the spawn spec
+    /// sets `stdout_mode == StdioMode::Chunk`. The bytes are the
+    /// exact bytes the child wrote (no line splitting, no UTF-8
+    /// coercion). `offset_in_stream` is the cumulative byte offset
+    /// since the supervisor started reading. Default impl ignores.
+    async fn on_stdout_chunk(&self, id: ProcessId, bytes: Vec<u8>, offset_in_stream: u64) {
+        let _ = (id, bytes, offset_in_stream);
+    }
+    /// Symmetric for stderr under `StdioMode::Chunk`.
+    async fn on_stderr_chunk(&self, id: ProcessId, bytes: Vec<u8>, offset_in_stream: u64) {
+        let _ = (id, bytes, offset_in_stream);
+    }
 }

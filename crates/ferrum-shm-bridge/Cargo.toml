@@ -1,0 +1,21 @@
+[package]
+name = "ferrum-shm-bridge"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Friendly SHM segment registry over ferrum-shm — alloc/write/read/share/attach/free with OS-id wire identifiers"
+
+[dependencies]
+ferrum-shm = { path = "../ferrum-shm" }
+ferrum-ipc-protocol = { path = "../ferrum-ipc-protocol" }
+
+shared_memory.workspace = true
+dashmap = "6.2.1"
+parking_lot.workspace = true
+thiserror = "2.0.18"
+base64.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+uuid = { version = "1.23.5", features = ["v4"] }

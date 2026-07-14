@@ -2429,6 +2429,7 @@ name = "ferrum-core"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "base64 0.22.1",
  "bincode",
  "dpi",
  "euclid",
@@ -2439,9 +2440,11 @@ dependencies = [
  "ferrum-process-registry",
  "ferrum-sandbox",
  "ferrum-shm",
+ "ferrum-shm-bridge",
  "flatbuffers",
  "ipc-channel 0.18.3",
  "libc",
+ "parking_lot",
  "percent-encoding",
  "raw-window-handle",
  "rustls",
@@ -2581,6 +2584,23 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "shared_memory",
+]
+
+[[package]]
+name = "ferrum-shm-bridge"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "dashmap",
+ "ferrum-ipc-protocol",
+ "ferrum-shm",
+ "parking_lot",
+ "serde",
+ "serde_json",
+ "shared_memory",
+ "thiserror 2.0.18",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

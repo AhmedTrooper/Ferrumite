@@ -144,6 +144,8 @@ impl ProcessRegistry {
             spec.parent.clone(),
             spec.kill_on_parent_exit,
             spec.capture_stdout_buffer,
+            spec.stdout_mode,
+            spec.stderr_mode,
         );
 
         {
@@ -202,6 +204,8 @@ impl ProcessRegistry {
             parent.clone(),
             kill_on_parent_exit,
             /* capture */ 0,
+            StdioMode::Null,
+            StdioMode::Null,
         );
         let mut state = self.inner.state.lock();
         state.by_pid.insert(pid, id);
@@ -348,14 +352,40 @@ impl ProcessRegistry {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
 
+        // Look up the per-stream mode under the registry mutex so we
+        // know whether to pump lines or raw chunks. Both pumps live
+        // on the same reader type — only the consumer differs.
+        let (stdout_mode, stderr_mode) = {
+            let state = self.inner.state.lock();
+            let entry = match state.by_id.get(&id) {
+                Some(e) => e.clone(),
+                None => return,
+            };
+            (entry.stdout_mode, entry.stderr_mode)
+        };
+
         let registry = self.clone();
         let stdout_task = stdout.map(|s| {
             let r = registry.clone();
-            tokio::spawn(async move { r.pump_stdout(id, s).await })
+            let chunk = stdout_mode == StdioMode::Chunk;
+            tokio::spawn(async move {
+                if chunk {
+                    r.pump_stdout_chunked(id, s).await
+                } else {
+                    r.pump_stdout(id, s).await
+                }
+            })
         });
         let stderr_task = stderr.map(|s| {
             let r = registry.clone();
-            tokio::spawn(async move { r.pump_stderr(id, s).await })
+            let chunk = stderr_mode == StdioMode::Chunk;
+            tokio::spawn(async move {
+                if chunk {
+                    r.pump_stderr_chunked(id, s).await
+                } else {
+                    r.pump_stderr(id, s).await
+                }
+            })
         });
 
         let exit = child.wait().await;
@@ -429,6 +459,86 @@ impl ProcessRegistry {
         }
     }
 
+    /// Chunked stdout pump. Reads up to 4 KiB at a time, ships the
+    /// raw bytes to every listener via `on_stdout_chunk`, and updates
+    /// `entry.stdout_chunk_offset` monotonically. No line splitting,
+    /// no UTF-8 coercion — the bytes the child wrote are the bytes
+    /// the listener gets.
+    async fn pump_stdout_chunked<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+        &self,
+        id: ProcessId,
+        reader: R,
+    ) {
+        use tokio::io::{AsyncReadExt, BufReader};
+        let mut reader = BufReader::with_capacity(8192, reader);
+        let mut buf = vec![0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let chunk = buf[..n].to_vec();
+                    let new_offset = {
+                        let mut state = self.inner.state.lock();
+                        if let Some(entry) = state.by_id.get_mut(&id) {
+                            entry.stdout_chunk_offset =
+                                entry.stdout_chunk_offset.saturating_add(n as u64);
+                            entry.stdout_chunk_offset
+                        } else {
+                            0
+                        }
+                    };
+                    let listeners: Vec<Arc<dyn ProcessListener>> = {
+                        let state = self.inner.state.lock();
+                        state.listeners.clone()
+                    };
+                    for l in listeners {
+                        let c = chunk.clone();
+                        l.on_stdout_chunk(id, c, new_offset).await;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
+    /// Symmetric chunked pump for stderr.
+    async fn pump_stderr_chunked<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
+        &self,
+        id: ProcessId,
+        reader: R,
+    ) {
+        use tokio::io::{AsyncReadExt, BufReader};
+        let mut reader = BufReader::with_capacity(8192, reader);
+        let mut buf = vec![0u8; 4096];
+        loop {
+            match reader.read(&mut buf).await {
+                Ok(0) => break,
+                Ok(n) => {
+                    let chunk = buf[..n].to_vec();
+                    let new_offset = {
+                        let mut state = self.inner.state.lock();
+                        if let Some(entry) = state.by_id.get_mut(&id) {
+                            entry.stderr_chunk_offset =
+                                entry.stderr_chunk_offset.saturating_add(n as u64);
+                            entry.stderr_chunk_offset
+                        } else {
+                            0
+                        }
+                    };
+                    let listeners: Vec<Arc<dyn ProcessListener>> = {
+                        let state = self.inner.state.lock();
+                        state.listeners.clone()
+                    };
+                    for l in listeners {
+                        let c = chunk.clone();
+                        l.on_stderr_chunk(id, c, new_offset).await;
+                    }
+                }
+                Err(_) => break,
+            }
+        }
+    }
+
     fn append_stdout(&self, id: ProcessId, line: String) {
         let mut state = self.inner.state.lock();
         if let Some(entry) = state.by_id.get_mut(&id) {
@@ -482,6 +592,7 @@ fn translate_stdio(mode: &StdioMode, default: std::process::Stdio) -> std::proce
         StdioMode::Null => Stdio::null(),
         StdioMode::Inherit => Stdio::inherit(),
         StdioMode::Pipe => Stdio::piped(),
+        StdioMode::Chunk => Stdio::piped(), // capture raw bytes; supervisor picks chunked pump
         StdioMode::Buffer => default,
         StdioMode::Raw => Stdio::null(), // caller pre-configured; registry doesn't touch
     }

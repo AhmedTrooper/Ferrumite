@@ -28,6 +28,12 @@ pub enum StdioMode {
     /// mechanism (e.g. a custom `tokio::process::Command::stdout`
     /// before spawning). The registry does not touch the streams.
     Raw,
+    /// Raw byte chunks delivered via `on_stdout_chunk` /
+    /// `on_stderr_chunk` instead of line-buffered `on_stdout` /
+    /// `on_stderr`. Use for high-volume or non-text streams where
+    /// line buffering is wrong (binary protocols, large logs, anything
+    /// piped straight to a file viewer).
+    Chunk,
 }
 
 /// Identifies what an entry's `parent` is, so closing the parent can

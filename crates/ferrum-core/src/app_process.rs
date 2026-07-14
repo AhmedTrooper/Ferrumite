@@ -1157,6 +1157,54 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                 let _ = webview.evaluate_javascript(&script, |_| ());
             }
         }
+        MessageType::ShmSegmentHandle => {
+            // SHM is request/response, not push — the awaiting invoke()
+            // promise resolves via the CommandResponse channel directly.
+            // We still update a window-scoped "last handle" hint so JS
+            // tooling (devtools, debug overlays) can introspect the
+            // most recent share without re-invoking.
+            if let Ok(p) = serde_json::from_slice::<ferrum_ipc_protocol::messages::ShmSegmentMeta>(payload) {
+                let body = serde_json::to_string(&serde_json::json!({
+                    "id": p.id,
+                    "byteLen": p.byte_len,
+                    "ownerPid": p.owner_pid,
+                    "version": p.version,
+                }))
+                .unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.__ferrum_last_shm_handle = {body};",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
+        MessageType::ProcessStreamChunk => {
+            // Forward raw stdout/stderr chunks from a tracked process as
+            // a `ferrum-process-stream-chunk` CustomEvent. The JS shim
+            // decodes the base64 payload into a Uint8Array and fans out
+            // to listeners registered via
+            // `window.ferrum.process.onStdoutChunk/onStderrChunk`.
+            if let Ok(p) = serde_json::from_slice::<ferrum_ipc_protocol::messages::ProcessStreamChunkWire>(payload) {
+                let channel_str = match p.channel {
+                    ferrum_ipc_protocol::messages::StreamChannel::Stdout => "stdout",
+                    ferrum_ipc_protocol::messages::StreamChannel::Stderr => "stderr",
+                };
+                let detail = serde_json::json!({
+                    "id": p.id,
+                    "channel": channel_str,
+                    "seq": p.seq,
+                    "data_b64": p.data_b64,
+                    "offsetInStream": p.offset_in_stream,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-process-stream-chunk', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
         _ => {}
     }
 }
@@ -1228,6 +1276,7 @@ const INJECTED_SHIM: &str = r#"(function() {
     window.__ferrum_process_listeners = window.__ferrum_process_listeners || {};
     window.__ferrum_proxy_listeners = window.__ferrum_proxy_listeners || {};
     window.__ferrum_notification_listeners = window.__ferrum_notification_listeners || {};
+    window.__ferrum_process_stream_listeners = window.__ferrum_process_stream_listeners || { stdout: [], stderr: [] };
     window.ferrum = {
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
@@ -1322,7 +1371,36 @@ const INJECTED_SHIM: &str = r#"(function() {
             onKilled: function(cb)  { return window.ferrum.process.onEvent('killed', cb); },
             onFailed: function(cb)  { return window.ferrum.process.onEvent('failed', cb); },
             onStdout: function(cb)  { return window.ferrum.process.onEvent('stdout', cb); },
-            onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); }
+            onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); },
+            onStdoutChunk: function(cb) {
+                if (!window.__ferrum_process_stream_listeners.stdout)
+                    window.__ferrum_process_stream_listeners.stdout = [];
+                window.__ferrum_process_stream_listeners.stdout.push(cb);
+                return function() {
+                    window.__ferrum_process_stream_listeners.stdout =
+                        window.__ferrum_process_stream_listeners.stdout.filter(
+                            function(x) { return x !== cb; });
+                };
+            },
+            onStderrChunk: function(cb) {
+                if (!window.__ferrum_process_stream_listeners.stderr)
+                    window.__ferrum_process_stream_listeners.stderr = [];
+                window.__ferrum_process_stream_listeners.stderr.push(cb);
+                return function() {
+                    window.__ferrum_process_stream_listeners.stderr =
+                        window.__ferrum_process_stream_listeners.stderr.filter(
+                            function(x) { return x !== cb; });
+                };
+            },
+            getTrimmed: function(bytes) {
+                if (bytes instanceof Uint8Array) {
+                    bytes = (typeof TextDecoder !== 'undefined')
+                        ? new TextDecoder('utf-8').decode(bytes)
+                        : Array.prototype.map.call(bytes, function(b) { return String.fromCharCode(b); }).join('');
+                }
+                if (typeof bytes !== 'string') return '';
+                return bytes.replace(/^\s+|\s+$/g, '');
+            }
         },
         net: {
             // Configure the proxy layer. `scope` is one of
@@ -1628,6 +1706,54 @@ const INJECTED_SHIM: &str = r#"(function() {
                     });
                 }
             }
+        },
+        shm: {
+            _bytesToBase64: function(bytes) {
+                var bin = '';
+                for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+                return btoa(bin);
+            },
+            _base64ToBytes: function(s) {
+                var bin = atob(s || '');
+                var out = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+                return out;
+            },
+            alloc: function(byteLen, opts) {
+                return window.ferrum.invoke('shm:alloc', {
+                    byte_len: Math.max(1, byteLen | 0),
+                    share: !!(opts && opts.share)
+                });
+            },
+            attach: function(id) {
+                return window.ferrum.invoke('shm:attach', { id: String(id) });
+            },
+            write: function(id, offset, bytes) {
+                var b64 = (bytes instanceof Uint8Array)
+                    ? window.ferrum.shm._bytesToBase64(bytes)
+                    : btoa(String(bytes));
+                return window.ferrum.invoke('shm:write', {
+                    id: String(id),
+                    offset: offset | 0,
+                    data_b64: b64
+                });
+            },
+            read: function(id, offset, len) {
+                return window.ferrum.invoke('shm:read', {
+                    id: String(id),
+                    offset: offset | 0,
+                    len: len | 0
+                }).then(function(r) {
+                    if (!r || !r.ok) return null;
+                    return window.ferrum.shm._base64ToBytes(r.value.data_b64);
+                });
+            },
+            free: function(id) {
+                return window.ferrum.invoke('shm:free', { id: String(id) });
+            },
+            share: function(id) {
+                return window.ferrum.invoke('shm:share', { id: String(id) });
+            }
         }
     };
     window.addEventListener('ferrum-event', function(e) {
@@ -1718,6 +1844,23 @@ const INJECTED_SHIM: &str = r#"(function() {
         var list = window.__ferrum_notification_listeners || [];
         list.forEach(function(cb) {
             try { cb(detail); } catch(err) { console.error(err); }
+        });
+    });
+    window.addEventListener('ferrum-process-stream-chunk', function(e) {
+        var detail = e.detail || {};
+        var channel = detail.channel === 'stderr' ? 'stderr' : 'stdout';
+        var out = window.ferrum.shm._base64ToBytes(detail.data_b64 || '');
+        var payload = {
+            id: detail.id,
+            channel: channel,
+            seq: detail.seq,
+            offsetInStream: detail.offsetInStream,
+            bytes: out,
+            getTrimmed: function() { return window.ferrum.process.getTrimmed(out); }
+        };
+        var list = (window.__ferrum_process_stream_listeners || {})[channel] || [];
+        list.forEach(function(cb) {
+            try { cb(payload); } catch(err) { console.error(err); }
         });
     });
 })();
