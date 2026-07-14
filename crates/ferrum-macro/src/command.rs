@@ -10,7 +10,29 @@ pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStre
     let fn_output = &input_fn.sig.output;
     let fn_block = &input_fn.block;
     let vis = &input_fn.vis;
-    let asyncness = &input_fn.sig.asyncness;
+
+    if input_fn.sig.asyncness.is_some() {
+        return TokenStream::from(quote! {
+            compile_error!("#[command] only supports sync functions; router handlers are sync");
+        });
+    }
+
+    let is_result = match fn_output {
+        syn::ReturnType::Type(_, ty) => {
+            if let syn::Type::Path(type_path) = &**ty {
+                type_path.path.segments.last().map(|s| s.ident == "Result").unwrap_or(false)
+            } else {
+                false
+            }
+        },
+        _ => false,
+    };
+
+    if !is_result {
+        return TokenStream::from(quote! {
+            compile_error!("#[command] return type must be Result<T, E> where T and E are serializable/displayable");
+        });
+    }
     
     let mut extractions = Vec::new();
     let mut arg_names = Vec::new();
@@ -33,6 +55,10 @@ pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStre
                     };
                 });
                 arg_names.push(arg_name);
+            } else {
+                return TokenStream::from(quote! {
+                    compile_error!("#[command] only supports simple identifier arguments");
+                });
             }
         }
     }
@@ -41,7 +67,7 @@ pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStre
         #vis fn #fn_name(args: serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value> {
             #(#extractions)*
             
-            #asyncness fn __ferrum_inner(#fn_inputs) #fn_output {
+            fn __ferrum_inner(#fn_inputs) #fn_output {
                 #fn_block
             }
             
@@ -55,7 +81,7 @@ pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStre
                     })),
                 },
                 Err(err) => Err(serde_json::json!({
-                    "err": format!("{:?}", err)
+                    "err": format!("{}", err)
                 }))
             }
         }
