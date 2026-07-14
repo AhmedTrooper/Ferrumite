@@ -122,6 +122,7 @@ impl Drop for NotificationHandle {
 
 /// Per-notification bookkeeping: label → action id, plus a cancel flag.
 struct ActionListeners {
+    #[allow(dead_code)]
     label_to_id: BTreeMap<String, String>,
     cancelled: Arc<AtomicBool>,
 }
@@ -249,6 +250,7 @@ fn spawn_action_worker(
     service: Arc<NotificationService>,
     id: Uuid,
     raw: RawHandle,
+    #[allow(dead_code)]
     label_to_id: BTreeMap<String, String>,
     _timeout_ms: u32,
     cancelled: Arc<AtomicBool>,

@@ -664,8 +664,7 @@ fn install_process_event_forwarder(
     use async_trait::async_trait;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use base64::Engine as _;
-    use ferrum_ipc_protocol::codec::serialize_header;
-    use ferrum_ipc_protocol::messages::{
+        use ferrum_ipc_protocol::messages::{
         MessageHeader, MessageType, ProcessEventKind, ProcessEventPayload,
         ProcessStreamChunkWire, StreamChannel,
     };
@@ -1140,8 +1139,8 @@ fn register_os_commands(
     os: &Arc<ferrum_os::OsServices>,
 ) {
     use ferrum_ipc_protocol::messages::{
-        ClipboardReadTextRequest, ClipboardWriteImageRequest, ClipboardWriteTextRequest,
-        DialogMessageChoice, DialogMessageRequest, DialogMessageResponse, DialogOpenFileRequest,
+        ClipboardWriteImageRequest, ClipboardWriteTextRequest,
+        DialogMessageChoice, DialogMessageRequest, DialogOpenFileRequest,
         DialogSaveFileRequest, NotificationCancelRequest, NotificationSendRequest,
     };
 
@@ -1897,7 +1896,7 @@ fn register_updater_commands(
                             router_clone,
                             process_registry_clone,
                             strategy,
-                        );
+                        ).await;
                     });
                 })
                 .map_err(|e| serde_json::json!({ "err": format!("spawn: {e}") }))?;

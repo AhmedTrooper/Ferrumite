@@ -65,6 +65,7 @@ pub struct RollbackRegistry {
 
 struct RegistryInner {
     /// `<app_dir>/.rollbacks/`
+    #[allow(dead_code)]
     dir: PathBuf,
     /// `<app_dir>/.rollbacks/state.json`
     state_file: PathBuf,

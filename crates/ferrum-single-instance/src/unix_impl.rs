@@ -23,6 +23,7 @@ pub enum PlatformLockError {
 
 /// The opaque handle that keeps the lock alive. Drop releases.
 pub struct PlatformLock {
+    #[allow(dead_code)]
     file: File,
     _path: PathBuf,
 }

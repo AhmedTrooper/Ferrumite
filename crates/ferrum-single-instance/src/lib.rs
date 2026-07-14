@@ -133,6 +133,7 @@ pub struct Primary {
 /// Drop guard for the platform-level lock so we can release on
 /// early returns too.
 struct LockGuard {
+    #[allow(dead_code)]
     inner: platform::PlatformLock,
 }
 

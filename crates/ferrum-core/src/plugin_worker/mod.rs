@@ -1,12 +1,11 @@
 pub mod host_calls;
 
 use ferrum_ipc_protocol::messages::{
-    HandshakeMessage, MessageHeader, MessageType, PluginWorkerExecPayload,
+    HandshakeMessage, MessageHeader, MessageType,
     PluginWorkerReadyPayload, PluginWorkerResultPayload,
 };
-use ipc_channel::ipc::{self, IpcReceiver, IpcSender};
-use wasmtime::component::Component;
-use wasmtime::{Config, Engine, Linker, Store};
+use ipc_channel::ipc::{self, IpcSender};
+use wasmtime::Config;
 
 /// Called by ferrum-helper when --type=plugin-worker
 /// This runs in an ISOLATED plugin worker child process.

@@ -1,7 +1,7 @@
 use ferrum_ipc_protocol::messages::{
-    ChannelGrantPayload, HandshakeMessage, MessageHeader, MessageType, PluginSpawnPayload,
+    HandshakeMessage, MessageHeader, MessageType,
 };
-use ipc_channel::ipc::{self, IpcOneShotServer, IpcReceiver, IpcSender};
+use ipc_channel::ipc::{self, IpcSender};
 use std::collections::HashMap;
 
 /// Called by ferrum-helper when --type=plugin-broker
@@ -29,9 +29,9 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
 
     // We manage a list of plugin workers.
     // In a real implementation, we would store PIDs and IpcSenders to each worker here.
-    let workers: HashMap<String, u32> = HashMap::new();
-    let renderer_endpoint: Option<IpcSender<Vec<u8>>> = None;
-    let gpu_endpoint: Option<IpcSender<Vec<u8>>> = None;
+    let _workers: HashMap<String, u32> = HashMap::new();
+    let _renderer_endpoint: Option<IpcSender<Vec<u8>>> = None;
+    let _gpu_endpoint: Option<IpcSender<Vec<u8>>> = None;
 
     // 3. Enter broker event loop:
     loop {

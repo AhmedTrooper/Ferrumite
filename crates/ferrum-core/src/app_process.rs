@@ -20,9 +20,9 @@ use tokio::runtime::Builder as RuntimeBuilder;
 
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
-    CloseConfirmPayload, CommandRequest, CommandResponse, ConfigChangeWireOrigin,
+    CloseConfirmPayload, CommandRequest, ConfigChangeWireOrigin,
     ConfigChangedPayload, ConfigScope, HandshakeMessage, MessageHeader, MessageType,
-    NotificationEventPayload, ProcessEventKind, ProcessEventPayload, WindowCommandPayload,
+    NotificationEventPayload, ProcessEventPayload, WindowCommandPayload,
     WindowConfig, WindowCreatePayload, WindowEventKind, WindowEventPayload,
     WindowQueryResultPayload,
 };
@@ -188,12 +188,15 @@ struct WindowEntry {
     window: Arc<Window>,
     webview: WebView,
     rendering_context: Rc<WindowRenderingContext>,
+    #[allow(dead_code)]
     config: WindowConfig,
     /// Whether the first paint from Servo has arrived yet. Used for
     /// the First-Frame Auto-Reveal pattern.
+    #[allow(dead_code)]
     first_frame_seen: Arc<AtomicBool>,
     /// Set to `true` while a `close-requested` event has been delivered
     /// to JS and we're awaiting JS's `window:close-confirm` reply.
+    #[allow(dead_code)]
     close_in_flight: Arc<AtomicBool>,
 }
 
@@ -664,6 +667,7 @@ impl AppProcess {
         let _ = self.shared.main_sender.send(pkt);
     }
 
+    #[allow(dead_code)]
     fn send_query_result_value(
         &self,
         label: &str,
@@ -862,7 +866,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
 
     fn window_event(
         &mut self,
-        event_loop: &winit::event_loop::ActiveEventLoop,
+        _event_loop: &winit::event_loop::ActiveEventLoop,
         window_id: winit::window::WindowId,
         event: WinitWindowEvent,
     ) {
@@ -1353,7 +1357,9 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
 struct WindowDelegate {
     shared: Rc<SharedDelegateState>,
     window_label: String,
+    #[allow(dead_code)]
     first_frame_seen: Arc<AtomicBool>,
+    #[allow(dead_code)]
     close_in_flight: Arc<AtomicBool>,
 }
 
