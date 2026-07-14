@@ -151,6 +151,11 @@ pub enum MessageType {
     /// disk reload). The payload identifies the scope, path, new value,
     /// and the origin of the change.
     ConfigChanged = 45,
+
+    // ── OS bridge (Main → App → JS) ──
+    /// Main → App → JS: a notification action was invoked, or the
+    /// notification was closed. Payload is [`NotificationEventPayload`].
+    NotificationEvent = 46,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -662,4 +667,159 @@ pub enum ConfigChangeWireOrigin {
     Memory,
     /// The on-disk file changed and the watcher reloaded it.
     Disk,
+}
+
+// ── OS Bridge (Notifications, Dialogs, Clipboard) ───────────────────────
+
+/// Push event from the OS-bridge layer. Sent Main → App → JS as a
+/// `ferrum-notification-event` CustomEvent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum NotificationEventKind {
+    ActionInvoked,
+    Closed,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationEventPayload {
+    /// Uuid hex of the notification this event refers to.
+    pub notification_id: String,
+    pub kind: NotificationEventKind,
+    /// Populated when `kind = action-invoked`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action_id: Option<String>,
+    /// Populated when `kind = closed`. One of
+    /// `"dismissed"` / `"timed-out"` / `"user"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// Request to send a notification. Mirrors
+/// `ferrum_os::NotificationSpec`; the response is the assigned id.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationSendRequest {
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub actions: Vec<NotificationActionWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app_identifier: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationActionWire {
+    pub id: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct NotificationCancelRequest {
+    pub notification_id: String,
+}
+
+/// Native file-dialog level. `None` on the wire defaults to `info`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DialogLevel {
+    Info,
+    Warning,
+    Error,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DialogFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DialogOpenFileRequest {
+    #[serde(default)]
+    pub multiple: bool,
+    #[serde(default)]
+    pub folder: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<DialogFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DialogSaveFileRequest {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub filters: Vec<DialogFilter>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub initial_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_extension: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DialogMessageRequest {
+    pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<DialogLevel>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub buttons: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_button: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_button: Option<usize>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DialogMessageResponse {
+    /// `Ok` / `Cancel` / `Custom(<label>)` from the user.
+    pub choice: DialogMessageChoice,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DialogMessageChoice {
+    Ok,
+    Cancel,
+    Custom,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardReadTextRequest;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardWriteTextRequest {
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardReadImageRequest;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardWriteImageRequest {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_base64: String,
+}
+
+/// Wire-encoded clipboard image returned to JS.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ClipboardImageResponse {
+    pub width: u32,
+    pub height: u32,
+    pub rgba_base64: String,
 }

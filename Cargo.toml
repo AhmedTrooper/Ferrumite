@@ -13,6 +13,7 @@ members = [
     "crates/ferrum-macro",
     "crates/ferrum-helper",
     "crates/ferrum-net",
+    "crates/ferrum-os",
     "crates/ferrum-shm",
     "plugins/ferrum-plugin-fs"
 ]

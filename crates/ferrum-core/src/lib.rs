@@ -41,6 +41,11 @@ pub struct FerrumEngineCore {
     config_store: Arc<ferrum_config::ConfigStore>,
     /// Secret store. Namespaced by the app's reverse-DNS bundle id.
     secret_store: Arc<ferrum_config::SecretStore>,
+    /// Native OS bridges: desktop notifications with action events,
+    /// native file/folder/message dialogs, and clipboard text + RGBA
+    /// image access. Every subsystem shares an explicit
+    /// [`OsServiceConfig`] so limits/defaults stay application-owned.
+    os_services: Arc<ferrum_os::OsServices>,
 }
 
 impl FerrumEngineCore {
@@ -62,6 +67,7 @@ impl FerrumEngineCore {
         let bundle_id = std::env::var("FERRUMITE_BUNDLE_ID")
             .unwrap_or_else(|_| "com.ferrumite.app".into());
         let secret_store = ferrum_config::SecretStore::new(bundle_id);
+        let os_services = Arc::new(ferrum_os::OsServices::from_env());
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
@@ -76,6 +82,13 @@ impl FerrumEngineCore {
         // read/write persistent config + OS-keyring secrets.
         register_config_commands(&router, &config_store, &secret_store);
         install_config_change_forwarder(&router, &config_store);
+
+        // Register `os:*` invoke commands so JS can drive native
+        // notifications, dialogs, and the clipboard. The notification
+        // event forwarder relays action invocations / closes as
+        // `MessageType::NotificationEvent` packets to the App process.
+        register_os_commands(&router, &os_services);
+        install_notification_event_forwarder(&router, &os_services);
 
         // Install a listener that relays registry events to every
         // connected WebView via `MessageType::ProcessEvent` packets.
@@ -92,6 +105,7 @@ impl FerrumEngineCore {
             proxy_registry,
             config_store,
             secret_store,
+            os_services,
         })
     }
 
@@ -111,9 +125,18 @@ impl FerrumEngineCore {
             std::env::temp_dir().join("ferrum_config_bootstrap_for_test"),
         );
         let secret_store = ferrum_config::SecretStore::new("com.ferrumite.test");
+        let mut os_cfg = ferrum_os::OsServiceConfig::from_env();
+        // Tighten the image cap for tests so a malformed payload can't
+        // allocate multi-megabyte buffers during CI runs.
+        os_cfg.max_clipboard_image_bytes = 1024;
+        os_cfg.max_clipboard_image_pixels = 64 * 64;
+        os_cfg.clipboard_image_byte_warning_threshold = 1024;
+        let os_services = Arc::new(ferrum_os::OsServices::new(os_cfg));
         register_process_commands(&router, &process_registry);
         register_proxy_commands(&router, &proxy_registry);
         register_config_commands(&router, &config_store, &secret_store);
+        register_os_commands(&router, &os_services);
+        install_notification_event_forwarder(&router, &os_services);
         install_process_event_forwarder(&router, &process_registry);
         Self {
             router,
@@ -124,6 +147,7 @@ impl FerrumEngineCore {
             proxy_registry,
             config_store,
             secret_store,
+            os_services,
         }
     }
 
@@ -950,4 +974,353 @@ fn install_config_change_forwarder(
                 .await;
         });
     });
+}
+
+// ── OS bridge wiring (notifications, dialogs, clipboard) ─────────────────
+
+impl FerrumEngineCore {
+    /// Access the OS-bridge layer. The returned `Arc` is shared with
+    /// the IPC handlers registered during bootstrap.
+    pub fn os_services(&self) -> Arc<ferrum_os::OsServices> {
+        Arc::clone(&self.os_services)
+    }
+}
+
+/// Register all `os:notification:*`, `os:dialog:*`, and `os:clipboard:*`
+/// invoke commands on the router. Handlers are synchronous because
+/// every underlying native API is synchronous — we keep them on a
+/// short-lived current-thread Tokio runtime to satisfy the
+/// `register_command` async API.
+fn register_os_commands(
+    router: &Arc<FerrumIpcRouter>,
+    os: &Arc<ferrum_os::OsServices>,
+) {
+    use ferrum_ipc_protocol::messages::{
+        ClipboardReadTextRequest, ClipboardWriteImageRequest, ClipboardWriteTextRequest,
+        DialogMessageChoice, DialogMessageRequest, DialogMessageResponse, DialogOpenFileRequest,
+        DialogSaveFileRequest, NotificationCancelRequest, NotificationSendRequest,
+    };
+
+    fn path_err(e: impl std::fmt::Display) -> serde_json::Value {
+        serde_json::json!({ "err": format!("{e}") })
+    }
+
+    let os_notif = Arc::clone(&os.notifications);
+
+    // ── Notifications ──
+    let send_handler = {
+        let os_notif = Arc::clone(&os_notif);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: NotificationSendRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let icon = req.icon.as_deref().map(std::path::PathBuf::from);
+            let actions: Vec<ferrum_os::NotificationAction> = req
+                .actions
+                .into_iter()
+                .map(|a| ferrum_os::NotificationAction {
+                    id: a.id,
+                    label: a.label,
+                })
+                .collect();
+            let spec = ferrum_os::NotificationSpec {
+                title: req.title,
+                body: req.body,
+                icon,
+                timeout_ms: req.timeout_ms,
+                actions,
+                app_identifier: req.app_identifier,
+                summary: req.summary,
+            };
+            let handle = os_notif.send(spec).map_err(path_err)?;
+            Ok(serde_json::json!({
+                "ok": true,
+                "notification_id": handle.id().to_string(),
+            }))
+        }
+    };
+
+    let cancel_handler = {
+        let os_notif = Arc::clone(&os_notif);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: NotificationCancelRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let id = uuid::Uuid::parse_str(&req.notification_id)
+                .map_err(|e| serde_json::json!({ "err": format!("bad uuid: {e}") }))?;
+            os_notif.cancel(id);
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    };
+
+    // ── Dialogs ──
+    let dialogs = Arc::clone(&os.dialogs);
+
+    let open_file_handler = {
+        let dialogs = Arc::clone(&dialogs);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: DialogOpenFileRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let opts = translate_open_file_opts(&req);
+            if req.multiple {
+                let result = dialogs.open_files(opts).map_err(path_err)?;
+                Ok(match result {
+                    Some(paths) => serde_json::json!({
+                        "ok": true,
+                        "paths": paths.iter().map(|p| p.to_string_lossy()).collect::<Vec<_>>(),
+                    }),
+                    None => serde_json::json!({ "ok": true, "paths": null }),
+                })
+            } else {
+                let result = dialogs.open_file(opts).map_err(path_err)?;
+                Ok(match result {
+                    Some(p) => serde_json::json!({ "ok": true, "path": p.to_string_lossy() }),
+                    None => serde_json::json!({ "ok": true, "path": null }),
+                })
+            }
+        }
+    };
+
+    let open_folder_handler = {
+        let dialogs = Arc::clone(&dialogs);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let _req: DialogOpenFileRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let opts = ferrum_os::OpenFolderOpts {
+                title: _req.title.clone(),
+                initial_directory: _req
+                    .initial_dir
+                    .as_deref()
+                    .map(std::path::PathBuf::from),
+            };
+            let result = dialogs.open_folder(opts).map_err(path_err)?;
+            Ok(match result {
+                Some(p) => serde_json::json!({ "ok": true, "path": p.to_string_lossy() }),
+                None => serde_json::json!({ "ok": true, "path": null }),
+            })
+        }
+    };
+
+    let save_file_handler = {
+        let dialogs = Arc::clone(&dialogs);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: DialogSaveFileRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let opts = ferrum_os::SaveFileOpts {
+                title: req.title,
+                initial_directory: req.initial_dir.as_deref().map(std::path::PathBuf::from),
+                initial_file_name: req.initial_file,
+                filters: req.filters.into_iter().map(|f| translate_filter(&f)).collect(),
+                default_extension: req.default_extension,
+            };
+            let result = dialogs.save_file(opts).map_err(path_err)?;
+            Ok(match result {
+                Some(p) => serde_json::json!({ "ok": true, "path": p.to_string_lossy() }),
+                None => serde_json::json!({ "ok": true, "path": null }),
+            })
+        }
+    };
+
+    let message_handler = {
+        let dialogs = Arc::clone(&dialogs);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: DialogMessageRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let opts = ferrum_os::MessageOpts {
+                title: req.title,
+                message: req.message,
+                level: req.level.map(|l| match l {
+                    ferrum_ipc_protocol::messages::DialogLevel::Info => {
+                        ferrum_os::MessageLevelKind::Info
+                    }
+                    ferrum_ipc_protocol::messages::DialogLevel::Warning => {
+                        ferrum_os::MessageLevelKind::Warning
+                    }
+                    ferrum_ipc_protocol::messages::DialogLevel::Error => {
+                        ferrum_os::MessageLevelKind::Error
+                    }
+                }),
+                buttons: req.buttons,
+                default_button: req.default_button,
+                cancel_button: req.cancel_button,
+            };
+            let result = dialogs.message(opts).map_err(path_err)?;
+            let choice = match result {
+                ferrum_os::MessageResponse::Ok => DialogMessageChoice::Ok,
+                ferrum_os::MessageResponse::Cancel => DialogMessageChoice::Cancel,
+                ferrum_os::MessageResponse::Custom(label) => {
+                    return Ok(serde_json::json!({
+                        "ok": true,
+                        "choice": "custom",
+                        "label": label,
+                    }));
+                }
+            };
+            Ok(serde_json::json!({
+                "ok": true,
+                "choice": match choice {
+                    DialogMessageChoice::Ok => "ok",
+                    DialogMessageChoice::Cancel => "cancel",
+                    DialogMessageChoice::Custom => unreachable!(),
+                },
+            }))
+        }
+    };
+
+    // ── Clipboard ──
+    let clipboard = Arc::clone(&os.clipboard);
+
+    let read_text_handler = {
+        let clipboard = Arc::clone(&clipboard);
+        move |_args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let value = clipboard.read_text().map_err(path_err)?;
+            Ok(serde_json::json!({ "ok": true, "value": value }))
+        }
+    };
+
+    let write_text_handler = {
+        let clipboard = Arc::clone(&clipboard);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ClipboardWriteTextRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            clipboard.write_text(&req.value).map_err(path_err)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    };
+
+    let read_image_handler = {
+        let clipboard = Arc::clone(&clipboard);
+        move |_args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let img = clipboard.read_image().map_err(path_err)?;
+            Ok(match img {
+                Some(i) => {
+                    let (w, h, b64) = i.to_wire();
+                    serde_json::json!({
+                        "ok": true,
+                        "image": { "width": w, "height": h, "rgba_base64": b64 },
+                    })
+                }
+                None => serde_json::json!({ "ok": true, "image": null }),
+            })
+        }
+    };
+
+    let write_image_handler = {
+        let clipboard = Arc::clone(&clipboard);
+        let config = Arc::clone(&os.config);
+        move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            let req: ClipboardWriteImageRequest = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+            let img = ferrum_os::ClipboardImage::from_wire(
+                req.width,
+                req.height,
+                &req.rgba_base64,
+                &config,
+            )
+            .map_err(path_err)?;
+            clipboard.write_image(&img).map_err(path_err)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    };
+
+    let router_for_register = Arc::clone(router);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("os: build local runtime for register");
+    rt.block_on(async {
+        router_for_register.register_command("os:notification:send".into(), send_handler).await;
+        router_for_register.register_command("os:notification:cancel".into(), cancel_handler).await;
+        router_for_register.register_command("os:dialog:open-file".into(), open_file_handler).await;
+        router_for_register.register_command("os:dialog:open-folder".into(), open_folder_handler).await;
+        router_for_register.register_command("os:dialog:save-file".into(), save_file_handler).await;
+        router_for_register.register_command("os:dialog:message".into(), message_handler).await;
+        router_for_register.register_command("os:clipboard:read-text".into(), read_text_handler).await;
+        router_for_register.register_command("os:clipboard:write-text".into(), write_text_handler).await;
+        router_for_register.register_command("os:clipboard:read-image".into(), read_image_handler).await;
+        router_for_register.register_command("os:clipboard:write-image".into(), write_image_handler).await;
+    });
+
+}
+
+fn translate_open_file_opts(req: &ferrum_ipc_protocol::messages::DialogOpenFileRequest) -> ferrum_os::OpenFileOpts {
+    ferrum_os::OpenFileOpts {
+        title: req.title.clone(),
+        initial_directory: req.initial_dir.as_deref().map(std::path::PathBuf::from),
+        initial_file_name: req.initial_file.clone(),
+        filters: req.filters.iter().map(translate_filter).collect(),
+    }
+}
+
+fn translate_filter(f: &ferrum_ipc_protocol::messages::DialogFilter) -> ferrum_os::DialogFilter {
+    ferrum_os::DialogFilter {
+        name: f.name.clone(),
+        extensions: f.extensions.clone(),
+    }
+}
+
+/// Drain notification events from the service and forward each one as
+/// a `MessageType::NotificationEvent` packet to the App process. The
+/// App process's `dispatch_packet_to_webview` translates the packet
+/// into a `ferrum-notification-event` CustomEvent.
+fn install_notification_event_forwarder(
+    router: &Arc<FerrumIpcRouter>,
+    os: &Arc<ferrum_os::OsServices>,
+) {
+    use ferrum_ipc_protocol::messages::{
+        MessageHeader, MessageType, NotificationEventKind, NotificationEventPayload,
+    };
+
+    let Some(rx) = os.notifications.take_event_receiver() else {
+        tracing::warn!("notification event receiver already taken; skipping forwarder");
+        return;
+    };
+
+    let router = Arc::clone(router);
+    // Spawn a dedicated OS thread to block on the sync channel (the
+    // IPC handlers live on async tasks and blocking them would risk
+    // stalling the event loop on a slow consumer).
+    std::thread::Builder::new()
+        .name("ferrum-os-notification-forwarder".into())
+        .spawn(move || {
+            while let Ok(event) = rx.recv() {
+                let (notification_id, kind, action_id, reason) = match event {
+                    ferrum_os::NotificationEvent::ActionInvoked { id, action_id } => (
+                        id.to_string(),
+                        NotificationEventKind::ActionInvoked,
+                        Some(action_id),
+                        None,
+                    ),
+                    ferrum_os::NotificationEvent::Closed { id, reason } => (
+                        id.to_string(),
+                        NotificationEventKind::Closed,
+                        None,
+                        Some(reason.as_wire().to_string()),
+                    ),
+                };
+                let payload = NotificationEventPayload {
+                    notification_id,
+                    kind,
+                    action_id,
+                    reason,
+                };
+                let body = match serde_json::to_vec(&payload) {
+                    Ok(b) => b,
+                    Err(_) => continue,
+                };
+                let header = MessageHeader::new(
+                    MessageType::NotificationEvent,
+                    0,
+                    0,
+                    0,
+                    body.len() as u32,
+                );
+                let router = Arc::clone(&router);
+                tokio::spawn(async move {
+                    use crate::ipc::ProcessIdentity;
+                    let _ = router
+                        .dispatch_packet(ProcessIdentity::App, &header, &body)
+                        .await;
+                });
+            }
+        })
+        .expect("spawn notification forwarder");
 }

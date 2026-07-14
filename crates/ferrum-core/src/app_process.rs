@@ -22,8 +22,9 @@ use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
     CloseConfirmPayload, CommandRequest, CommandResponse, ConfigChangeWireOrigin,
     ConfigChangedPayload, ConfigScope, HandshakeMessage, MessageHeader, MessageType,
-    ProcessEventKind, ProcessEventPayload, WindowCommandPayload, WindowConfig,
-    WindowCreatePayload, WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
+    NotificationEventPayload, ProcessEventKind, ProcessEventPayload, WindowCommandPayload,
+    WindowConfig, WindowCreatePayload, WindowEventKind, WindowEventPayload,
+    WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
 
@@ -1131,6 +1132,31 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                 let _ = webview.evaluate_javascript(&script, |_| ());
             }
         }
+        MessageType::NotificationEvent => {
+            // Forward Main's notification event to JS as a
+            // `ferrum-notification-event` CustomEvent. The JS shim's
+            // `window.ferrum.os.notification.onEvent` helper dispatches by
+            // kind.
+            if let Ok(p) = serde_json::from_slice::<NotificationEventPayload>(payload) {
+                let detail = serde_json::json!({
+                    "kind": match p.kind {
+                        ferrum_ipc_protocol::messages::NotificationEventKind::ActionInvoked =>
+                            "action-invoked",
+                        ferrum_ipc_protocol::messages::NotificationEventKind::Closed => "closed",
+                    },
+                    "notificationId": p.notification_id,
+                    "actionId": p.action_id,
+                    "reason": p.reason,
+                });
+                let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-notification-event', \
+                     {{ detail: {body} }}));",
+                    body = body
+                );
+                let _ = webview.evaluate_javascript(&script, |_| ());
+            }
+        }
         _ => {}
     }
 }
@@ -1201,6 +1227,7 @@ const INJECTED_SHIM: &str = r#"(function() {
     window.__ferrum_window_listeners = window.__ferrum_window_listeners || {};
     window.__ferrum_process_listeners = window.__ferrum_process_listeners || {};
     window.__ferrum_proxy_listeners = window.__ferrum_proxy_listeners || {};
+    window.__ferrum_notification_listeners = window.__ferrum_notification_listeners || {};
     window.ferrum = {
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
@@ -1457,6 +1484,150 @@ const INJECTED_SHIM: &str = r#"(function() {
                     op: 'delete'
                 });
             }
+        },
+        os: {
+            // ── Notifications ──
+            // Send a desktop notification. `spec` is an options object:
+            //   { title, body?, icon?, timeoutMs?, actions?: [{id,label}], appIdentifier? }
+            // Returns `{ ok: true, notificationId }`. Subscribe to
+            // `onEvent` to receive action invocations / closes.
+            notification: {
+                send: function(spec) {
+                    spec = spec || {};
+                    var actions = (spec.actions || []).map(function(a) {
+                        return { id: String(a.id), label: String(a.label) };
+                    });
+                    return window.ferrum.invoke('os:notification:send', {
+                        title: String(spec.title == null ? '' : spec.title),
+                        body: String(spec.body == null ? '' : spec.body),
+                        icon: spec.icon ? String(spec.icon) : null,
+                        timeout_ms: spec.timeoutMs == null ? null : spec.timeoutMs,
+                        actions: actions,
+                        app_identifier: spec.appIdentifier ? String(spec.appIdentifier) : null,
+                        summary: spec.summary ? String(spec.summary) : null
+                    });
+                },
+                cancel: function(notificationId) {
+                    return window.ferrum.invoke('os:notification:cancel', {
+                        notification_id: String(notificationId)
+                    });
+                },
+                onEvent: function(cb) {
+                    if (!window.__ferrum_notification_listeners) {
+                        window.__ferrum_notification_listeners = [];
+                    }
+                    window.__ferrum_notification_listeners.push(cb);
+                    return function() {
+                        window.__ferrum_notification_listeners =
+                            window.__ferrum_notification_listeners.filter(function(x) {
+                                return x !== cb;
+                            });
+                    };
+                }
+            },
+            // ── Native dialogs ──
+            // Option objects mirror Rust; see crates/ferrum-os/src/dialogs.rs.
+            dialog: {
+                _openFileOpts: function(opts, multiple) {
+                    opts = opts || {};
+                    return {
+                        multiple: !!multiple,
+                        folder: false,
+                        filters: (opts.filters || []).map(function(f) {
+                            return { name: String(f.name), extensions: (f.extensions || []).map(String) };
+                        }),
+                        initial_dir: opts.initialDir ? String(opts.initialDir) : null,
+                        initial_file: opts.initialFile ? String(opts.initialFile) : null,
+                        title: opts.title ? String(opts.title) : null
+                    };
+                },
+                _folderOpts: function(opts) {
+                    opts = opts || {};
+                    return {
+                        multiple: false,
+                        folder: true,
+                        filters: [],
+                        initial_dir: opts.initialDir ? String(opts.initialDir) : null,
+                        initial_file: null,
+                        title: opts.title ? String(opts.title) : null
+                    };
+                },
+                _saveFileOpts: function(opts) {
+                    opts = opts || {};
+                    return {
+                        filters: (opts.filters || []).map(function(f) {
+                            return { name: String(f.name), extensions: (f.extensions || []).map(String) };
+                        }),
+                        initial_dir: opts.initialDir ? String(opts.initialDir) : null,
+                        initial_file: opts.initialFile ? String(opts.initialFile) : null,
+                        title: opts.title ? String(opts.title) : null,
+                        default_extension: opts.defaultExtension ? String(opts.defaultExtension) : null
+                    };
+                },
+                _messageOpts: function(opts) {
+                    opts = opts || {};
+                    return {
+                        message: String(opts.message == null ? '' : opts.message),
+                        title: opts.title ? String(opts.title) : null,
+                        level: opts.level ? String(opts.level) : null,
+                        buttons: (opts.buttons || []).map(String),
+                        default_button: opts.defaultButton == null ? null : opts.defaultButton,
+                        cancel_button: opts.cancelButton == null ? null : opts.cancelButton
+                    };
+                },
+                openFile: function(opts) {
+                    return window.ferrum.invoke('os:dialog:open-file', window.ferrum.os.dialog._openFileOpts(opts, false));
+                },
+                openFiles: function(opts) {
+                    return window.ferrum.invoke('os:dialog:open-file', window.ferrum.os.dialog._openFileOpts(opts, true));
+                },
+                openFolder: function(opts) {
+                    return window.ferrum.invoke('os:dialog:open-folder', window.ferrum.os.dialog._folderOpts(opts));
+                },
+                saveFile: function(opts) {
+                    return window.ferrum.invoke('os:dialog:save-file', window.ferrum.os.dialog._saveFileOpts(opts));
+                },
+                message: function(opts) {
+                    return window.ferrum.invoke('os:dialog:message', window.ferrum.os.dialog._messageOpts(opts));
+                }
+            },
+            // ── Clipboard ──
+            // Text reads/writes use UTF-8 strings. Image reads return
+            //   { width, height, rgba_base64 }
+            // Image writes accept either base64 string or Uint8Array in
+            // `rgba`.
+            clipboard: {
+                _bytesToBase64: function(bytes) {
+                    var bin = '';
+                    var len = bytes.length;
+                    for (var i = 0; i < len; i++) bin += String.fromCharCode(bytes[i]);
+                    return btoa(bin);
+                },
+                readText: function() {
+                    return window.ferrum.invoke('os:clipboard:read-text', {});
+                },
+                writeText: function(value) {
+                    return window.ferrum.invoke('os:clipboard:write-text', { value: String(value == null ? '' : value) });
+                },
+                clearText: function() {
+                    return window.ferrum.invoke('os:clipboard:write-text', { value: '' });
+                },
+                readImage: function() {
+                    return window.ferrum.invoke('os:clipboard:read-image', {});
+                },
+                writeImage: function(img) {
+                    img = img || {};
+                    var rgba = img.rgba;
+                    var b64 = rgba instanceof Uint8Array
+                        ? window.ferrum.os.clipboard._bytesToBase64(rgba)
+                        : String(rgba);
+                    return window.ferrum.invoke('os:clipboard:write-image', {
+                        width: img.width,
+                        height: img.height,
+                        rgba_base64: b64
+                    });
+                }
+            }
         }
     };
     window.addEventListener('ferrum-event', function(e) {
@@ -1540,6 +1711,13 @@ const INJECTED_SHIM: &str = r#"(function() {
             if (matches(entry)) {
                 try { entry.cb(detail); } catch(err) { console.error(err); }
             }
+        });
+    });
+    window.addEventListener('ferrum-notification-event', function(e) {
+        var detail = e.detail || {};
+        var list = window.__ferrum_notification_listeners || [];
+        list.forEach(function(cb) {
+            try { cb(detail); } catch(err) { console.error(err); }
         });
     });
 })();
