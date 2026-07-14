@@ -1847,6 +1847,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "demo-app"
+version = "0.1.0"
+dependencies = [
+ "ferrum-api",
+ "ferrum-plugin-api",
+ "ferrum-plugin-fs",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2542,6 +2554,9 @@ name = "ferrum-plugin-fs"
 version = "0.1.0"
 dependencies = [
  "ferrum-plugin-api",
+ "serde",
+ "tempfile",
+ "thiserror 2.0.18",
 ]
 
 [[package]]

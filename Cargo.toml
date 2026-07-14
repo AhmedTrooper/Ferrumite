@@ -16,7 +16,8 @@ members = [
     "crates/ferrum-os",
     "crates/ferrum-shm",
     "crates/ferrum-shm-bridge",
-    "plugins/ferrum-plugin-fs"
+    "plugins/ferrum-plugin-fs",
+    "demo-app"
 ]
 
 [workspace.package]

@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-ferrum-api = { version = "0.1.0" }
+ferrum-api = { path = "../crates/ferrum-api" }
+ferrum-plugin-api = { path = "../crates/ferrum-plugin-api" }
+ferrum-plugin-fs = { path = "../plugins/ferrum-plugin-fs" }
 tokio = { version = "1.38.0", features = ["full"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

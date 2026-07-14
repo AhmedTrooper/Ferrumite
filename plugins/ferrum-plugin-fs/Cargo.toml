@@ -2,6 +2,12 @@
 name = "ferrum-plugin-fs"
 version.workspace = true
 edition.workspace = true
+description = "File system helpers exposed as a Ferrum plugin-shaped surface"
 
 [dependencies]
 ferrum-plugin-api = { path = "../../crates/ferrum-plugin-api" }
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile = "3.10"
