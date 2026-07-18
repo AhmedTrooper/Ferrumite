@@ -66,7 +66,7 @@ mod tests {
         let serialized_bytes = serialize_header(&original_header);
         assert_eq!(serialized_bytes.len(), std::mem::size_of::<MessageHeader>());
 
-        let deserialized_header = unsafe { deserialize_header(serialized_bytes).unwrap() };
+        let deserialized_header = deserialize_header(serialized_bytes).unwrap();
 
         // Fields read cleanly with zero reference-alignment warnings or errors
         assert_eq!(deserialized_header.sequence_id, 101);

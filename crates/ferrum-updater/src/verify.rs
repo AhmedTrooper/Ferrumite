@@ -205,7 +205,7 @@ mod tests {
         // Deterministic test key. The matching pubkey is the base64
         // of [1u8; 32] — won't be a real ed25519 pubkey, so we
         // generate a fresh one and use its pubkey.
-        let mut secret_bytes = [2u8; 32];
+        let secret_bytes = [2u8; 32];
         let signing = SigningKey::from_bytes(&secret_bytes);
         let pub_b64 = BASE64.encode(signing.verifying_key().to_bytes());
         let keyring = ManifestKeyring::from_base64(&pub_b64).unwrap();

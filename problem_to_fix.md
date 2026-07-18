@@ -43,31 +43,19 @@ git add . && git commit -m "fix: switch IpcRouter handler map to parking_lot::Mu
 
 ### P-02 — All compiler warnings cleanup
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟡 Warnings only — does not affect runtime
 - **Root cause**: Multiple unused imports and dead-code fields accumulated across several crates as stubs were added.
-- **Files and exact fixes**:
-
-| File | Line | Fix |
-|------|------|-----|
-| `app_process.rs` | 23 | Remove `CommandResponse` from import |
-| `app_process.rs` | 25 | Remove `ProcessEventKind` from import |
-| `app_process.rs` | 667 | Add `#[allow(dead_code)]` above `send_query_result_value` |
-| `app_process.rs` | 191,194 | Add `#[allow(dead_code)]` above `config` and `first_frame_seen` fields on `WindowEntry` |
-| `plugin_host/mod.rs` | 2 | Remove `ChannelGrantPayload`, `PluginSpawnPayload` |
-| `plugin_host/mod.rs` | 4 | Remove `IpcOneShotServer`, `IpcReceiver` |
-| `plugin_host/mod.rs` | 32-34 | Prefix `workers`, `renderer_endpoint`, `gpu_endpoint` with `_` |
-| `plugin_worker/mod.rs` | 4,7,8,9 | Remove `PluginWorkerExecPayload`, `IpcReceiver`, `Component`, `Engine`, `Linker`, `Store` |
-| `lib.rs` | 671 | Remove `use ferrum_ipc_protocol::codec::serialize_header` |
-| `lib.rs` | 1161-1162 | Remove `ClipboardReadTextRequest`, `DialogMessageResponse` |
-| `ferrum-single-instance/lib.rs` | 136 | Add `#[allow(dead_code)]` on `LockGuard.inner` (RAII guard) |
-| `ferrum-single-instance/unix_impl.rs` | 26 | Add `#[allow(dead_code)]` on `PlatformLock.file` (RAII guard) |
-| `ferrum-os/notifications.rs` | 125 | Add `#[allow(dead_code)]` on `ActionListeners.label_to_id` |
-| `ferrum-updater/rollback.rs` | 68 | Add `#[allow(dead_code)]` on `RegistryInner.dir` |
-
+- **Resolution**: The original tracker listed 14 stale line numbers, but most of those warnings had already been resolved by earlier P-01 work. A fresh `cargo check --workspace --all-targets` showed only **2** warnings remaining:
+  1. `crates/ferrum-updater/src/verify.rs:208` — `let mut secret_bytes = [2u8; 32];` in `signature_round_trip_with_real_key` test (value passed by reference to `SigningKey::from_bytes(&secret_bytes)`; never mutated). **Fix**: dropped `mut`.
+  2. `crates/ferrum-ipc-protocol/src/codec.rs:69` — `let deserialized_header = unsafe { deserialize_header(serialized_bytes).unwrap() };` in roundtrip test. The unsafe inside `deserialize_header` itself (`MaybeUninit` + `ptr::copy_nonoverlapping`) is required; the wrapping `unsafe` block in the test was redundant. **Fix**: removed the outer `unsafe` keyword.
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `deserialize_header` signature unchanged (`pub fn deserialize_header(bytes: &[u8]) -> Result<MessageHeader, CodecError>`); all 8 downstream callers (`app_process.rs`, `plugin_worker/mod.rs`, `plugin_worker/host_calls.rs`, `plugin_host/mod.rs`, `ipc/mod.rs`, `lib.rs`, `app.rs`) use the same call shape. **Zero behavioral change.**
+  - `secret_bytes` is local to the test; `verify_manifest_signature` (production path) is untouched and still called from `lib.rs:68` (re-export) and `manifest.rs:169`. **Zero behavioral change.**
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server up on `http://127.0.0.1:45407`, IPC handshake between `ferrum-api` (pid 72502) and `ferrum-helper --type=app` (pid 74139) succeeds, `WindowEvent` stream flowing.
 - **Commit**:
 ```
-git add . && git commit -m "chore: fix all compiler warnings - remove unused imports and annotate intentional dead code fields"
+git add . && git commit -m "chore: clear remaining compiler warnings - drop redundant mut and unnecessary unsafe block in verify and codec tests"
 ```
 
 ---
@@ -286,8 +274,8 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 
 | Order | ID | Why |
 |-------|----|-----|
-| 1 | **P-01** | Unblocks all `cargo run` testing |
-| 2 | **P-02** | Cleans all warnings so `cargo check` output is clear |
+| 1 | **P-01** | ✅ Done — unblocks all `cargo run` testing |
+| 2 | **P-02** | ✅ Done — only 2 warnings remained and are now cleared; `cargo check --workspace --all-targets` is clean |
 | 3 | **P-12** | Second `block_on` panic site — fix before any WASM testing |
 | 4 | **P-03** | Low-risk read + possible 1-line fix |
 | 5 | **P-04** | Pure addition, no breaking changes |
