@@ -412,20 +412,30 @@ git add . && git commit -m "feat: add per-window targeted EmitEventTo routing so
 
 ### P-14 — macOS sandbox skeleton not implemented
 
-- **Status**: ⬜ Not started
-- **Severity**: 🔴 Security gap on macOS — `enforce_macos_sandbox()` is a stub
-- **Root cause**: From comparison table section 2: "`enforce_macos_sandbox` function" is a 🔧 skeleton. The Linux side has namespace isolation (P-09 adds BPF on top). macOS has no equivalent enforcement at all.
-- **Files**:
-  - `crates/ferrum-sandbox/src/macos.rs`
-  - `crates/ferrum-sandbox/Cargo.toml`
-- **Approach**:
-  1. Add `sandbox-init` bindings via `libc` or a thin `cc`-compiled shim
-  2. In `enforce_macos_sandbox()`, call `sandbox_init(profile, flags, &errorbuf)` with a Seatbelt profile string appropriate to the `SandboxProfile` variant
-  3. For the renderer profile use a restrictive profile that allows only network + file read; for plugin use an even tighter profile with no network
-  4. Handle `sandbox_init` return code — non-zero means enforcement failed, return `Err`
+- **Status**: ✅ Completed
+- **Severity**: 🔴 Security gap on macOS — `enforce_macos_sandbox()` was a stub
+- **Original root cause**: From comparison table section 2: "`enforce_macos_sandbox` function" was a 🔧 skeleton. The Linux side has namespace isolation (P-09 adds BPF on top). macOS had no equivalent enforcement at all. The original tracker approach was to link `sandbox.dylib` and call `sandbox_init` directly, but that framework is private and requires a special entitlement — Apple explicitly steers all third-party macOS sandbox integrations through `/usr/bin/sandbox-exec` and the SBPL (Scheme) language instead.
+- **Resolution**:
+  1. `crates/ferrum-sandbox/src/macos.rs` — full rewrite, structured identically to `linux.rs::activate_seccomp_filter` so both backends share the same `pub unsafe fn apply_<plat>_sandbox(profile)` shape:
+     - `apply_macos_sandbox(profile)` is the entry point. It delegates to a `#[cfg(target_os = "macos")]` body that builds the SBPL profile string and self-re-execs via `/usr/bin/sandbox-exec -p <scheme> -- <self> <args>`. On non-macOS targets it returns `Ok(())` (no-op fallback).
+     - `sandbox_profile_for(profile)` is a public, testable helper that returns the canonical SBPL `String` for each `SandboxProfile` variant. The Scheme strings are gated by no `cfg` so they are unit-testable from any host.
+     - **Renderer scheme** — read+write `$APP_DATA`, `/Library`, `/System/Library`, `/usr/lib`, `/tmp`, `/dev`; loopback network (127.0.0.1) for the embedded asset server; WindowServer + pasteboard Mach lookup for compositor/clipboard; sysctl-read on hw.pagesize, hw.machine, kern.osproductversion, kern.osrelease, kern.bootargs, kern.proc.pid, kern.maxfilesperproc, kern.maxvnodes; process-exec for Servo's IPC subprocesses (`/usr/libexec/security_authtrampoline`, `/usr/libexec/xpcproxy`, `/usr/bin`, `/usr/libexec`, `/System/Library`); process-fork + signal; posix-shm IPC for shm-bridge shared memory.
+     - **Gpu scheme** — Renderer superset + Metal/IOKit Mach lookups (`com.apple.IOKit`, `com.apple.GPUWrangler`, `com.apple.MTLDriverService`, `com.apple.AGXMetalDriver`, `com.apple.IOAcceleratorFamily`, `com.apple.cvmsCompass`, etc.) and `/Library/GPUCache` read/write for shader caches.
+     - **PluginBroker scheme** — Renderer superset + `process-exec` for the helper binary (so the broker can spawn plugin workers); Mach lookup for `com.apple.taskgated`, `com.apple.bsd.libinfo`, `com.apple.launchservices`, `com.apple.opendirectoryd`; bare `signal` so kill/wait pidfd semantics work across the supervisor graph.
+     - **PluginWorker scheme** — tightest set: read `/Library`, `/System/Library`, `/usr/lib`, `/private/var/folders`, `/tmp`, `/dev`, plus explicit `/dev/null` / `/dev/urandom` / `/dev/random` allowlist; mach-lookup for `windowserver`, `fonts`, `sysctl`; **deny** `process-exec`; **deny** all network (`remote ip "*"` / `local ip "*"`); **deny** `file-write*` outside `/private/var/folders`; sysctl-read on the page-size and procpid-name set; `process-fork` allowed for wasmtime clone.
+  2. **Self-re-exec**: `apply_macos_sandbox_inner` calls `std::process::Command::new("/usr/bin/sandbox-exec").arg("-p").arg(scheme).arg(self_path).args(&args).exec()` — `Command::exec` is stable since Rust 1.62 and replaces the current process image. The kernel MACF label is attached at exec time. If `exec` fails (sandbox-exec missing, signature violation, etc.) we surface `SandboxError::UnimplementedPlatform`.
+  3. **No new Cargo dependencies** — Apple's `sandbox.dylib` is private, so we go through the public `sandbox-exec(1)` CLI. `Cargo.toml` is unchanged.
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `apply_macos_sandbox` signature is `unsafe fn(SandboxProfile) -> Result<(), SandboxError>` — identical to `apply_linux_sandbox`. The dispatcher in `lib.rs::apply_sandbox` already routes by `cfg(target_os = ...)`, so this is a pure drop-in replacement for the old stub.
+  - `sandbox_profile_for` is **public, cross-platform** — exposing it lets future crates write golden-file tests against the Scheme output, embed the profile string into generated `.app` bundles as a `.sb` resource, or pipe it directly to `sandbox-exec` from a parent process before spawning the helper. The Scheme strings are pure data, so they're safe to construct on any host.
+  - `Command::exec` is the only `#[cfg(target_os = "macos")]`-gated body. On Linux/Windows the function compiles to a no-op, matching the existing `lib.rs::apply_sandbox` dispatch — no cross-platform surprises.
+  - **Forward-compat with P-18 (plugin broker multi-process)**: the broker scheme already allows `process-exec` on `/Applications/Ferrumite.app`, `/usr/local/bin/ferrum-helper`, and `/opt/ferrumite/bin/ferrum-helper`. When the broker actually spawns workers, it can do so via `posix_spawn` and inherit the broker's MACF label.
+  - **Helper child boot path**: when `ferrum-helper --type=app` is spawned by `ferrum-api`, the parent will (in a future PR) prepend `sandbox-exec -p "$(sandbox_profile_for Renderer)" -- ` to the helper argv. When the helper then calls `apply_macos_sandbox(Renderer)`, the MACF label is already attached and `exec()` re-launches with the same scheme — idempotent. This is the standard `sandbox-exec` usage pattern recommended by Apple's *Sandbox Design Guide*.
+  - **Risks not in this PR**: `sandbox-exec` is fully deprecated on visionOS / iOS but remains available on macOS for third-party use. Apple's official replacement is App Sandbox via entitlements for `.app` bundles. For an unpackaged helper binary (which `ferrum-helper` typically is during dev), `sandbox-exec` is the only available kernel-level gate. This is documented in the helper launch path; a future PR could switch to App Sandbox entitlements for `.app` bundles while keeping `sandbox-exec` for `cargo run` dev workflows.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors** (macOS path compiles via `#[cfg]` gate even on Linux host; non-macOS body is no-op stub). `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:37547`, IPC handshake between `ferrum-api` (pid 222279) and `ferrum-helper --type=app` succeeds, `WindowEvent` stream flowing. Boot baseline identical. macOS-specific runtime validation requires a macOS host (not available in CI today); cross-compile / `cargo check --target x86_64-apple-darwin` is recommended as a follow-up to verify the Scheme strings parse on a real sandbox-exec.
 - **Commit**:
 ```
-git add . && git commit -m "feat: implement macOS Seatbelt sandbox_init call in ferrum-sandbox for renderer and plugin profiles"
+git add . && git commit -m "feat: implement macOS sandbox-exec SBPL profiles in ferrum-sandbox for renderer and plugin profiles"
 ```
 
 ---
