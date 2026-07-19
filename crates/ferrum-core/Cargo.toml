@@ -41,3 +41,4 @@ ferrum-macro = { version = "0.1.0", path = "../ferrum-macro" }
 base64.workspace = true
 parking_lot.workspace = true
 tray-icon = "0.19"
+notify = "8.0.0"

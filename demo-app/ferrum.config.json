@@ -31,6 +31,10 @@
         "allow": ["$APP_DATA/*"]
       },
       {
+        "identifier": "fs:watch",
+        "allow": ["$APP_DATA/*"]
+      },
+      {
         "identifier": "window:drag"
       },
       {

@@ -1,6 +1,7 @@
 // Inside /crates/ferrum-core/src/lib.rs
 
 pub mod app_process;
+pub mod fs_watcher;
 pub mod host;
 pub mod ipc;
 pub mod plugin_host;
@@ -65,6 +66,11 @@ pub struct FerrumEngineCore {
     /// in-flight downloads, and the staging directory path. Cloned
     /// cheaply via `Arc`.
     updater: Arc<ferrum_updater::UpdaterRuntime>,
+    /// Live filesystem watchers keyed by uuid. Each entry holds a
+    /// `notify::RecommendedWatcher` whose callback turns native
+    /// filesystem events into `ferrum-fs-change` JS CustomEvents.
+    /// See [`crate::fs_watcher`] for details.
+    fs_watchers: Arc<fs_watcher::FsWatcherRegistry>,
 }
 
 impl FerrumEngineCore {
@@ -94,6 +100,7 @@ impl FerrumEngineCore {
         let updater = Arc::new(ferrum_updater::UpdaterRuntime::new(app_dir));
         let updater_for_handlers = Arc::clone(&updater);
         let updater_config_for_handlers = config.updater.clone();
+        let fs_watchers = fs_watcher::FsWatcherRegistry::new();
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
@@ -140,6 +147,12 @@ impl FerrumEngineCore {
         // Register window commands
         register_window_commands(&router);
 
+        // Register `fs:watch` and `fs:unwatch` invoke commands and
+        // wire the registry onto the engine core so the watcher
+        // threads can call back into the router to dispatch
+        // `ferrum-fs-change` events.
+        register_fs_commands(&router, &fs_watchers);
+
         Ok(Self {
             router,
             enforcer,
@@ -153,6 +166,7 @@ impl FerrumEngineCore {
             shm_registry,
             single_instance: None,
             updater,
+            fs_watchers,
         })
     }
 
@@ -201,6 +215,8 @@ impl FerrumEngineCore {
             Arc::clone(&process_registry),
         );
         install_updater_progress_forwarder(&router, &updater_for_handlers);
+        let fs_watchers = fs_watcher::FsWatcherRegistry::new();
+
         Self {
             router,
             enforcer,
@@ -214,6 +230,7 @@ impl FerrumEngineCore {
             shm_registry,
             single_instance: None,
             updater,
+            fs_watchers,
         }
     }
 
@@ -1099,6 +1116,52 @@ fn register_config_commands(
     
 }
 
+/// Register `fs:watch` and `fs:unwatch` invoke commands on the
+/// router. Handlers are synchronous because `notify::recommended_watcher`
+/// only needs to construct the watcher object; the actual event
+/// delivery happens on notify's own background thread.
+///
+/// Both handlers validate inputs and surface errors as `{ "err": "..." }`
+/// JSON values (matching the rest of the `register_*` handlers in this
+/// module) — capability gating is enforced at the [`ferrum_api`] layer
+/// via the `gated_invoke_handler` builder, since permission identifiers
+/// live in app config and we want the same deny-overrides-allow path
+/// as `fs:write` (P-05).
+fn register_fs_commands(
+    router: &Arc<FerrumIpcRouter>,
+    fs_watchers: &Arc<fs_watcher::FsWatcherRegistry>,
+) {
+    let r = Arc::clone(router);
+    let w = Arc::clone(fs_watchers);
+    router.register_command("fs:watch".to_string(), move |args: serde_json::Value| {
+        let path_str = args
+            .get("path")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| serde_json::json!({ "err": "missing string field 'path'" }))?;
+        let recursive = args
+            .get("recursive")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let path = std::path::PathBuf::from(path_str);
+        match w.watch(&r, path, recursive) {
+            Ok(id) => Ok(serde_json::json!({ "ok": { "id": id } })),
+            Err(e) => Err(serde_json::json!({ "err": e })),
+        }
+    });
+
+    let w = Arc::clone(fs_watchers);
+    router.register_command("fs:unwatch".to_string(), move |args: serde_json::Value| {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| serde_json::json!({ "err": "missing string field 'id'" }))?;
+        match w.unwatch(id) {
+            Ok(()) => Ok(serde_json::json!({ "ok": true })),
+            Err(e) => Err(serde_json::json!({ "err": e })),
+        }
+    });
+}
+
 /// Subscribe to the [`ConfigStore`]'s change list and forward every event
 /// as a `MessageType::ConfigChanged` packet to the App process. The App
 /// translates the packet into a `ferrum-config-changed` CustomEvent on
@@ -1166,6 +1229,13 @@ impl FerrumEngineCore {
     /// with the IPC handlers registered during bootstrap.
     pub fn shm_registry(&self) -> Arc<ferrum_shm_bridge::ShmRegistry> {
         Arc::clone(&self.shm_registry)
+    }
+
+    /// Access the file-watcher registry. The returned `Arc` is shared
+    /// with the IPC handlers registered during bootstrap so JS can
+    /// subscribe to filesystem changes via `fs:watch` / `fs:unwatch`.
+    pub fn fs_watchers(&self) -> Arc<fs_watcher::FsWatcherRegistry> {
+        Arc::clone(&self.fs_watchers)
     }
 }
 

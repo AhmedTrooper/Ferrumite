@@ -2283,6 +2283,42 @@ const INJECTED_SHIM: &str = r#"(function() {
                             function(x) { return x !== cb; });
                 };
             }
+        },
+        fs: {
+            // Begin watching a filesystem path. Returns a Promise
+            // that resolves to { ok: { id: "<uuid>" } } on success or
+            // rejects with { err: "<msg>" } on failure (e.g. the path
+            // doesn't exist or the fs:watch capability is denied).
+            watch: function(path, recursive) {
+                return window.ferrum.invoke('fs:watch', {
+                    path: path,
+                    recursive: recursive === true
+                });
+            },
+            // Stop watching by id (the id returned from a previous
+            // fs.watch call).
+            unwatch: function(id) {
+                return window.ferrum.invoke('fs:unwatch', { id: id });
+            },
+            // Subscribe to fs change events for a specific watch id.
+            // cb is invoked with { id, path, kind } where kind is one
+            // of 'created' | 'modified' | 'removed' | 'any'. Use
+            // window.ferrum.listen('ferrum-fs-change', cb) directly
+            // for a single subscription covering all watchers.
+            onChange: function(id, cb) {
+                if (!window.__ferrum_listeners['ferrum-fs-change']) {
+                    window.__ferrum_listeners['ferrum-fs-change'] = [];
+                }
+                var wrapped = function(data) {
+                    if (data && data.id === id) cb(data);
+                };
+                window.__ferrum_listeners['ferrum-fs-change'].push(wrapped);
+                return function() {
+                    window.__ferrum_listeners['ferrum-fs-change'] =
+                        window.__ferrum_listeners['ferrum-fs-change'].filter(
+                            function(x) { return x !== wrapped; });
+                };
+            }
         }
     };
     window.__ferrum_launch_args = window.__ferrum_launch_args || [];

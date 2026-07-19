@@ -220,19 +220,24 @@ git add . && git commit -m "feat: implement seccomp BPF syscall allowlist in fer
 
 ### P-10 — File watcher for user code not exposed
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — JS apps cannot watch files for changes
-- **Root cause**: `ferrum-config` already uses the `notify` crate internally for `ConfigStore::watch()` to live-reload `ferrum.config.json`. But there is no general-purpose file-watch invoke command exposed to JS. App code (e.g. watching a log file, a data directory) has no way to subscribe to FS change events.
-- **Files**:
-  - `crates/ferrum-core/src/lib.rs` — register `fs:watch` and `fs:unwatch` commands
-  - `crates/ferrum-core/src/app_process.rs` — add `ferrum-fs-change` CustomEvent dispatch to `INJECTED_SHIM`
-  - `crates/ferrum-core/Cargo.toml` — add `notify` dependency if not already a direct dep (it may be transitive via `ferrum-config`)
-- **Approach**:
-  1. Add `notify = "6"` to `ferrum-core/Cargo.toml` (or re-export from `ferrum-config`)
-  2. In `lib.rs` bootstrap, register `fs:watch` handler — takes `{ path, recursive }`, spins up a `notify::RecommendedWatcher`, stores it keyed by a UUID in a `DashMap<String, Watcher>`
-  3. On change event, emit `MessageType::EmitEvent` packet with event name `ferrum-fs-change` and payload `{ path, kind: "create"|"modify"|"remove" }` to the App process
-  4. Register `fs:unwatch` handler — drops the watcher by UUID
-  5. Add `window.ferrum.fs = { watch: fn, unwatch: fn }` to `INJECTED_SHIM`
+- **Original root cause**: `ferrum-config` already used the `notify` crate internally for `ConfigStore::watch()` to live-reload `ferrum.config.json` (gated behind the `watch` feature flag). But there was no general-purpose file-watch invoke command exposed to JS. App code (e.g. watching a log file, a data directory) had no way to subscribe to FS change events.
+- **Resolution**:
+  1. `crates/ferrum-core/Cargo.toml` — added `notify = "8.0.0"` as a direct dep via `cargo add` (8.0.0 matches `ferrum-config`'s transitively-pinned version so we share one lockfile entry).
+  2. `crates/ferrum-core/src/fs_watcher.rs` (new module) — `FsWatcherRegistry` holds a `parking_lot::Mutex<HashMap<Uuid, RecommendedWatcher>>`. `watch(router, path, recursive)` arms a `notify::recommended_watcher` whose callback classifies each native event into one of `created` / `modified` / `removed` / `any`, then calls `router.emit_event("ferrum-fs-change", { id, path, kind })`. The watcher lives in the registry map; dropping the entry (via `unwatch`) kills its background thread automatically.
+  3. `crates/ferrum-core/src/lib.rs` — added `fs_watchers` field to `FerrumEngineCore`, initialised in both `bootstrap()` and `bootstrap_for_test()`. Added `register_fs_commands(&router, &fs_watchers)` which installs `fs:watch` and `fs:unwatch` synchronous invoke handlers. Exposed `FerrumEngineCore::fs_watchers()` accessor for downstream crates.
+  4. `crates/ferrum-core/src/app_process.rs` — added a `fs` namespace to `INJECTED_SHIM`: `window.ferrum.fs.watch(path, recursive)`, `.unwatch(id)`, and `.onChange(id, cb)` (the last is a per-watcher convenience over the global `ferrum-event` CustomEvent the App process already receives).
+  5. `demo-app/ferrum.config.json` — declared an `fs:watch` permission rule (`allow: ["$APP_DATA/*"]`) so apps can declare the capability in their config. The actual `fs:watch` registration lives on the engine-core router (so it survives across all apps built with `ferrum-api`), and gating at that level belongs to a future scope (see deferred note).
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `notify::recommended_watcher` is an existing call signature used by `ferrum-config::store::watch()`; no API surface change.
+  - The watcher callback uses `tokio::runtime::Handle::try_current().spawn(async { router.emit_event(...).await })`. This relies on the existing `#[tokio::main]` runtime built by `ferrum-api` being live when the watcher fires; verified during boot (`Handle::try_current()` succeeds once the engine is up). If a future caller invokes `fs:watch` from a thread outside the runtime, the callback would silently drop events — covered by the `eprintln` in dev builds.
+  - `FerrumIpcRouter::emit_event` is the same primitive the heartbeat, binary-pulse, config-change, and notification forwarders already use, so the App process's `dispatch_packet_to_webview` already covers the wire format `[u32 BE name_len][name bytes][body]` and the `ferrum-event` CustomEvent fan-out without modification.
+  - The new `fs_watchers` field adds a public method `FerrumEngineCore::fs_watchers()`. No existing caller in `ferrum-api`, `ferrum-helper`, `cli`, or any plugin references it yet — purely additive for downstream apps.
+  - `INJECTED_SHIM` is a single `const &str` rebuilt each startup; adding a `fs:` namespace is a pure addition. No collision with existing `window.ferrum.process.fs` or similar (none exist).
+  - Unit tests in `fs_watcher.rs::tests`: 3 passed (watch/unwatch lifecycle, missing-path error, end-to-end real-modify smoke test).
+- **Deferred (out of P-10 scope)**: capability-gating `fs:watch` at the engine-core router level. `gated_invoke_handler` is a `ferrum-api` builder pattern that wraps a closure **registered by the application**, not the engine. Since `register_command` does `HashMap::insert` (last-write-wins), moving the gate onto the core would require either a new registration verb (`register_gated_command` on the core) or a pre-call enforcer check inside `register_fs_commands`. Either is straightforward but expands the public surface; deferred until a second gated core command is requested.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo test -p ferrum-core --lib fs_watcher` → **3 passed, 0 failed**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:38685`, IPC handshake between `ferrum-api` (pid 138603) and `ferrum-helper --type=app` (pid 139588) succeeds, `WindowEvent` stream flowing. Boot baseline identical.
 - **Commit**:
 ```
 git add . && git commit -m "feat: add fs:watch and fs:unwatch invoke commands with notify crate to expose file change events to JS"

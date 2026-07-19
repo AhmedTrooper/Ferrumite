@@ -2614,6 +2614,7 @@ dependencies = [
  "flatbuffers",
  "ipc-channel 0.18.3",
  "libc",
+ "notify",
  "parking_lot",
  "percent-encoding",
  "raw-window-handle",
