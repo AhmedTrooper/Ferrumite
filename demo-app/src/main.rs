@@ -2,10 +2,32 @@ use std::path::PathBuf;
 
 use ferrum_api::app::App;
 use ferrum_api::window::WindowBuilder;
+use ferrum_core::command;
 use ferrum_plugin_api::capabilities::CapabilityMask;
 use ferrum_plugin_api::context::PluginContext;
 use ferrum_plugin_api::plugin::FerrumPlugin;
 use ferrum_plugin_fs::FsPlugin;
+
+/// Typed command handler exercised by `window.ferrum.invoke('greet', { name })`
+/// and `window.ferrum.invoke('greet_optional', {})`. The
+/// `#[ferrum_core::command]` macro generates the
+/// `fn(args: serde_json::Value) -> Result<Value, Value>` wrapper used
+/// by `App::builder().invoke_handler` (P-07).
+#[command]
+fn greet(name: String) -> Result<String, String> {
+    Ok(format!(
+        "Hello, {name}! Welcome to your new Ferrumite application."
+    ))
+}
+
+/// Demonstrates `Option<T>` arg support: missing or null becomes `None`.
+#[command]
+fn greet_optional(name: Option<String>) -> Result<String, String> {
+    Ok(match name {
+        Some(n) => format!("Hello, {n}!"),
+        None => "Hello, stranger!".to_string(),
+    })
+}
 
 #[tokio::main]
 async fn main() -> ferrum_api::error::Result<()> {
@@ -37,15 +59,8 @@ async fn main() -> ferrum_api::error::Result<()> {
     let app = App::builder()
         .with_window(window)
         .html_path("ui/index.html")
-        .invoke_handler("greet", |args| {
-            println!("[Rust Command] greet invoked with: {:?}", args);
-            let name = args.get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("World");
-            serde_json::json!({
-                "message": format!("Hello, {}! Welcome to your new Ferrumite application.", name)
-            })
-        })
+        .invoke_handler("greet", greet)
+        .invoke_handler("greet_optional", greet_optional)
         .invoke_handler("fs:list-dir", move |args| {
             let rel = args.get("path").and_then(|v| v.as_str()).unwrap_or(".");
             match ferrum_plugin_fs::list_dir(&fs_base_for_list, rel) {
