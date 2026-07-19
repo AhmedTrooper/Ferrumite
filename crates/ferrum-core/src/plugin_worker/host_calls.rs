@@ -5,6 +5,7 @@ use std::sync::Arc;
 use wasmtime::{Caller, Linker};
 
 /// Data wrapper tracking thread-safe capabilities context state records inside our active Wasm store engine.
+#[derive(Clone)]
 pub struct WasmPluginStoreData {
     pub current_plugin_id: u64,
     pub validation_token: u64,
