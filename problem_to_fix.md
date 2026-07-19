@@ -251,18 +251,20 @@ git add . && git commit -m "feat: handle winit DroppedFile and HoveredFile event
 
 ### P-12 — Enforcer `tokio::RwLock` called from wasmtime sync context via `block_on`
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 Latent panic — will crash once WASM plugins actually run (P-08)
 - **Root cause**: This is **separate from P-01**. P-01 fixes the IpcRouter handlers map. This is a second location: in `plugin_worker/host_calls.rs`, the `__ferrum_abi_invoke` host call does `tokio::runtime::Handle::current().block_on(async { data.enforcer.verify_action_privilege(...).await })`. The `CentralizedCapabilityEnforcer` in `host/enforcer.rs` uses `tokio::sync::RwLock` internally. Calling `.block_on()` from inside a wasmtime sync host call that runs on a tokio worker thread causes the same nested runtime panic as P-01. Explicitly called out in Response 1 as "All enforcer state → parking_lot".
-- **Files**:
-  - `crates/ferrum-core/src/host/enforcer.rs` — internal `RwLock` type
-  - `crates/ferrum-core/src/plugin_worker/host_calls.rs` — remove `block_on`, call directly
-- **Approach**:
-  1. In `enforcer.rs`, change all `tokio::sync::RwLock` fields to `parking_lot::RwLock`
-  2. Change all `enforcer.some_field.read().await` / `.write().await` to `.read()` / `.write()` (sync)
-  3. In `host_calls.rs`, remove the `tokio::runtime::Handle::current().block_on(async { ... })` wrapper around `verify_action_privilege` — call it as a plain sync function
-  4. `verify_action_privilege` itself must become a sync `fn` (not `async fn`) since it no longer needs to await a tokio lock
-  - **Note**: Fix P-01 first so the IpcRouter async loop can still call the enforcer — after this change the enforcer is sync-safe from both wasmtime and async contexts
+- **Resolution**:
+  1. `crates/ferrum-core/src/host/enforcer.rs`: replaced `use tokio::sync::RwLock;` with `use parking_lot::RwLock;`. Made `register_plugin_token`, `revoke_plugin_token`, `verify_action_privilege` sync (`fn`, not `async fn`); dropped `.await` on the three `token_permission_matrix.write()/read()` sites. `parking_lot::RwLock` returns a guard directly — no future, no await.
+  2. `crates/ferrum-core/src/plugin_worker/host_calls.rs`: removed `tokio::runtime::Handle::current().block_on(async { ... })` wrapper; now calls `data.enforcer.verify_action_privilege(&header, required_capability_bit)` directly. Added a code comment pointing to this fix.
+  3. Test site (`enforcer.rs::test_strict_capability_authorization_matrix_filtering`): dropped `.await` on the three now-sync calls. Kept `#[tokio::test]` macro (it still works fine calling sync fns) to minimise blast radius.
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `register_plugin_token` — only one caller anywhere (the test); no production caller exists yet.
+  - `revoke_plugin_token` — **zero callers anywhere**; orphan API. Was only ever async because it shared the matrix lock with the other two fns.
+  - `verify_action_privilege` — production caller is **only** `host_calls.rs:88` (the `block_on` site we just rewrote); other 3 uses are inside the enforcer test itself.
+  - `verify_path_permission` / `verify_network_permission` / `verify_generic_permission` / `update_rules` were **already sync** (use `std::sync::RwLock`); untouched.
+  - No external callers (`ferrum-api`, `ferrum-helper`, `demo-app`, `plugins/ferrum-plugin-fs`) reference any of these three functions.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:35517`, IPC handshake between `ferrum-api` (pid 85297) and `ferrum-helper --type=app` (pid 86289) succeeds, `WindowEvent` stream flowing. Behavior identical to pre-P-12 baseline.
 - **Commit**:
 ```
 git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking_lot::RwLock so wasmtime host calls can invoke it without block_on"
@@ -276,7 +278,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 |-------|----|-----|
 | 1 | **P-01** | ✅ Done — unblocks all `cargo run` testing |
 | 2 | **P-02** | ✅ Done — only 2 warnings remained and are now cleared; `cargo check --workspace --all-targets` is clean |
-| 3 | **P-12** | Second `block_on` panic site — fix before any WASM testing |
+| 3 | **P-12** | ✅ Done — enforcer is now sync-safe from both wasmtime host calls and the async runtime; clears the path for P-08 |
 | 4 | **P-03** | Low-risk read + possible 1-line fix |
 | 5 | **P-04** | Pure addition, no breaking changes |
 | 6 | **P-05** | Contained in one crate |

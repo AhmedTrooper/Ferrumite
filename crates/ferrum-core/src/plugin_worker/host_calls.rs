@@ -85,9 +85,12 @@ impl FerrumHostCallBinder {
 
                 // 6. Fallback bitmask checks for registered cryptographic credentials
                 let required_capability_bit = 1 << 0; // Default lock check flag matrix
-                let is_token_authorized = tokio::runtime::Handle::current().block_on(async {
-                    data.enforcer.verify_action_privilege(&header, required_capability_bit).await
-                });
+                // Sync call — parking_lot::RwLock avoids the nested-runtime panic that the previous
+                // tokio::runtime::Handle::current().block_on(...) would trigger from inside a wasmtime
+                // host function running on a tokio worker thread (P-12).
+                let is_token_authorized = data
+                    .enforcer
+                    .verify_action_privilege(&header, required_capability_bit);
 
                 if !is_token_authorized {
                     return 0; // Capability violation detected -> Instant silent abort

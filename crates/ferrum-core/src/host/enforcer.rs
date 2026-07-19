@@ -1,8 +1,8 @@
 use crate::host::config::PermissionsConfig;
 use ferrum_ipc_protocol::messages::MessageHeader;
+use parking_lot::RwLock;
 use std::collections::HashMap;
 use std::sync::Arc;
-use tokio::sync::RwLock;
 
 /// High-performance capability verification matrix sitting securely inside the Main process boundary.
 pub struct CentralizedCapabilityEnforcer {
@@ -30,29 +30,31 @@ impl CentralizedCapabilityEnforcer {
     }
 
     /// Registers a newly initialized, cryptographically signed plugin token with its approved manifest permissions.
-    pub async fn register_plugin_token(
+    pub fn register_plugin_token(
         &self,
         validation_token: u64,
         assigned_capabilities_mask: u64,
     ) {
-        let mut matrix = self.token_permission_matrix.write().await;
+        let mut matrix = self.token_permission_matrix.write();
         matrix.insert(validation_token, assigned_capabilities_mask);
     }
 
     /// Revokes an authorization token instantly if a plugin crashes or is purged from memory.
-    pub async fn revoke_plugin_token(&self, validation_token: u64) {
-        let mut matrix = self.token_permission_matrix.write().await;
+    pub fn revoke_plugin_token(&self, validation_token: u64) {
+        let mut matrix = self.token_permission_matrix.write();
         matrix.remove(&validation_token);
     }
 
     /// Strictly scrutinizes an incoming packet header against our runtime capability matrix mapping.
     /// This is the primary gatekeeper blocking unauthorized privilege escalation attempts.
-    pub async fn verify_action_privilege(
+    /// Synchronous so wasmtime host calls can invoke it without `block_on` (which would panic when
+    /// the plugin worker thread is itself a tokio worker — see P-12 in problem_to_fix.md).
+    pub fn verify_action_privilege(
         &self,
         header: &MessageHeader,
         required_capability_bit: u64,
     ) -> bool {
-        let matrix = self.token_permission_matrix.read().await;
+        let matrix = self.token_permission_matrix.read();
 
         // 1. Locate the token provided in the zero-copy packet header
         let allowed_mask = match matrix.get(&header.token) {
@@ -317,22 +319,19 @@ mod tests {
 
         // Register a plugin that only has authorized access to File System Read
         enforcer
-            .register_plugin_token(secure_token, mock_fs_read_bit)
-            .await;
+            .register_plugin_token(secure_token, mock_fs_read_bit);
 
         // Construct an incoming packet tracking a mock command request
         let valid_header = MessageHeader::new(MessageType::InvokeCommand, 1, 42, secure_token, 512);
 
         // 1. Confirm that approved capability checks succeed cleanly
         let fs_check = enforcer
-            .verify_action_privilege(&valid_header, mock_fs_read_bit)
-            .await;
+            .verify_action_privilege(&valid_header, mock_fs_read_bit);
         assert!(fs_check);
 
         // 2. Confirm that unassigned capabilities are explicitly blocked from executing
         let network_check = enforcer
-            .verify_action_privilege(&valid_header, mock_network_bit)
-            .await;
+            .verify_action_privilege(&valid_header, mock_network_bit);
         assert!(!network_check);
 
         // 3. Confirm that requests packing a completely fabricated or fake token fail instantly
@@ -344,8 +343,7 @@ mod tests {
             512,
         );
         let forgery_check = enforcer
-            .verify_action_privilege(&bad_header, mock_fs_read_bit)
-            .await;
+            .verify_action_privilege(&bad_header, mock_fs_read_bit);
         assert!(!forgery_check);
     }
 
