@@ -155,16 +155,35 @@ git add . && git commit -m "feat: implement system tray support via tray-icon cr
 
 ### P-07 — `#[ferrum::command]` proc-macro is a stub
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 DX gap — every command must be a raw verbose closure
-- **Root cause**: `crates/ferrum-macro/src/lib.rs` is near-empty. There is no `#[ferrum::command]` attribute macro. Developers must write `|args: serde_json::Value| -> Result<Value, Value>` closures manually and extract each argument by key.
-- **Files**:
-  - `crates/ferrum-macro/src/lib.rs`
-  - `crates/ferrum-macro/Cargo.toml`
-- **Approach**:
-  1. Add `proc-macro2 = "1"`, `syn = { version = "2", features = ["full"] }`, `quote = "1"` to `Cargo.toml`
-  2. Implement `#[ferrum::command]` proc-macro that parses function signature and generates a wrapper closure extracting each named arg from the `args: Value` JSON object with proper type coercion
-  3. Re-export from `ferrum-core` as `ferrum_core::command`
+- **Original root cause (description)**: "`crates/ferrum-macro/src/lib.rs` is near-empty. There is no `#[ferrum::command]` attribute macro."
+- **Actual state found during audit**: The proc-macro **was already implemented** at `ferrum-macro/src/command.rs::expand_ferrum_command` and re-exported as `ferrum_core::command` (lib.rs:10). The implementation extracted args by name from the JSON object using `serde_json::from_value` and produced a `fn(args: Value) -> Result<Value, Value>` wrapper that matches `FerrumIpcRouter::register_command`'s signature.
+- **Real gaps discovered**:
+  1. **No `Option<T>` support** — the macro treated every arg as required, so callers couldn't use the universal idiom for optional fields. A missing key on a `Option<String>` arg would fail with `"failed to parse argument 'name': invalid type: null"` instead of becoming `None`.
+  2. **No real-world validation** — `grep` for `ferrum_command` / `ferrum::command` returned zero call sites. The macro had never been exercised end-to-end.
+  3. **No error-path coverage** — the error serialisation only worked for `Result<_, Display>` arms; the test suite didn't exist.
+  4. **Demo-app's `greet` handler was a verbose 8-line closure** doing exactly the thing the macro promises to eliminate.
+- **Resolution**:
+  1. `crates/ferrum-macro/src/command.rs` — rewrote `expand_ferrum_command` to detect `Option<T>` via a `type_is_option` helper. Required args keep the original "missing → error" behaviour. Optional args short-circuit `None | Some(Value::Null)` to `None`, and parse present-but-malformed values into the same `Err` shape. Tightened the `Result` detection (was double-dereferencing `Box<Type>` instead of triple-dereffing — compile error caught this immediately). Kept the rejection of async fns and `self` args with `compile_error!`.
+  2. `crates/ferrum-macro/tests/command.rs` (new) — 10 integration tests covering: required-string arg, required-int arg, missing-arg error, wrong-type error, `Option<String>` present / missing / null, success-path serialisation, error-path serialisation, array-value passthrough. **All 10 pass.**
+  3. `demo-app/Cargo.toml` — added `ferrum-core` as a path dep via `cargo add ferrum-core --path ../crates/ferrum-core` (per user rule: never hand-edit crate deps).
+  4. `demo-app/src/main.rs` — replaced the verbose `greet` closure with two typed functions:
+     ```rust
+     #[command]
+     fn greet(name: String) -> Result<String, String> { ... }
+
+     #[command]
+     fn greet_optional(name: Option<String>) -> Result<String, String> { ... }
+     ```
+     and registered them via `.invoke_handler("greet", greet).invoke_handler("greet_optional", greet_optional)`. The result is identical behaviour to the prior closure, but the handler definition is now a single line per arg.
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `ferrum_macro::ferrum_command` is a proc-macro attribute. The generated function signature `fn(args: Value) -> Result<Value, Value>` is **unchanged** from the prior version, so every existing caller of `register_command` continues to compile. There were no callers.
+  - `ferrum_core::command` re-export (`pub use ferrum_macro::ferrum_command as command;` at lib.rs:10) is unchanged.
+  - Adding `ferrum-core` as a path dep to `demo-app` is a one-way addition; `ferrum-api` already depends on `ferrum-core` transitively, so the new direct dep doesn't pull in any new crates.
+  - The `compile_error!` branches for async fns and `self` args are the same messages the prior code used, so any future user attempting them gets the same diagnostic.
+  - `serde_json` was already a dev-dep of `ferrum-macro`; the new `tests/command.rs` exercises it directly.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo test -p ferrum-macro` → **10 passed, 0 failed**. `cargo run -p ferrum-api` → demo-app boots, window opens, asset server on `http://127.0.0.1:41947`, IPC handshake between `ferrum-api` (pid 151437) and `ferrum-helper --type=app` (pid 152614) succeeds, `window:maximize` event loop firing, `WindowQueryResult` packets flowing.
 - **Commit**:
 ```
 git add . && git commit -m "feat: implement ferrum::command proc-macro for ergonomic typed command handler registration"
