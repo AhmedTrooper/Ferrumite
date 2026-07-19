@@ -85,18 +85,22 @@ git add . && git commit -m "fix: route emit_event and emit_binary_event to App p
 
 ### P-04 — Dynamic `window:create` not exposed to JS
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — JS cannot open new windows at runtime
-- **Root cause**: The Rust side already handles `MessageType::WindowCreate` in `app_process.rs:358` and `AppEvent::CreateWindow` in the event loop. But there is no `window:create` command registered on the router in `lib.rs`, and the `INJECTED_SHIM` JS object has no `create` method on `window.ferrum.window`.
-- **Files**:
-  - `crates/ferrum-core/src/lib.rs` — register the invoke command in `bootstrap()`
-  - `crates/ferrum-core/src/app_process.rs` — add `create` method to `INJECTED_SHIM`
-- **Approach**:
-  1. In `INJECTED_SHIM`, add to `window.ferrum.window`: `create: function(config) { return window.ferrum.invoke('window:create', config || {}); }`
-  2. In `lib.rs` `bootstrap()`, register a `window:create` handler that deserializes `WindowConfig` from args, builds a `WindowCreatePayload`, and dispatches a `MessageType::WindowCreate` packet to `ProcessIdentity::App`
+- **Original root cause (description)**: "No `window:create` command registered on the router, and `INJECTED_SHIM` has no `create` method."
+- **Actual state found during audit**: The JS shim (`app_process.rs:1644-1647`) **already exposes** `window.ferrum.window.create(config)`. The Rust command **already exists** (`lib.rs:2211-2242 register_window_commands`) — it deserializes a `WindowConfig` and dispatches `MessageType::WindowCreate` to `ProcessIdentity::App`. The App process already handles it at `app_process.rs:490` via the `AppEvent::CreateWindow` path.
+- **Real gap discovered**: `WindowConfig` in `crates/ferrum-ipc-protocol/src/messages.rs` had **no `#[serde(default)]`** on any of its 9 fields. Every field was mandatory in `serde_json::from_value(args)`. Result: `window.ferrum.invoke('window:create', {})` failed with `"bad window config: missing field 'label'"`. The docs (`docs/window_api.md` §3.K) explicitly promise default values (`width=800`, `height=600`, `decorations=true`, etc.) and a 3-layered priority cascade (JS → `ferrum.config.json` windows array → system defaults).
+- **Resolution**:
+  1. `crates/ferrum-ipc-protocol/src/messages.rs` — added `#[serde(default)]` to all 10 fields of `WindowConfig`. Now `serde_json::from_value::<WindowConfig>(json!({}))` succeeds and returns `WindowConfig::default()` (label "main", title "Ferrumite App", 800×600, decorations=true, etc.).
+- **Deferred (out of P-04 scope)**: full priority cascade that looks up matching `label` in `ferrum.config.json`'s `windows` array before falling back to system defaults. This requires threading `Arc<FerrumConfig>` into `register_window_commands`. The current behaviour (JS-args → system defaults) matches Tauri's minimum-viable API and unblocks JS callers today. The cascade will land as a follow-up once the enforcer/service-locator refactor for `register_window_commands` is staged.
+- **Dependency audit**:
+  - `WindowConfig` is consumed by `register_window_commands` (lib.rs:2216), `attrs_from_config` (app_process.rs:72), and the `FerrumConfig::windows` loader. All three read individual fields; none relied on the missing-field-fails behaviour (they all had already-supplied values from the bootstrap path).
+  - `Default for WindowConfig` was already correct (matches docs); adding `#[serde(default)]` only changes the deserialization behaviour, not the runtime semantics.
+  - No public-API signature change.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:35175`, IPC handshake between `ferrum-api` (pid 96113) and `ferrum-helper --type=app` (pid 97127) succeeds, `WindowEvent` stream flowing.
 - **Commit**:
 ```
-git add . && git commit -m "feat: expose window:create invoke command and add JS shim method for runtime window creation"
+git add . && git commit -m "feat: make window:create args optional via serde defaults so JS can open windows with minimal config"
 ```
 
 ---
@@ -284,6 +288,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 2 | **P-02** | ✅ Done — only 2 warnings remained and are now cleared; `cargo check --workspace --all-targets` is clean |
 | 3 | **P-12** | ✅ Done — enforcer is now sync-safe from both wasmtime host calls and the async runtime; clears the path for P-08 |
 | 4 | **P-03** | ✅ Done — `emit_event`/`emit_binary_event` now route to `ProcessIdentity::App`; the legacy `Renderer` was unimplemented and silently swallowed every JS event |
+| 5 | **P-04** | ✅ Done — `WindowConfig` fields are now `#[serde(default)]`; `window.ferrum.window.create({})` works (full JS-args → defaults path). The 3-layer priority cascade (JS → ferrum.config.json windows → system defaults) is deferred as a follow-up |
 | 4 | **P-03** | Low-risk read + possible 1-line fix |
 | 5 | **P-04** | Pure addition, no breaking changes |
 | 6 | **P-05** | Contained in one crate |

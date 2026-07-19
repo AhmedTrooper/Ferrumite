@@ -9,14 +9,23 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct WindowConfig {
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub title: String,
+    #[serde(default)]
     pub width: f64,
+    #[serde(default)]
     pub height: f64,
+    #[serde(default)]
     pub resizable: bool,
+    #[serde(default)]
     pub visible: bool,
+    #[serde(default)]
     pub decorations: bool,
+    #[serde(default)]
     pub transparent: bool,
+    #[serde(default)]
     pub fullscreen: bool,
     #[serde(default)]
     pub html_path: Option<String>,
