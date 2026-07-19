@@ -62,19 +62,23 @@ git add . && git commit -m "chore: clear remaining compiler warnings - drop redu
 
 ### P-03 — `emit_event` wire format not verified
 
-- **Status**: ⬜ Not started
-- **Severity**: 🔴 Silent bug — JS events may never fire
-- **Root cause**: `dispatch_packet_to_webview` in `app_process.rs:1046` parses `EmitEvent` payloads as `[4-byte BE name_len][name bytes][body bytes]`. The `emit_event()` function in `ipc/mod.rs` must produce this exact binary frame. If it writes raw JSON `{"event":"...","data":{...}}` instead, the name-length parser silently fails and no event reaches JS.
-- **Files**:
-  - `crates/ferrum-core/src/ipc/mod.rs` — `emit_event()` and `emit_binary_event()`
-- **Approach**:
-  1. Read `emit_event()` in `ipc/mod.rs`
-  2. Verify it writes: `u32::to_be_bytes(name.len())` + `name.as_bytes()` + `json_body_bytes`
-  3. If it writes a JSON envelope instead, rewrite to the correct binary format
-  4. Verify `emit_binary_event()` writes: `u32::to_be_bytes(name.len())` + `name.as_bytes()` + `raw_bytes` (the binary detection at `app_process.rs:1053` checks `body[0] != b'{'`)
+- **Status**: ✅ Completed
+- **Severity**: 🔴 Silent bug — JS events emitted via `emit_event` / `emit_binary_event` were lost
+- **Original root cause (description)**: `dispatch_packet_to_webview` in `app_process.rs:1216` parses `EmitEvent` payloads as `[4-byte BE name_len][name bytes][body bytes]`. The `emit_event()` function in `ipc/mod.rs` must produce this exact binary frame.
+- **Actual root cause (found during audit)**: The wire format on the producer side was **already correct** — both `emit_event` and `emit_binary_event` wrote `[u32 BE name_len][name bytes][body]` exactly as the App process's parser expects. The real bug was a **routing** one: both functions dispatched via `dispatch_packet(ProcessIdentity::Renderer, ...)` — but `Renderer` (the legacy offscreen process, identity=1) is **not implemented** (the helper prints "unsupported" for `--type=renderer`). The actual running window lives in the **App** process (identity=4), registered via `host/mod.rs::spawn_isolated_node`. Result: `dispatch_packet` returned `Err(NodeNotRegistered)` on every call; the `let _ =` swallowed it; nothing reached JS.
+- **A secondary bug**: the same two functions also pushed a JS script to a global `JS_QUEUE`. That queue's `pop_js_script` and `register_wake_callback` are defined but **never called** anywhere in the codebase (no consumer). So the JS_QUEUE fallback was 100% dead code.
+- **Resolution**:
+  1. `crates/ferrum-core/src/ipc/mod.rs::emit_event` — changed `dispatch_packet(ProcessIdentity::Renderer, ...)` → `ProcessIdentity::App`. Removed dead `push_js_script` fallback (the App process's parser already builds the correct `evaluate_javascript` call via `dispatch_packet_to_webview`).
+  2. Same change to `emit_binary_event` (process to App, remove dead fallback).
+  3. Added doc comments documenting the wire format and the routing decision.
+- **Dependency audit**:
+  - The two functions are `pub async fn` members of `FerrumIpcRouter`; callers exist in `lib.rs` (`emit_event` invoked from `notify_event_forwarder`, `config_change_forwarder`, etc., and one direct call from updater progress). All callers depend only on the `Result<(), IpcRouterError>` return — unchanged.
+  - The `JS_QUEUE` / `push_js_script` / `pop_js_script` / `register_wake_callback` / `wake_event_loop` symbols remain (defensive: removing them is a wider refactor outside P-03's scope), but no caller ever reads from the queue. The unused functions are not flagged as warnings because they are `pub` and the compiler conservatively assumes external consumers.
+  - `dispatch_packet_to_webview` in `app_process.rs` is unchanged — its parser was already correct; it simply had no packets to consume because routing was broken.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:39833`, IPC handshake between `ferrum-api` (pid 90028) and `ferrum-helper --type=app` (pid 90955) succeeds, `WindowEvent` stream flowing. Identical boot baseline.
 - **Commit**:
 ```
-git add . && git commit -m "fix: verify and correct EmitEvent binary frame format to match dispatch_packet_to_webview parser"
+git add . && git commit -m "fix: route emit_event and emit_binary_event to App process so JS events actually reach the WebView"
 ```
 
 ---
@@ -279,6 +283,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 1 | **P-01** | ✅ Done — unblocks all `cargo run` testing |
 | 2 | **P-02** | ✅ Done — only 2 warnings remained and are now cleared; `cargo check --workspace --all-targets` is clean |
 | 3 | **P-12** | ✅ Done — enforcer is now sync-safe from both wasmtime host calls and the async runtime; clears the path for P-08 |
+| 4 | **P-03** | ✅ Done — `emit_event`/`emit_binary_event` now route to `ProcessIdentity::App`; the legacy `Renderer` was unimplemented and silently swallowed every JS event |
 | 4 | **P-03** | Low-risk read + possible 1-line fix |
 | 5 | **P-04** | Pure addition, no breaking changes |
 | 6 | **P-05** | Contained in one crate |

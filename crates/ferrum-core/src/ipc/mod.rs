@@ -122,7 +122,11 @@ impl FerrumIpcRouter {
         self.incoming_tx.clone()
     }
 
-    /// Broadcasts an asynchronous event to the UI (Renderer).
+    /// Broadcasts an asynchronous event to the UI (App process).
+    ///
+    /// Wire format: `[u32 BE name_len][name bytes][json_body]`. The App process's
+    /// `dispatch_packet_to_webview` parses this exact frame and emits the
+    /// `ferrum-event` CustomEvent in the WebView.
     pub async fn emit_event(
         &self,
         name: String,
@@ -142,22 +146,21 @@ impl FerrumIpcRouter {
         let header =
             MessageHeader::new(MessageType::EmitEvent, 0, 0, 0, payload_bytes.len() as u32);
 
-        let _ = self
-            .dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes)
-            .await;
-
-        // Also compile a JavaScript evaluation string and push it to the queue
-        let script = format!(
-            "window.dispatchEvent(new CustomEvent('ferrum-event', {{ detail: {{ event: '{}', data: {} }} }}));",
-            name,
-            payload.to_string()
-        );
-        push_js_script(script);
-
-        Ok(())
+        // Target the App process, not the legacy offscreen Renderer (which is
+        // unimplemented — `ferrum-helper --type=renderer` prints "unsupported").
+        // The App process's `dispatch_packet_to_webview` is the parser for this
+        // exact frame and emits the `ferrum-event` CustomEvent in JS.
+        // P-03 in problem_to_fix.md.
+        self.dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+            .await
     }
 
-    /// Broadcasts an asynchronous binary event to the UI (Renderer) with zero-copy binary optimizations.
+    /// Broadcasts an asynchronous binary event to the UI (App process) with zero-copy binary optimizations.
+    ///
+    /// Wire format: `[u32 BE name_len][name bytes][raw bytes]`. The App process's
+    /// `dispatch_packet_to_webview` distinguishes binary from JSON by inspecting
+    /// `body[0] != b'{'` and emits a `ferrum-binary-event` CustomEvent carrying
+    /// an `ArrayBuffer` to JS.
     pub async fn emit_binary_event(
         &self,
         name: String,
@@ -174,32 +177,9 @@ impl FerrumIpcRouter {
         let header =
             MessageHeader::new(MessageType::EmitEvent, 0, 0, 0, payload_bytes.len() as u32);
 
-        let _ = self
-            .dispatch_packet(ProcessIdentity::Renderer, &header, &payload_bytes)
-            .await;
-
-        // Also compile a JavaScript evaluation string using hex compression to pipe the raw ArrayBuffer to JS
-        let hex_string: String = payload.iter().map(|b| format!("{:02x}", b)).collect();
-        let script = format!(
-            "window.dispatchEvent(new CustomEvent('ferrum-binary-event', {{ \
-                detail: {{ \
-                    event: '{}', \
-                    data: (function() {{ \
-                        const hex = '{}'; \
-                        const len = hex.length / 2; \
-                        const bytes = new Uint8Array(len); \
-                        for (let i = 0; i < len; i++) {{ \
-                            bytes[i] = parseInt(hex.substring(i * 2, i * 2 + 2), 16); \
-                        }} \
-                        return bytes.buffer; \
-                    }})() \
-                }} \
-            }}));",
-            name, hex_string
-        );
-        push_js_script(script);
-
-        Ok(())
+        // See note in `emit_event` — App process, not the legacy Renderer.
+        self.dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+            .await
     }
 
     /// Processes incoming messages from the router's queue.
