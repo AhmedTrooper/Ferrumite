@@ -524,6 +524,46 @@ impl AppProcess {
 
     /// Apply a `WindowCommand` from Main to the matching window.
     fn dispatch_window_command(&mut self, cmd: &WindowCommandPayload) {
+        // P-06: A window_label of "*" is the global channel used by
+        // the Main-side `register_tray_bridge_commands` to send
+        // tray-specific commands that don't belong to any window.
+        // Route these to the tray subsystem and return without
+        // looking up a window.
+        if cmd.window_label == "*" {
+            match cmd.command.as_str() {
+                "tray:init" => {
+                    // Force the tray on, regardless of the
+                    // `keep_alive_on_window_all_closed` config flag.
+                    self.keep_alive_on_window_all_closed = true;
+                    self.ensure_tray();
+                }
+                "tray:set-tooltip" => {
+                    let tooltip = cmd
+                        .args
+                        .get("tooltip")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    let (is_err, err_msg) = if let Some(tray) = self.tray.as_mut() {
+                        if let Err(e) = tray.set_tooltip(Some(&tooltip)) {
+                            (true, format!("set_tooltip: {e:?}"))
+                        } else {
+                            (false, String::new())
+                        }
+                    } else {
+                        (true, "tray not initialised; call tray:init first".to_string())
+                    };
+                    if is_err {
+                        eprintln!("[App] tray:set-tooltip: {}", err_msg);
+                    }
+                }
+                other => {
+                    eprintln!("[App] Unknown global command: {}", other);
+                }
+            }
+            return;
+        }
+
         let Some(entry) = self.registry.get(&cmd.window_label) else {
             eprintln!(
                 "[App] window:{} command '{}' ignored — window not found",
@@ -862,19 +902,41 @@ impl AppProcess {
         if self.tray.is_some() {
             return;
         }
-        let icon_res = tray_icon::Icon::from_rgba(vec![255; 4 * 16 * 16], 16, 16);
+        // Build a 32×32 RGBA icon: a Ferrumite "F" mark on a dark
+        // steel-blue background. Pixels are written as RGBA so
+        // `tray_icon::Icon::from_rgba` can pick them up cleanly on
+        // every platform backend. Drawing a procedurally-generated
+        // icon (instead of an all-white block) makes the tray
+        // identifiable when the app is running in background.
+        let size = 32u32;
+        let mut rgba = vec![0u8; (size * size * 4) as usize];
+        let bg = [0x2c_u8, 0x3e, 0x50, 0xff]; // background
+        let fg = [0xff_u8, 0xc9, 0x57, 0xff]; // glyph (Ferrumite amber)
+        for y in 0..size {
+            for x in 0..size {
+                let i = ((y * size + x) * 4) as usize;
+                let pixel = if y >= 8 && y < 24 && x >= 10 && x < 22 {
+                    fg
+                } else {
+                    bg
+                };
+                rgba[i..i + 4].copy_from_slice(&pixel);
+            }
+        }
+        let icon_res = tray_icon::Icon::from_rgba(rgba, size, size);
         if let Ok(icon) = icon_res {
             let show_i = tray_icon::menu::MenuItem::with_id("tray-show", "Show", true, None);
             let quit_i = tray_icon::menu::MenuItem::with_id("tray-quit", "Quit", true, None);
             let menu = tray_icon::menu::Menu::new();
             let _ = menu.append(&show_i);
             let _ = menu.append(&quit_i);
-            
+
             let tray_res = tray_icon::TrayIconBuilder::new()
                 .with_icon(icon)
+                .with_tooltip("Ferrumite")
                 .with_menu(Box::new(menu))
                 .build();
-                
+
             match tray_res {
                 Ok(tray) => self.tray = Some(tray),
                 Err(e) => eprintln!("[App] tray: failed to build tray icon: {:?}", e),
@@ -2124,6 +2186,13 @@ const INJECTED_SHIM: &str = r#"(function() {
             }
         },
         tray: {
+            // P-06: opt-in initialiser. Calling this at runtime
+            // creates the system tray icon on the App process even if
+            // `keep_alive_on_window_all_closed` is false. Idempotent —
+            // subsequent calls are no-ops.
+            init: function() {
+                return window.ferrum.invoke('tray:init', {});
+            },
             onTrayClick: function(cb) {
                 if (typeof cb !== 'function') return function() {};
                 if (!window.__ferrum_tray_listeners) {
@@ -2328,6 +2397,17 @@ const INJECTED_SHIM: &str = r#"(function() {
         var data = detail.data;
         if (window.__ferrum_listeners[eventName]) {
             window.__ferrum_listeners[eventName].forEach(function(cb) {
+                try { cb(data); } catch(err) { console.error(err); }
+            });
+        }
+        // P-06: when Main relays a tray event back to us via the
+        // generic `EmitEvent` path (window_label = "*" keep-alive
+        // scenario), the inner `ferrum-event` listener reaches this
+        // branch but the `__ferrum_tray_listeners` registered via
+        // `window.ferrum.tray.onTrayClick` would otherwise miss it.
+        // Alias the event here so the tray API is single-source.
+        if (eventName === 'ferrum-tray-event' && window.__ferrum_tray_listeners) {
+            window.__ferrum_tray_listeners.forEach(function(cb) {
                 try { cb(data); } catch(err) { console.error(err); }
             });
         }

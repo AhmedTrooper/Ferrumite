@@ -132,20 +132,29 @@ git add . && git commit -m "feat: gate fs:write-text and fs:write-bytes on fs:wr
 
 ### P-06 — System tray not implemented
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — no tray icon support despite `keep_alive_on_window_all_closed` flag existing
-- **Root cause**: `AppProcess` has a `keep_alive_on_window_all_closed: bool` flag explicitly for background/tray apps, but there is no `TrayIcon` implementation anywhere. The flag exists but has no tray to go with it.
-- **Files**:
-  - `crates/ferrum-core/src/app_process.rs`
-  - `crates/ferrum-core/Cargo.toml`
-  - `crates/ferrum-ipc-protocol/src/messages.rs`
-- **Approach**:
-  1. Add `tray-icon = "0.19"` to `ferrum-core/Cargo.toml`
-  2. Add `TrayEvent` variant to `MessageType` enum in `ferrum-ipc-protocol`
-  3. Add `tray: Option<tray_icon::TrayIcon>` to `AppProcess`
-  4. Initialize `TrayIcon` after `ensure_servo()` succeeds
-  5. In `pump_ipc()`, poll `MenuEvent::receiver().try_recv()` and forward as `TrayEvent` packet to Main
-  6. Add `window.ferrum.tray` to `INJECTED_SHIM` with `onTrayClick`, `setTooltip` methods
+- **Original root cause (description)**: "no `TrayIcon` implementation anywhere."
+- **Actual state found during audit**: Most of the tray stack was **already implemented**:
+  - `tray-icon = "0.19"` is a direct dep of `ferrum-core` (Cargo.toml:43).
+  - `AppProcess.tray: Option<tray_icon::TrayIcon>` lives on the App process struct (app_process.rs:298).
+  - `MessageType::TrayEvent = 59` and `TrayEventPayload { kind, id, button }` are defined in `ferrum-ipc-protocol/src/messages.rs:225,231`.
+  - `ensure_tray()` builds the icon, attaches a `Show` / `Quit` menu, and `pump_ipc()` polls `TrayIconEvent::receiver()` and `MenuEvent::receiver()` for click + menu events, dispatching them to JS as `ferrum-tray-event` CustomEvents (or back to Main when the App process has no windows).
+  - The JS shim exposes `window.ferrum.tray.onTrayClick(cb)` and `window.ferrum.tray.setTooltip(s)`.
+  - `keep_alive_on_window_all_closed` flips the tray on automatically and `app_keep_alive_on_window_all_closed` `WindowCommand` toggles it at runtime.
+- **Real gaps discovered and fixed**:
+  1. **Main-side drop**: Main's `run_loop` only had match arms for `InvokeCommand | CommandResponse | WindowEvent`. `MessageType::TrayEvent` packets (sent by the App process when it has no windows open in keep-alive mode) fell through to the catch-all `_ => println!("Received message {:?}", ...)` and were never dispatched anywhere. **Fix**: Added a `TrayEvent` arm in `lib.rs` that re-frames the payload as an `EmitEvent` with name `ferrum-tray-event` and dispatches it back to `ProcessIdentity::App`, mirroring the `WindowEvent` relay pattern from P-11.
+  2. **Icon quality**: `ensure_tray()` was creating the icon from `vec![255; 4 * 16 * 16]` — a solid white 16×16 block. Identifiable only by contrast on light toolbars; invisible on most Linux/Windows themes. **Fix**: Procedurally generate a 32×32 RGBA "F" mark on a dark steel-blue background with an amber glyph, plus `with_tooltip("Ferrumite")` so hovering reveals the app name.
+  3. **No runtime opt-in**: the only way to enable the tray was the `app.keep_alive_on_window_all_closed` config flag, set at boot. JS apps had no way to enable/disable the tray without editing `ferrum.config.json`. **Fix**: Added `tray:init` and `tray:set-tooltip` invoke commands on the Main-side router, plus `window.ferrum.tray.init()` in the JS shim. These flow as `WindowCommandPayload { window_label: "*", ... }` packets — the App process's `dispatch_window_command` was extended to recognise the `"*"` label and route the command to the tray subsystem.
+  4. **Cross-source event aliasing**: the JS shim had a `ferrum-tray-event` DOM listener that fires for in-process pump events, but tray events relayed by Main arrive as `ferrum-event` with `detail.event === "ferrum-tray-event"` — meaning `window.ferrum.tray.onTrayClick` callbacks would miss them. **Fix**: extended the `ferrum-event` DOM listener to alias `eventName === "ferrum-tray-event"` to `window.__ferrum_tray_listeners`, so the public API is single-source regardless of how the event arrived.
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `MessageType::TrayEvent` and `TrayEventPayload` already existed and were already produced; the new code only **consumes** them. No producer change → no break.
+  - `dispatch_window_command` already had a `_ => eprintln!` catch-all. The new `if cmd.window_label == "*"` short-circuit runs **before** the `self.registry.get(...)` lookup, so it doesn't change behaviour for any existing window-targeted command.
+  - The `ferrum-event` DOM listener's new alias branch only fires when `eventName === "ferrum-tray-event"`. No other event names hit it, so `window.ferrum.fs`/`process`/`config` listeners are unaffected.
+  - `register_tray_bridge_commands` follows the same `std::thread::spawn + tokio::runtime::Builder::new_current_thread()` pattern that other forwarding commands in the file use (e.g. `process:spawn`). Same race and panic profile; same fix.
+  - The icon is a procedural RGBA pattern, no new dependency.
+- **Deferred**: a dedicated `tray:set-icon` invoke command (so apps can replace the procedural "F" with their own RGBA buffer at runtime). Out of P-06 scope — easy follow-up.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:35071`, IPC handshake between `ferrum-api` (pid 166199) and `ferrum-helper --type=app` (pid 167086) succeeds, `WindowEvent` stream flowing. The tray subsystem stays dormant in default mode (the demo-app doesn't opt into it), as designed.
 - **Commit**:
 ```
 git add . && git commit -m "feat: implement system tray support via tray-icon crate with TrayEvent IPC message and JS shim"

@@ -147,6 +147,11 @@ impl FerrumEngineCore {
         // Register window commands
         register_window_commands(&router);
 
+        // Register `tray:init` / `tray:set-tooltip` invoke commands
+        // (P-06). The actual `TrayIcon` lives in the App process; we
+        // bridge by sending `WindowCommand` packets.
+        register_tray_bridge_commands(&router);
+
         // Register `fs:watch` and `fs:unwatch` invoke commands and
         // wire the registry onto the engine core so the watcher
         // threads can call back into the router to dispatch
@@ -392,6 +397,53 @@ impl FerrumEngineCore {
                                         &relay_header,
                                         &framed,
                                     ).await;
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::TrayEvent => {
+                                    // P-06: the App process forwards
+                                    // tray-icon interactions (clicks,
+                                    // menu selections) up to Main so
+                                    // they survive window-close in
+                                    // keep-alive mode. Repackage the
+                                    // `TrayEventPayload` as an
+                                    // `EmitEvent` packet and route it
+                                    // back to the App process, where
+                                    // the JS shim's `ferrum-event`
+                                    // listener will fan it out to any
+                                    // open WebView (or — when no
+                                    // windows are open — leave it
+                                    // queued for the next window that
+                                    // appears, since the App process
+                                    // discards UI events only when its
+                                    // registry is empty).
+                                    //
+                                    // Frame format: `[u32 BE
+                                    // name_len][name bytes][body]`,
+                                    // mirroring the WindowEvent relay.
+                                    let name_bytes = b"ferrum-tray-event";
+                                    let mut framed = Vec::with_capacity(
+                                        4 + name_bytes.len() + payload.len(),
+                                    );
+                                    framed.extend_from_slice(
+                                        &(name_bytes.len() as u32).to_be_bytes(),
+                                    );
+                                    framed.extend_from_slice(name_bytes);
+                                    framed.extend_from_slice(payload);
+
+                                    let relay_header =
+                                        ferrum_ipc_protocol::messages::MessageHeader::new(
+                                            ferrum_ipc_protocol::messages::MessageType::EmitEvent,
+                                            0,
+                                            0,
+                                            0,
+                                            framed.len() as u32,
+                                        );
+                                    let _ = router
+                                        .dispatch_packet(
+                                            ProcessIdentity::App,
+                                            &relay_header,
+                                            &framed,
+                                        )
+                                        .await;
                                 }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
@@ -2341,6 +2393,105 @@ fn register_window_commands(router: &Arc<FerrumIpcRouter>) {
                     .await;
             });
 
+            Ok(serde_json::json!({ "ok": true }))
+        },
+    );
+}
+
+/// Register the bridge invoke commands for the system tray (P-06).
+///
+/// This is a thin layer over `MessageType::WindowCommand` so JS can
+/// opt into the tray at runtime without touching the
+/// `keep_alive_on_window_all_closed` config flag. The actual
+/// `TrayIcon` lives in the App process — we just forward a
+/// `WindowCommand` with `window_label = "*"` so the App's dispatch
+/// can route it to the global tray handler (instead of any specific
+/// window).
+fn register_tray_bridge_commands(router: &Arc<FerrumIpcRouter>) {
+    let r_init = Arc::clone(router);
+    router.register_command("tray:init".to_string(), move |_args: serde_json::Value| {
+        let payload = ferrum_ipc_protocol::messages::WindowCommandPayload {
+            window_label: "*".to_string(),
+            command: "tray:init".to_string(),
+            args: serde_json::json!({}),
+        };
+        let payload_bytes = serde_json::to_vec(&payload).map_err(|e| {
+            serde_json::json!({ "err": format!("serialisation: {e}") })
+        })?;
+        let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+            ferrum_ipc_protocol::messages::MessageType::WindowCommand,
+            0,
+            0,
+            0,
+            payload_bytes.len() as u32,
+        );
+        let r_clone = Arc::clone(&r_init);
+        // `dispatch_packet` is async; the router handler is sync, so
+        // we drive the future on a worker thread that owns its own
+        // current-thread runtime. Mirrors the pattern other
+        // forwarding commands use in this module.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = rt.block_on(async move {
+                use crate::ipc::ProcessIdentity;
+                r_clone
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                    .await
+            });
+            let _ = tx.send(result);
+        });
+        rx.recv()
+            .map_err(|_| serde_json::json!({ "err": "tray:init thread died" }))?
+            .map_err(|e| serde_json::json!({ "err": format!("{e:?}") }))?;
+        Ok(serde_json::json!({ "ok": true }))
+    });
+
+    let r_tooltip = Arc::clone(router);
+    router.register_command(
+        "tray:set-tooltip".to_string(),
+        move |args: serde_json::Value| {
+            let tooltip = args
+                .get("tooltip")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| serde_json::json!({ "err": "missing string 'tooltip'" }))?
+                .to_string();
+            let payload = ferrum_ipc_protocol::messages::WindowCommandPayload {
+                window_label: "*".to_string(),
+                command: "tray:set-tooltip".to_string(),
+                args: serde_json::json!({ "tooltip": tooltip }),
+            };
+            let payload_bytes = serde_json::to_vec(&payload).map_err(|e| {
+                serde_json::json!({ "err": format!("serialisation: {e}") })
+            })?;
+            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                ferrum_ipc_protocol::messages::MessageType::WindowCommand,
+                0,
+                0,
+                0,
+                payload_bytes.len() as u32,
+            );
+            let r_clone = Arc::clone(&r_tooltip);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let result = rt.block_on(async move {
+                    use crate::ipc::ProcessIdentity;
+                    r_clone
+                        .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                        .await
+                });
+                let _ = tx.send(result);
+            });
+            rx.recv()
+                .map_err(|_| serde_json::json!({ "err": "tray:set-tooltip thread died" }))?
+                .map_err(|e| serde_json::json!({ "err": format!("{e:?}") }))?;
             Ok(serde_json::json!({ "ok": true }))
         },
     );
