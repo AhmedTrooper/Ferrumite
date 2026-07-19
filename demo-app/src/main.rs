@@ -60,7 +60,7 @@ async fn main() -> ferrum_api::error::Result<()> {
                 Err(e) => serde_json::json!({ "ok": false, "err": e }),
             }
         })
-        .invoke_handler("fs:write-text", {
+        .gated_invoke_handler("fs:write-text", "fs:write", {
             let fs_base = fs_base.clone();
             move |args| {
                 let rel = match args.get("path").and_then(|v| v.as_str()) {
@@ -71,15 +71,13 @@ async fn main() -> ferrum_api::error::Result<()> {
                     Some(c) => c,
                     None => return serde_json::json!({ "ok": false, "err": { "kind": "invalid_args", "message": "missing 'content' string" } }),
                 };
-                // Note: Native plugins currently bypass capability checks in demo-app. 
-                // Enforcer checks are applied automatically for WASM plugins in host_calls.rs.
                 match ferrum_plugin_fs::write_text_file(&fs_base, rel, content.to_string()) {
                     Ok(_) => serde_json::json!({ "ok": true }),
                     Err(e) => serde_json::json!({ "ok": false, "err": e }),
                 }
             }
         })
-        .invoke_handler("fs:write-bytes", {
+        .gated_invoke_handler("fs:write-bytes", "fs:write", {
             let fs_base = fs_base.clone();
             move |args| {
                 let rel = match args.get("path").and_then(|v| v.as_str()) {

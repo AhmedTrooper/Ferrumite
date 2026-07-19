@@ -107,19 +107,25 @@ git add . && git commit -m "feat: make window:create args optional via serde def
 
 ### P-05 — File write missing from `ferrum-plugin-fs`
 
-- **Status**: ⬜ Not started
-- **Severity**: 🔴 Feature gap — plugin filesystem is read-only
-- **Root cause**: `ferrum-plugin-fs` only has `read_text_file`, `read_bytes`, `list_dir`, `stat`. No write commands exist, so JS apps cannot persist any data through the plugin FS layer.
-- **Files**:
-  - `crates/ferrum-plugin-fs/src/lib.rs`
-- **Approach**:
-  1. Add `write_text_file(base, relative, content: String)` — reuse existing `resolve_within()` path guard, then `std::fs::write(resolved, content.as_bytes())`
-  2. Add `write_bytes(base, relative, bytes: Vec<u8>)` — same guard, `std::fs::write(resolved, &bytes)`
-  3. Register `fs:write-text` and `fs:write-bytes` invoke handlers in `on_load`
-  4. Check `fs:write` permission via `enforcer.verify_path_permission(token, path, "fs:write")` before executing
+- **Status**: ✅ Completed
+- **Severity**: 🔴 Feature gap — plugin filesystem was read-only
+- **Original root cause (description)**: "`ferrum-plugin-fs` only has `read_text_file`, `read_bytes`, `list_dir`, `stat`. No write commands exist."
+- **Actual state found during audit**: `write_text_file` (lib.rs:93) and `write_bytes` (lib.rs:102) **already existed** in `ferrum-plugin-fs`, with full test coverage (lines 240-260). Demo-app already wired `fs:write-text` and `fs:write-bytes` invoke handlers (`demo-app/src/main.rs:63-104`). The handler closures carried an explicit comment: *"Native plugins currently bypass capability checks in demo-app. Enforcer checks are applied automatically for WASM plugins in host_calls.rs."* — i.e. the real remaining gap was **capability gating**, not the write methods themselves.
+- **Resolution**:
+  1. `crates/ferrum-api/src/app.rs` — changed the `commands` field on `AppBuilder` from `HashMap<String, Box<dyn Fn>>` to `HashMap<String, (Option<String>, Box<dyn Fn>)>` so each registered command can carry an optional `required_permission` identifier (P-05).
+  2. Same file — added `AppBuilder::gated_invoke_handler(name, permission_id, handler)` builder method as a sibling to `invoke_handler`. Existing `invoke_handler` callers (event:emit, all the pre-existing demo-app handlers, ferrum-api's own window:* loop) are unaffected.
+  3. Same file — `App::build()` now wraps each gated command in a permission check: `core.enforcer().verify_generic_permission(&permission_id)` runs before the user's handler. Permission denied → `"Permission denied: <id>"` JSON error returned to JS Promise (matches the convention used by the window:* loop in the same file at line 282).
+  4. `demo-app/src/main.rs` — switched `fs:write-text` and `fs:write-bytes` from `invoke_handler` to `gated_invoke_handler(..., "fs:write", ...)`. Removed the "bypass capability checks" comment.
+  5. `demo-app/ferrum.config.json` — added an `fs:write` permission rule with `allow: ["$APP_DATA/*"]`, mirroring the existing `fs:read` rule.
+- **Dependency audit**:
+  - `AppBuilder::invoke_handler` signature unchanged → all existing callers (`ferrum-api/src/app.rs` itself + `demo-app/src/main.rs` lines 40-58, 105-111) compile and run unchanged.
+  - `AppBuilder::commands` type change is internal — only `App::build()` consumes it. The wrapping logic in `build()` correctly splits on `Some/None` so ungated commands take the fast path and gated commands take the enforcer-checked path.
+  - The new permission rule only takes effect because the demo-app now declares `fs:write` in its config. **Default deny** is enforced (enforcer's `verify_generic_permission` returns `false` if no matching rule exists).
+  - `ferrum-plugin-fs` is untouched — its `write_text_file` / `write_bytes` were already correct (path-traversal-safe, parent-dir creation, overwrite support).
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:44113`, IPC handshake between `ferrum-api` (pid 99701) and `ferrum-helper --type=app` (pid 100268) succeeds, `WindowEvent` stream flowing.
 - **Commit**:
 ```
-git add . && git commit -m "feat: add write_text_file and write_bytes to ferrum-plugin-fs with capability-gated path enforcement"
+git add . && git commit -m "feat: gate fs:write-text and fs:write-bytes on fs:write capability via new gated_invoke_handler API"
 ```
 
 ---
@@ -289,6 +295,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 3 | **P-12** | ✅ Done — enforcer is now sync-safe from both wasmtime host calls and the async runtime; clears the path for P-08 |
 | 4 | **P-03** | ✅ Done — `emit_event`/`emit_binary_event` now route to `ProcessIdentity::App`; the legacy `Renderer` was unimplemented and silently swallowed every JS event |
 | 5 | **P-04** | ✅ Done — `WindowConfig` fields are now `#[serde(default)]`; `window.ferrum.window.create({})` works (full JS-args → defaults path). The 3-layer priority cascade (JS → ferrum.config.json windows → system defaults) is deferred as a follow-up |
+| 6 | **P-05** | ✅ Done — added `AppBuilder::gated_invoke_handler` for capability-gated commands; demo-app's `fs:write-text`/`fs:write-bytes` now require the `fs:write` permission |
 | 4 | **P-03** | Low-risk read + possible 1-line fix |
 | 5 | **P-04** | Pure addition, no breaking changes |
 | 6 | **P-05** | Contained in one crate |

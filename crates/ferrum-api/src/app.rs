@@ -61,13 +61,20 @@ pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
     helper_binary_path: Option<PathBuf>,
     html_path: Option<PathBuf>,
+    /// User-supplied invoke commands. Each entry carries an optional
+    /// `required_permission` identifier; when present, the enforcer
+    /// gates the command on `verify_generic_permission(permission_id)`
+    /// before the user's handler runs. P-05.
     commands: HashMap<
         String,
-        Box<
-            dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value>
-                + Send
-                + Sync,
-        >,
+        (
+            Option<String>,
+            Box<
+                dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value>
+                    + Send
+                    + Sync,
+            >,
+        ),
     >,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
@@ -163,7 +170,32 @@ impl AppBuilder {
             let res = handler(args);
             res.into_response()
         };
-        self.commands.insert(name.into(), Box::new(wrapped));
+        self.commands.insert(name.into(), (None, Box::new(wrapped)));
+        self
+    }
+
+    /// Register a command gated on a capability identifier. The
+    /// `enforcer` will reject the call before the handler runs unless
+    /// `permission_id` matches a rule in `ferrum.config.json`'s
+    /// `permissions.rules` (or a `window:all` wildcard for window:*
+    /// identifiers). P-05.
+    pub fn gated_invoke_handler<F, R>(
+        mut self,
+        name: impl Into<String>,
+        permission_id: impl Into<String>,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(serde_json::Value) -> R + Send + Sync + 'static,
+        R: IntoInvokeResponse + 'static,
+    {
+        let permission_id = permission_id.into();
+        let wrapped = move |args: serde_json::Value| -> std::result::Result<serde_json::Value, serde_json::Value> {
+            let res = handler(args);
+            res.into_response()
+        };
+        self.commands
+            .insert(name.into(), (Some(permission_id), Box::new(wrapped)));
         self
     }
 
@@ -190,8 +222,31 @@ impl AppBuilder {
         }
 
         let router = core.router();
-        for (name, handler) in self.commands {
-            router.register_command(name, handler);
+        let core_for_handlers = Arc::clone(&core);
+        for (name, (required_permission, handler)) in self.commands {
+            // Wrap the user's handler with a capability check if a
+            // permission identifier was supplied via
+            // `gated_invoke_handler`. P-05.
+            if let Some(permission_id) = required_permission {
+                let permission_id_check = permission_id.clone();
+                let core_check = Arc::clone(&core_for_handlers);
+                let user_handler = handler;
+                let wrapped = move |args: serde_json::Value| -> std::result::Result<serde_json::Value, serde_json::Value> {
+                    if !core_check
+                        .enforcer()
+                        .verify_generic_permission(&permission_id_check)
+                    {
+                        return Err(serde_json::Value::String(format!(
+                            "Permission denied: {}",
+                            permission_id_check
+                        )));
+                    }
+                    user_handler(args)
+                };
+                router.register_command(name, wrapped);
+            } else {
+                router.register_command(name, handler);
+            }
         }
 
         // Register the framework's built-in commands (event:emit,
