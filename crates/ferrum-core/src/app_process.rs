@@ -512,6 +512,39 @@ impl AppProcess {
                     self.handle_close_confirm(conf);
                 }
             }
+            MessageType::EmitEventTo => {
+                // P-13: targeted per-window emit. Look the label up in the
+                // registry and dispatch only to that one WebView; if no
+                // window matches, drop silently (no listener exists on
+                // other windows — there is nowhere else to send it).
+                if let Ok(p) =
+                    serde_json::from_slice::<ferrum_ipc_protocol::messages::EmitEventToPayload>(
+                        payload,
+                    )
+                {
+                    if let Some(entry) = self.registry.get(&p.target_label) {
+                        // Reuse the broadcast dispatch path by synthesising the
+                        // same `[u32 BE name_len][name bytes][json_body]` frame
+                        // that `EmitEvent` carries, so the JS shim sees an
+                        // identical `ferrum-event` CustomEvent regardless of
+                        // whether the event arrived targeted or broadcast.
+                        let name_bytes = p.name.as_bytes();
+                        let name_len = name_bytes.len() as u32;
+                        let json_body = serde_json::to_vec(&p.data)
+                            .unwrap_or_else(|_| b"null".to_vec());
+                        let mut frame =
+                            Vec::with_capacity(4 + name_bytes.len() + json_body.len());
+                        frame.extend_from_slice(&name_len.to_be_bytes());
+                        frame.extend_from_slice(name_bytes);
+                        frame.extend_from_slice(&json_body);
+                        dispatch_packet_to_webview(
+                            &entry.webview,
+                            MessageType::EmitEvent,
+                            &frame,
+                        );
+                    }
+                }
+            }
             _ => {
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {

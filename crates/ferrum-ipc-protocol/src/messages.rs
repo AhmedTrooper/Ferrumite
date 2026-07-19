@@ -223,6 +223,12 @@ pub enum MessageType {
     // ── System Tray Events (Main → App → JS) ──
     /// Main → App → JS: a tray icon was clicked or a tray menu item was selected.
     TrayEvent = 59,
+    /// Main → App → JS: a targeted event delivered to a single window only.
+    /// Payload is [`EmitEventToPayload`]; unlike `EmitEvent` (which
+    /// broadcasts to every registered WebView), `EmitEventTo` carries a
+    /// `target_label` and is delivered only to the WebView whose registry
+    /// label matches. P-13.
+    EmitEventTo = 60,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -232,6 +238,26 @@ pub struct TrayEventPayload {
     pub kind: String,
     pub id: String,
     pub button: Option<String>,
+}
+
+/// Wire-format payload for `MessageType::EmitEventTo` (P-13).
+///
+/// `target_label` is the destination window's stable label (matches the
+/// `WindowConfig::label` field). The App process looks the label up in its
+/// window registry and dispatches the event to **only** that WebView. If no
+/// window matches, the packet is silently dropped (logged but not surfaced to
+/// JS — there is no listener to surface it to anyway).
+///
+/// `name` is the JS event name (delivered as a `ferrum-event` CustomEvent with
+/// `detail.event === name`). `data` is an arbitrary JSON value delivered as
+/// `detail.data`. We use a JSON envelope (not the raw `[u32 BE name_len][name]
+/// [body]` frame used by `EmitEvent`) so the producer side stays simple and the
+/// target label can travel alongside the event body in one serialisable struct.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EmitEventToPayload {
+    pub target_label: String,
+    pub name: String,
+    pub data: serde_json::Value,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

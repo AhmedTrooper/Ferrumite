@@ -182,6 +182,38 @@ impl FerrumIpcRouter {
             .await
     }
 
+    /// Targeted variant of `emit_event`. Delivers the event to a single window
+    /// (the one whose `WindowConfig::label` matches `target_label`) instead of
+    /// broadcasting to every WebView. P-13.
+    ///
+    /// The window's WebView receives the same `ferrum-event` CustomEvent shape
+    /// that `emit_event` produces (so JS handlers written for the broadcast
+    /// version work unchanged); only the *fan-out* differs.
+    pub async fn emit_to(
+        &self,
+        target_label: String,
+        name: String,
+        payload: serde_json::Value,
+    ) -> Result<(), IpcRouterError> {
+        let wire = ferrum_ipc_protocol::messages::EmitEventToPayload {
+            target_label,
+            name,
+            data: payload,
+        };
+        let payload_bytes = serde_json::to_vec(&wire)
+            .map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
+        let header = MessageHeader::new(
+            MessageType::EmitEventTo,
+            0,
+            0,
+            0,
+            payload_bytes.len() as u32,
+        );
+        // App process is the only process that runs WebViews.
+        self.dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+            .await
+    }
+
     /// Processes incoming messages from the router's queue.
     pub async fn next_message(&self) -> Option<(ProcessIdentity, Vec<u8>)> {
         let mut rx = self.incoming_rx.lock().await;
