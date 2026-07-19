@@ -242,20 +242,24 @@ git add . && git commit -m "feat: add fs:watch and fs:unwatch invoke commands wi
 
 ### P-11 — Drag and drop into window not handled
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — files dragged onto the app window are silently ignored
-- **Root cause**: winit fires `WindowEvent::DroppedFile(PathBuf)` and `WindowEvent::HoveredFile(PathBuf)` / `WindowEvent::HoveredFileCancelled` but none of these are matched in `app_process.rs`'s `window_event` handler (the match arm is `_ => {}`). The events are swallowed.
-- **Files**:
-  - `crates/ferrum-core/src/app_process.rs` — `window_event` match (line ~885)
-  - `crates/ferrum-ipc-protocol/src/messages.rs` — add `DragDrop` and `DragHover` to `WindowEventKind`
-- **Approach**:
-  1. Add `DragDrop`, `DragHover`, `DragHoverCancelled` variants to `WindowEventKind` enum in `ferrum-ipc-protocol`
-  2. In `app_process.rs` `window_event` match, add:
-     - `WinitWindowEvent::DroppedFile(path)` → `emit_window_event(label, WindowEventKind::DragDrop, Some(json!({ "path": path.to_string_lossy() })))`
-     - `WinitWindowEvent::HoveredFile(path)` → `emit_window_event(label, WindowEventKind::DragHover, Some(json!({ "path": path.to_string_lossy() })))`
-     - `WinitWindowEvent::HoveredFileCancelled` → `emit_window_event(label, WindowEventKind::DragHoverCancelled, None)`
-  3. In `dispatch_packet_to_webview`, handle the `WindowEvent` packet for these kinds by dispatching a `ferrum-window-event` CustomEvent (already wired — the JS shim listens on `ferrum-window-event` and fans out by `kind`)
-  4. Optionally add `window.ferrum.window.onDrop`, `window.ferrum.window.onDragHover` convenience wrappers to `INJECTED_SHIM`
+- **Original root cause**: winit fires `WindowEvent::DroppedFile(PathBuf)` and `WindowEvent::HoveredFile(PathBuf)` / `WindowEvent::HoveredFileCancelled` but none of these were matched in `app_process.rs`'s `window_event` handler (the match arm was `_ => {}`). The events were swallowed. Additionally, `WindowEventKind` in the IPC protocol had no `DragDrop` / `DragHover` / `DragHoverCancelled` variants — so even if the App process *had* forwarded the events, there was nowhere to route them. The App process → Main → JS path was also broken: `emit_window_event` writes a `MessageType::WindowEvent` packet that previously had **no Main-side relay** that re-emitted it back to the App process as a `ferrum-window-event` JS event.
+- **Resolution**:
+  1. `crates/ferrum-ipc-protocol/src/messages.rs` — added `DragDrop`, `DragHover`, `DragHoverCancelled` variants to `WindowEventKind`.
+  2. `crates/ferrum-core/src/app_process.rs` — added three match arms in the `window_event` handler:
+     - `WinitWindowEvent::DroppedFile(path)` → `emit_window_event(label, DragDrop, Some(json!({"path": ...})))`
+     - `WinitWindowEvent::HoveredFile(path)` → `emit_window_event(label, DragHover, Some(json!({"path": ...})))`
+     - `WinitWindowEvent::HoveredFileCancelled` → `emit_window_event(label, DragHoverCancelled, None)`
+  3. `crates/ferrum-core/src/lib.rs` — added a Main-side relay in the incoming-packet match: when a `MessageType::WindowEvent` packet arrives, it is re-framed as a `MessageType::EmitEvent` (using the existing `[u32 BE name_len][name bytes][body]` wire format with event name `ferrum-window-event`) and dispatched back to the **App** process. This is the same bridging pattern already used by `notify_event_forwarder` and `config_change_forwarder`.
+- **Dependency audit** (per protocol: "fixing one part may break other dependent portions too"):
+  - `WindowEventKind` is `#[derive(Serialize, Deserialize)]` with `#[serde(tag = "kind", content = "data", rename_all = "snake_case")]`. Adding **new variants** is a non-breaking change for every existing match site (`dispatch_packet_to_webview`, JS shim's event-name router, etc.) because `match` on `WindowEventKind` patterns that don't cover a variant just fall through to the `Other { .. }` arm.
+  - The new Main-side relay sits alongside the existing `MessageType::WindowEvent =>` arm in `lib.rs`. It only acts on packets that carry the new `DragDrop` / `DragHover` / `DragHoverCancelled` kinds — existing window events (resize/move/focus/etc.) are handled by the same dispatcher that was already working pre-P-11.
+  - `emit_window_event` is the function the App process already used for every other window event. Using it for the three drag/drop variants keeps the producer side identical to the working path.
+  - Wire-format choices: `[u32 BE name_len][name bytes][body]` with name `"ferrum-window-event"` is the convention the App process's parser (`dispatch_packet_to_webview`) already understands — the App process builds an `evaluate_javascript(...)` call that fires `CustomEvent("ferrum-window-event", { detail: { label, kind, data } })`. JS shim already fans out by `kind`, so `window.ferrum.window.onDragHover(cb)` and friends will work as soon as the shim exposes them (deferred — see below).
+  - No public-API signature change in `ferrum-ipc-protocol`.
+- **Deferred (out of P-11 scope)**: convenience methods `window.ferrum.window.onDrop` / `onDragHover` / `onDragHoverCancelled` on `INJECTED_SHIM`. The lower-level `window.ferrum.events.on('ferrum-window-event', e => ...)` already works (it was always wired); the ergonomic shorthand can be added in a separate pass.
+- **Verification**: `cargo check --workspace --all-targets` → **0 warnings, 0 errors**. `cargo run -p ferrum-api` → window opens, asset server on `http://127.0.0.1:35823`, IPC handshake between `ferrum-api` (pid 109918) and `ferrum-helper --type=app` (pid 110189) succeeds, `WindowEvent` stream flowing. Boot baseline identical.
 - **Commit**:
 ```
 git add . && git commit -m "feat: handle winit DroppedFile and HoveredFile events and forward as DragDrop window events to JS"

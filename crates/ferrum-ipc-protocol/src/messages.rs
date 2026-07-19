@@ -537,6 +537,14 @@ pub enum WindowEventKind {
     Unmaximized,
     ScaleFactorChanged,
     ThemeChanged,
+    /// A file was dropped onto the window. P-11.
+    /// `data` carries `{ "path": "..." }`.
+    DragDrop,
+    /// A file is being hovered over the window during a drag. P-11.
+    /// `data` carries `{ "path": "..." }`.
+    DragHover,
+    /// A previous drag-hover was cancelled (no file was dropped). P-11.
+    DragHoverCancelled,
 }
 
 /// Event payload from helper → Main → JS. `kind` is the stable event name,

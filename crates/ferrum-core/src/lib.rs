@@ -341,6 +341,41 @@ impl FerrumEngineCore {
                                         ).await;
                                     });
                                 }
+                                ferrum_ipc_protocol::messages::MessageType::WindowEvent => {
+                                    // P-11: the App process forwards
+                                    // window-lifecycle events (resize,
+                                    // move, focus, drag-drop, etc.) up
+                                    // to Main for distribution to JS.
+                                    // Repackage the same WindowEventPayload
+                                    // as an EmitEvent packet and send it
+                                    // back to the App process, where
+                                    // `dispatch_packet_to_webview` will
+                                    // surface it as a `ferrum-window-event`
+                                    // CustomEvent in the WebView.
+                                    //
+                                    // Frame format expected by the App's
+                                    // parser: `[u32 BE name_len][name bytes][body]`.
+                                    let name_bytes = b"ferrum-window-event";
+                                    let mut framed =
+                                        Vec::with_capacity(4 + name_bytes.len() + payload.len());
+                                    framed.extend_from_slice(&(name_bytes.len() as u32).to_be_bytes());
+                                    framed.extend_from_slice(name_bytes);
+                                    framed.extend_from_slice(payload);
+
+                                    let relay_header =
+                                        ferrum_ipc_protocol::messages::MessageHeader::new(
+                                            ferrum_ipc_protocol::messages::MessageType::EmitEvent,
+                                            0,
+                                            0,
+                                            0,
+                                            framed.len() as u32,
+                                        );
+                                    let _ = router.dispatch_packet(
+                                        ProcessIdentity::App,
+                                        &relay_header,
+                                        &framed,
+                                    ).await;
+                                }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
                                     crate::ipc::wake_event_loop();

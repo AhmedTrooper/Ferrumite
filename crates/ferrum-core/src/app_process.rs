@@ -1181,6 +1181,36 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                     KeyboardEvent::from_state_and_key(state, key),
                 ));
             }
+            WinitWindowEvent::DroppedFile(path) => {
+                // P-11: forward the dropped file path to JS as a
+                // `drag-drop` window event. JS listens via
+                // `window.ferrum.window.onEvent('drag-drop', cb)`.
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::DragDrop,
+                    Some(serde_json::json!({
+                        "path": path.to_string_lossy().into_owned(),
+                    })),
+                );
+            }
+            WinitWindowEvent::HoveredFile(path) => {
+                // P-11: a file is being hovered during drag.
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::DragHover,
+                    Some(serde_json::json!({
+                        "path": path.to_string_lossy().into_owned(),
+                    })),
+                );
+            }
+            WinitWindowEvent::HoveredFileCancelled => {
+                // P-11: previous hover ended without a drop.
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::DragHoverCancelled,
+                    None,
+                );
+            }
             _ => {}
         }
     }
