@@ -2,7 +2,8 @@ use crate::ipc::FerrumIpcRouter;
 use ferrum_ipc_protocol::codec::{deserialize_header, serialize_header};
 use ferrum_ipc_protocol::messages::{
     HandshakeMessage, MessageHeader, MessageType, PluginCommandPayload, PluginKillPayload,
-    PluginSpawnPayload, PluginSpawnedPayload, PluginWorkerExecPayload, PluginWorkerResultPayload,
+    PluginResponsePayload, PluginSpawnPayload, PluginSpawnedPayload, PluginWorkerExecPayload,
+    PluginWorkerResultPayload,
 };
 use ipc_channel::ipc::{self, IpcOneShotServer, IpcSender};
 use std::collections::HashMap;
@@ -97,12 +98,11 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
             }
 
             MessageType::PluginCommand => {
-                // The Main-side message handler repackages every
-                // command-not-into-Main as `PluginCommand` with the
-                // original payload bytes (which are themselves a
-                // `PluginCommandPayload` JSON). Forward verbatim to the
-                // worker; the worker's `run_plugin_worker` will read the
-                // JSON itself.
+                // Legacy / safety-net arm. P-21 producers should send
+                // `PluginWorkerExec` directly with a bincode payload
+                // (handled by the next arm). Keep this arm for any
+                // future producers that still emit the legacy JSON
+                // `PluginCommandPayload` envelope.
                 if let Ok(cmd) = serde_json::from_slice::<PluginCommandPayload>(payload) {
                     route_to_worker(&workers, &cmd.plugin_id, payload, header.msg_type);
                 } else {
@@ -110,32 +110,84 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
                 }
             }
 
-            // Forward an exec request to the worker — Main calls this
-            // with a `PluginWorkerExecPayload { command, payload,
-            // request_id }` already serialised.
+            // Forward an exec request to the worker. P-21: the
+            // payload is `bincode(PluginWorkerExecPayload)` with a
+            // `plugin_id: String` field, so we can look the worker up
+            // directly under the exact key the broker registered it
+            // against in `handle_plugin_spawn` (no more
+            // `worker-{u64}` mismatch). The packet is forwarded
+            // verbatim — the worker speaks the same bincode codec, so
+            // there is no re-encode hop.
             MessageType::PluginWorkerExec => {
-                if let Ok(exec) = serde_json::from_slice::<PluginWorkerExecPayload>(payload) {
-                    // The exec payload doesn't carry a plugin_id; we
-                    // carry it in the message header (`plugin_id` field)
-                    // so we can fan out without re-parsing. Synthesise a
-                    // lookup by serialising a tiny header-only packet.
-                    // Simpler: forward to **all** workers that have any
-                    // outstanding exec — but that's wrong. The real
-                    // design carries `plugin_id` in the header. Use that.
-                    let target_plugin_id = format!("worker-{}", header.plugin_id);
-                    if let Ok(guard) = workers.lock() {
-                        if let Some(rec) = guard.get(&target_plugin_id) {
-                            let _ = rec.sender.send(packet.clone());
-                        } else if let Some((_, rec)) = guard.iter().next() {
-                            // Fallback: route to the most-recently-
-                            // registered worker (only when the header's
-                            // plugin_id didn't match). This is a dev-
-                            // mode safety net; production callers must
-                            // populate `header.plugin_id`.
-                            let _ = rec.sender.send(packet.clone());
+                match bincode::deserialize::<PluginWorkerExecPayload>(payload) {
+                    Ok(exec) => {
+                        // Look up by string plugin_id directly. We
+                        // deliberately do NOT consult `header.plugin_id`
+                        // because that field is a numeric `u64`
+                        // (`MessageHeader::plugin_id`) and was the
+                        // source of the pre-P-21 routing mismatch.
+                        if let Ok(guard) = workers.lock() {
+                            if let Some(rec) = guard.get(&exec.plugin_id) {
+                                if let Err(e) = rec.sender.send(packet.clone()) {
+                                    eprintln!(
+                                        "[Plugin Broker] route to worker '{}': {e}",
+                                        exec.plugin_id
+                                    );
+                                }
+                            } else {
+                                eprintln!(
+                                    "[Plugin Broker] PluginWorkerExec for unknown plugin_id '{}'",
+                                    exec.plugin_id
+                                );
+                            }
                         }
                     }
-                    let _ = exec; // keep the import used.
+                    Err(e) => {
+                        eprintln!(
+                            "[Plugin Broker] PluginWorkerExec: bad bincode payload: {e}"
+                        );
+                    }
+                }
+            }
+
+            // P-21: a worker has finished an exec call. Deserialize
+            // the bincode result, repackage as a JSON
+            // `PluginResponsePayload` (the Main side parses with
+            // serde_json to keep the outer-mesh codec consistent),
+            // and ship it up to Main.
+            MessageType::PluginWorkerResult => {
+                match bincode::deserialize::<PluginWorkerResultPayload>(payload) {
+                    Ok(result) => {
+                        let response = PluginResponsePayload {
+                            plugin_id: result.plugin_id.clone(),
+                            request_id: result.request_id,
+                            payload: result.payload.clone(),
+                        };
+                        let response_bytes = match serde_json::to_vec(&response) {
+                            Ok(b) => b,
+                            Err(e) => {
+                                eprintln!(
+                                    "[Plugin Broker] serialise PluginResponse: {e}"
+                                );
+                                continue;
+                            }
+                        };
+                        let response_header = MessageHeader::new(
+                            MessageType::PluginResponse,
+                            header.sequence_id,
+                            header.plugin_id,
+                            0,
+                            response_bytes.len() as u32,
+                        );
+                        let mut framed = serialize_header(&response_header).to_vec();
+                        framed.extend_from_slice(&response_bytes);
+                        let _ = main_sender.send(framed);
+                    }
+                    Err(e) => {
+                        eprintln!(
+                            "[Plugin Broker] PluginWorkerResult: bad bincode payload: {e}"
+                        );
+                    }
                 }
             }
 
