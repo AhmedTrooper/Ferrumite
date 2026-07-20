@@ -254,6 +254,47 @@ pub async fn rollback(app_dir: &Path) -> Result<(), UpdaterError> {
     Ok(())
 }
 
+/// Best-effort cleanup of the staged-but-not-applied build directory.
+/// Called on apply-failure to remove a half-finished bundle from
+/// disk so the next `apply_update` starts clean. Errors are swallowed
+/// — staging dir may legitimately not exist (first ever apply, or
+/// already cleaned by a successful apply). P-19.
+pub fn cleanup_staging(app_dir: &Path) {
+    let next = stage_dir(app_dir);
+    if next.exists() {
+        if let Err(e) = std::fs::remove_dir_all(&next) {
+            eprintln!("[updater] failed to remove staged dir '{}': {e}", next.display());
+        }
+    }
+}
+
+/// Promote the staged bundle AND register the pending boot with the
+/// rollback registry.
+///
+/// This is the high-level "the new build is going to be active after
+/// the next (or immediate) restart" entry point. It (1) calls
+/// [`apply_update`] to do the actual file swap, and (2) records the
+/// new build as the "pending boot" in [`crate::rollback::RollbackRegistry`]
+/// so a crashloop can trigger an automatic revert. P-19.
+///
+/// Callers that *don't* use the rollback registry can keep calling
+/// [`apply_update`] directly.
+pub async fn apply_update_with_rollback_handshake(
+    manifest: &UpdateManifest,
+    app_dir: &Path,
+    sink: &dyn ProgressSink,
+) -> Result<UpdateApplyOutcome, UpdaterError> {
+    let outcome = apply_update(manifest, app_dir, sink).await?;
+
+    // Record the pending boot. The previous build's `.previous-build/`
+    // is now in place; if the new build never calls `mark_good()` the
+    // watchdog / next-launch logic will call `perform_rollback` and
+    // restore it.
+    let (_, _registry) =
+        crate::rollback::RollbackRegistry::open(app_dir, &manifest.version);
+    Ok(outcome)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

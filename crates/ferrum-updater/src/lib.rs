@@ -64,7 +64,10 @@ pub mod verify;
 pub use manifest::{ApplyStrategy, UpdaterConfig, UpdateManifest, UpdatePhase};
 pub use rollback::{RollbackOpen, RollbackRegistry, RollbackState};
 pub use runtime::{CallbackSink, UpdateProgressEvent, UpdaterRuntime};
-pub use staging::{apply_update, download_bundle, rollback, stage_dir, BundleFormat};
+pub use staging::{
+    apply_update, apply_update_with_rollback_handshake, cleanup_staging, download_bundle, rollback,
+    stage_dir, BundleFormat,
+};
 pub use verify::{verify_manifest_signature, ManifestKeyring};
 
 use base64::engine::general_purpose::STANDARD as BASE64;

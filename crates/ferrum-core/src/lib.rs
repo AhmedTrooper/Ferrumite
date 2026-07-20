@@ -2194,7 +2194,12 @@ async fn run_download(
 
     let outcome = ferrum_updater::download_bundle(&manifest, &app_dir, &proxy, &sink).await;
     let outcome = match outcome {
-        Ok(_) => ferrum_updater::apply_update(&manifest, &app_dir, &sink).await,
+        // P-19: use the high-level helper so the swap also registers
+        // the pending boot in the rollback registry (so a crashloop
+        // can trigger an auto-revert on the next launch).
+        Ok(_) => {
+            ferrum_updater::apply_update_with_rollback_handshake(&manifest, &app_dir, &sink).await
+        }
         Err(e) => Err(e),
     };
     match outcome {
@@ -2207,9 +2212,16 @@ async fn run_download(
                 manifest_size,
                 Some(format!("strategy={:?}", strategy)),
             );
+            // P-19: surface the swap to JS as an UpdateApplied packet
+            // so the App process can show a "restart pending" toast
+            // (or restart now, depending on the strategy).
+            publish_update_applied(&router, &manifest.version, strategy);
             let _ = process_registry;
         }
         Err(e) => {
+            // P-19: clean up the half-staged directory so the next
+            // attempt starts fresh.
+            ferrum_updater::cleanup_staging(&app_dir);
             publish_progress_blocking(
                 &router,
                 "failed",
@@ -2342,6 +2354,41 @@ pub fn publish_update_progress(
     note: Option<String>,
 ) {
     publish_progress_blocking(router, phase, percent, downloaded, total, note);
+}
+
+/// Fire-and-block `UpdateApplied` packet to the App process. Called
+/// after `apply_update_with_rollback_handshake` succeeds so JS knows
+/// the new build is staged and ready to activate on the next restart
+/// (or immediately, depending on `strategy`). P-19.
+pub fn publish_update_applied(
+    router: &FerrumIpcRouter,
+    new_version: &str,
+    strategy: ferrum_updater::ApplyStrategy,
+) {
+    use ferrum_ipc_protocol::messages::{UpdateAppliedPayload, UpdateStrategyWire};
+    let wire_strategy = match strategy {
+        ferrum_updater::ApplyStrategy::OnLaunch => UpdateStrategyWire::OnLaunch,
+        ferrum_updater::ApplyStrategy::OnQuit => UpdateStrategyWire::OnQuit,
+        ferrum_updater::ApplyStrategy::Manual => UpdateStrategyWire::Manual,
+    };
+    let payload = UpdateAppliedPayload {
+        new_version: new_version.to_string(),
+        strategy: wire_strategy,
+    };
+    let Ok(body) = serde_json::to_vec(&payload) else {
+        return;
+    };
+    let header = MessageHeader::new(MessageType::UpdateApplied, 0, 0, 0, body.len() as u32);
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let Ok(rt) = rt else { return };
+    rt.block_on(async {
+        use crate::ipc::ProcessIdentity;
+        let _ = router
+            .dispatch_packet(ProcessIdentity::App, &header, &body)
+            .await;
+    });
 }
 
 /// Public wrapper for `run_download` so the `ferrum-api::App::run`
