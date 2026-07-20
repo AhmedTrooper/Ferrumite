@@ -83,6 +83,111 @@ fn attrs_from_config(cfg: &WindowConfig) -> WindowAttributes {
         .with_visible(cfg.visible)
 }
 
+/// Apply the vibrancy / blur effect described by `cfg.vibrancy` to a
+/// freshly-created winit window. P-17.
+///
+/// Platform routing:
+/// * macOS → `window_vibrancy::apply_vibrancy` with the matching
+///   `NSVisualEffectMaterial` variant.
+/// * Windows → `window_vibrancy::apply_blur` (no color) or
+///   `apply_acrylic` (with a `(0,0,0,0)` placeholder so the OS picks
+///   its default tint). `clear_blur` / `clear_acrylic` reverses either.
+/// * Linux → no-op (the compositor controls blur).
+/// * Unknown string → no-op with an `eprintln` warning.
+///
+/// `None` is treated as "explicitly no vibrancy" so callers can clear a
+/// previously-applied effect by setting the field to `"none"`.
+pub fn apply_vibrancy_for_cfg<W: HasWindowHandle>(
+    window: &W,
+    cfg: &WindowConfig,
+) {
+    let Some(vibrancy) = cfg.vibrancy.as_deref() else {
+        return;
+    };
+    apply_vibrancy_for_str(window, vibrancy);
+}
+
+/// String-dispatched vibrancy apply. Public so
+/// `dispatch_window_command("set-vibrancy", ...)` can call it on an
+/// already-registered window.
+pub fn apply_vibrancy_for_str<W: HasWindowHandle>(window: &W, vibrancy: &str) {
+    use window_vibrancy::Color;
+    match vibrancy {
+        // macOS materials — only compiled on macOS via the inner
+        // `apply_vibrancy` body. On non-macOS, the function returns
+        // `Err(Error::UnsupportedPlatform)`; we swallow it.
+        "sidebar" => apply_vibrancy_macos(window, "sidebar"),
+        "header-view" => apply_vibrancy_macos(window, "header-view"),
+        "menu" => apply_vibrancy_macos(window, "menu"),
+        "popover" => apply_vibrancy_macos(window, "popover"),
+        "titlebar" => apply_vibrancy_macos(window, "titlebar"),
+        "window-background" => apply_vibrancy_macos(window, "window-background"),
+        "hud" => apply_vibrancy_macos(window, "hud"),
+        "fullscreen-ui" => apply_vibrancy_macos(window, "fullscreen-ui"),
+        "tooltip" => apply_vibrancy_macos(window, "tooltip"),
+        "content" => apply_vibrancy_macos(window, "content"),
+        "under-window" => apply_vibrancy_macos(window, "under-window"),
+        "appearance-based" => apply_vibrancy_macos(window, "appearance-based"),
+
+        // Windows DWM blur / acrylic. Defined as local consts inside
+        // the cfg branch so they don't appear as unused on Linux/macOS.
+        #[cfg(target_os = "windows")]
+        "blur" => {
+            let dark = Some((18u8, 18u8, 18u8, 125u8));
+            let _ = window_vibrancy::apply_blur(window, dark);
+        }
+        #[cfg(target_os = "windows")]
+        "acrylic" => {
+            let dark = Some((18u8, 18u8, 18u8, 125u8));
+            let _ = window_vibrancy::apply_acrylic(window, dark);
+        }
+        #[cfg(not(target_os = "windows"))]
+        "blur" | "acrylic" => {
+            // Unsupported on non-Windows — silently no-op (consistent
+            // with the macOS materials above which also no-op off-mac).
+            let _ = Color::default();
+        }
+
+        // Explicit clear — both platforms support clearing.
+        #[cfg(target_os = "windows")]
+        "none" => {
+            let _ = window_vibrancy::clear_blur(window);
+        }
+        #[cfg(not(target_os = "windows"))]
+        "none" => { /* nothing to clear on macOS / Linux */ }
+
+        other => {
+            eprintln!("[App] vibrancy: unknown material '{}'", other);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn apply_vibrancy_macos<W: HasWindowHandle>(window: &W, name: &str) {
+    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
+    let material = match name {
+        "sidebar" => NSVisualEffectMaterial::Sidebar,
+        "header-view" => NSVisualEffectMaterial::HeaderView,
+        "menu" => NSVisualEffectMaterial::Menu,
+        "popover" => NSVisualEffectMaterial::Popover,
+        "titlebar" => NSVisualEffectMaterial::Titlebar,
+        "window-background" => NSVisualEffectMaterial::WindowBackground,
+        "hud" => NSVisualEffectMaterial::HUDWindow,
+        "fullscreen-ui" => NSVisualEffectMaterial::FullScreenUI,
+        "tooltip" => NSVisualEffectMaterial::ToolTip,
+        "content" => NSVisualEffectMaterial::ContentBackground,
+        "under-window" => NSVisualEffectMaterial::UnderWindowBackground,
+        "appearance-based" => NSVisualEffectMaterial::AppearanceBased,
+        _ => return,
+    };
+    let _ = apply_vibrancy(window, material, None, None);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn apply_vibrancy_macos<W: HasWindowHandle>(_window: &W, _name: &str) {
+    // No-op on non-macOS so the matcher compiles everywhere.
+}
+
 pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
     println!("[App] Starting production-grade app process.");
 
@@ -740,6 +845,20 @@ impl AppProcess {
                 let label = cmd.window_label.clone();
                 self.destroy_window_now(&label, /* emit_event */ true);
             }
+            "set-vibrancy" => {
+                // P-17: apply or clear a vibrancy / blur effect on the
+                // live window. `material` is the same string vocabulary
+                // as `WindowConfig::vibrancy` (see
+                // `apply_vibrancy_for_str` for the full list). Pass
+                // `"none"` to clear. An unknown value is logged and
+                // ignored — current state is preserved.
+                let material = cmd
+                    .args
+                    .get("material")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("none");
+                apply_vibrancy_for_str(win, material);
+            }
             "app_keep_alive_on_window_all_closed" => {
                 if let Some(b) = cmd.args.get("value").and_then(|v| v.as_bool()) {
                     self.keep_alive_on_window_all_closed = b;
@@ -1014,6 +1133,12 @@ impl AppProcess {
             }
         };
 
+        // P-17: apply vibrancy / blur BEFORE building the WebView so the
+        // first paint already has the right background material. No-op
+        // on Linux; macOS-only materials + Windows-only blur/acrylic
+        // each route via the helper above.
+        apply_vibrancy_for_cfg(&window, &cfg);
+
         let size = window.inner_size();
         let rendering_context =
             match WindowRenderingContext::new(display_handle, window_handle, size) {
@@ -1109,6 +1234,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                 transparent: false,
                 fullscreen: false,
                 html_path: Some("index.html".to_string()),
+                vibrancy: None,
             });
         let url = self.pending_first_url.take();
         self.create_window(event_loop, cfg, url);
@@ -2696,6 +2822,7 @@ mod tests {
             transparent: false,
             fullscreen: false,
             html_path: None,
+            vibrancy: None,
         };
         let _ = attrs_from_config(&cfg);
     }

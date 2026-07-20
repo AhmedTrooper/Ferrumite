@@ -29,6 +29,31 @@ pub struct WindowConfig {
     pub fullscreen: bool,
     #[serde(default)]
     pub html_path: Option<String>,
+    /// Optional vibrancy / blur material for the window. P-17.
+    ///
+    /// Accepted string values:
+    /// * `"sidebar"`              — `NSVisualEffectMaterial::Sidebar` (macOS)
+    /// * `"header-view"`          — `NSVisualEffectMaterial::HeaderView` (macOS)
+    /// * `"menu"`                 — `NSVisualEffectMaterial::Menu` (macOS)
+    /// * `"popover"`              — `NSVisualEffectMaterial::Popover` (macOS)
+    /// * `"titlebar"`             — `NSVisualEffectMaterial::Titlebar` (macOS)
+    /// * `"window-background"`    — `NSVisualEffectMaterial::WindowBackground` (macOS)
+    /// * `"hud"`                  — `NSVisualEffectMaterial::HUDWindow` (macOS)
+    /// * `"fullscreen-ui"`        — `NSVisualEffectMaterial::FullScreenUI` (macOS)
+    /// * `"tooltip"`              — `NSVisualEffectMaterial::ToolTip` (macOS)
+    /// * `"content"`              — `NSVisualEffectMaterial::ContentBackground` (macOS)
+    /// * `"under-window"`         — `NSVisualEffectMaterial::UnderWindowBackground` (macOS)
+    /// * `"appearance-based"`     — `NSVisualEffectMaterial::AppearanceBased` (macOS)
+    /// * `"blur"`                 — Windows DWM blur
+    /// * `"acrylic"`              — Windows DWM acrylic
+    /// * `"none"`                 — explicitly clear any previously-applied effect
+    /// * `None`                   — no vibrancy applied (default)
+    ///
+    /// The App process silently ignores values it does not recognise
+    /// and falls back to "no vibrancy". On Linux the value is ignored
+    /// entirely (compositor-driven, controlled by the user's theme).
+    #[serde(default)]
+    pub vibrancy: Option<String>,
 }
 
 impl Default for WindowConfig {
@@ -44,6 +69,7 @@ impl Default for WindowConfig {
             transparent: false,
             fullscreen: false,
             html_path: None,
+            vibrancy: None,
         }
     }
 }

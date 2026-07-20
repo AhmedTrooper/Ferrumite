@@ -1120,6 +1120,7 @@ fn build_first_window_config(
         transparent: default.transparent,
         fullscreen: default.fullscreen,
         html_path: html_str,
+        vibrancy: default.vibrancy.clone(),
     }
 }
 
@@ -1142,6 +1143,7 @@ mod tests {
             transparent: false,
             fullscreen: false,
             html_path: Some("ui/settings.html".into()),
+            vibrancy: None,
         }];
 
         let core = FerrumEngineCore::bootstrap_for_test(cfg);
