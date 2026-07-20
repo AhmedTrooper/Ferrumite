@@ -63,6 +63,38 @@ pub struct PermissionsConfig {
     pub rules: Vec<PermissionRule>,
 }
 
+/// P-21: hard-isolated WASM plugin instances declared in
+/// `ferrum.config.json`. Each entry maps a stable string id to the
+/// on-disk path of a `wasm32-wasip1` artifact plus the capability
+/// identifiers the plugin should be granted when it boots. The
+/// framework spawns a `ferrum-helper --type=plugin-broker` to
+/// supervise instances when `instances` is non-empty.
+///
+/// ```json
+/// "plugins": {
+///   "instances": [
+///     {
+///       "id": "ferrum-plugin-fs",
+///       "path": "plugins/ferrum-plugin-fs/target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
+///       "permissions": ["fs:read", "event:emit"]
+///     }
+///   ]
+/// }
+/// ```
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct PluginsConfig {
+    #[serde(default)]
+    pub instances: Vec<PluginInstanceConfig>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginInstanceConfig {
+    pub id: String,
+    pub path: String,
+    #[serde(default)]
+    pub permissions: Vec<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FerrumConfig {
     pub app: AppConfig,
@@ -91,6 +123,13 @@ pub struct FerrumConfig {
     /// is performed; JS-initiated flows still work.
     #[serde(default)]
     pub updater: Option<ferrum_updater::UpdaterConfig>,
+    /// P-21: hard-isolated WASM plugin instances. Default empty
+    /// (`#[serde(default)]`) so existing config files without a
+    /// `plugins` block keep deserialising unchanged. An empty
+    /// `instances` list is a no-op at boot — the broker is never
+    /// spawned.
+    #[serde(default)]
+    pub plugins: PluginsConfig,
     #[serde(skip)]
     pub loaded_from_disk: bool,
 }
@@ -177,6 +216,7 @@ impl Default for FerrumConfig {
             deep_links: None,
             bundle_id: None,
             updater: None,
+            plugins: PluginsConfig::default(),
             loaded_from_disk: false,
         }
     }
@@ -247,6 +287,43 @@ mod tests {
         assert!(config.window.resizable);
         assert!(config.window.visible);
         assert!(!config.loaded_from_disk);
+    }
+
+    /// P-21: the repo's root `ferrum.config.json` declares one
+    /// `plugins.instances` entry (id `"ferrum-plugin-fs"`). This
+    /// test asserts the new `PluginsConfig` field on `FerrumConfig`
+    /// actually picks that block up — pre-fix, serde silently dropped
+    /// the entire `plugins` object and `instances` was always empty.
+    #[test]
+    fn test_repo_config_plugins_block_parses() {
+        let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("..")
+            .join("ferrum.config.json");
+        let bytes = std::fs::read(&path).unwrap_or_else(|e| {
+            panic!(
+                "could not read repo-root ferrum.config.json at {}: {e}",
+                path.display()
+            )
+        });
+        let cfg: FerrumConfig = serde_json::from_slice(&bytes)
+            .expect("repo ferrum.config.json must parse with PluginsConfig");
+        assert!(
+            !cfg.plugins.instances.is_empty(),
+            "expected at least one plugins.instances entry in repo config"
+        );
+        assert_eq!(cfg.plugins.instances[0].id, "ferrum-plugin-fs");
+        assert!(
+            !cfg.plugins.instances[0].path.is_empty(),
+            "plugin instance must declare a wasm path"
+        );
+        assert!(
+            cfg.plugins.instances[0]
+                .permissions
+                .iter()
+                .any(|p| p == "fs:read"),
+            "fixture plugin should declare fs:read permission"
+        );
     }
 
     #[test]
