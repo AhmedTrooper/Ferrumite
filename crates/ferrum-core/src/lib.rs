@@ -71,6 +71,12 @@ pub struct FerrumEngineCore {
     /// filesystem events into `ferrum-fs-change` JS CustomEvents.
     /// See [`crate::fs_watcher`] for details.
     fs_watchers: Arc<fs_watcher::FsWatcherRegistry>,
+    /// Rollback registry handle, populated by `App::run` once the
+    /// `<app_dir>/.rollbacks/state.json` file is open. `None` before
+    /// that (and in test bootstraps that don't go through `App::run`).
+    /// Wrapped in a `parking_lot::Mutex` and shared with the
+    /// `app:mark-boot-good` invoke handler. P-20.
+    rollback_registry: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
 }
 
 impl FerrumEngineCore {
@@ -101,6 +107,8 @@ impl FerrumEngineCore {
         let updater_for_handlers = Arc::clone(&updater);
         let updater_config_for_handlers = config.updater.clone();
         let fs_watchers = fs_watcher::FsWatcherRegistry::new();
+        let rollback_slot: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>> =
+            Arc::new(parking_lot::Mutex::new(None));
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
@@ -150,6 +158,11 @@ impl FerrumEngineCore {
         // Register `splashscreen:close` invoke command (P-16).
         register_splashscreen_commands(&router);
 
+        // Register `app:mark-boot-good` invoke command (P-20). The
+        // rollback-registry slot starts empty; `App::run` populates
+        // it after `RollbackRegistry::open(...)` succeeds.
+        register_app_lifecycle_commands(&router, Arc::clone(&rollback_slot));
+
         // Register `tray:init` / `tray:set-tooltip` invoke commands
         // (P-06). The actual `TrayIcon` lives in the App process; we
         // bridge by sending `WindowCommand` packets.
@@ -175,6 +188,7 @@ impl FerrumEngineCore {
             single_instance: None,
             updater,
             fs_watchers,
+            rollback_registry: Arc::clone(&rollback_slot),
         })
     }
 
@@ -239,6 +253,38 @@ impl FerrumEngineCore {
             single_instance: None,
             updater,
             fs_watchers,
+            rollback_registry: Arc::new(parking_lot::Mutex::new(None)),
+        }
+    }
+
+    /// Install the rollback registry handle after `App::run` has
+    /// opened it. P-20.
+    pub fn set_rollback_registry(&self, registry: Arc<ferrum_updater::RollbackRegistry>) {
+        *self.rollback_registry.lock() = Some(registry);
+    }
+
+    /// Snapshot of the rollback registry (if installed). Returns
+    /// `None` before `App::run` has run, or in test bootstraps.
+    pub fn rollback_registry(&self) -> Option<Arc<ferrum_updater::RollbackRegistry>> {
+        self.rollback_registry.lock().clone()
+    }
+
+    /// Shared handle to the rollback-registry slot. Used by
+    /// `register_app_lifecycle_commands` to wire the
+    /// `app:mark-boot-good` invoke handler without forcing `App::run`
+    /// to hold an `Arc<FerrumEngineCore>`. P-20.
+    pub fn rollback_registry_slot(
+        &self,
+    ) -> Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>> {
+        Arc::clone(&self.rollback_registry)
+    }
+
+    /// Mark the current build as "boot is good". Idempotent. No-op
+    /// when the rollback registry hasn't been installed (test
+    /// bootstraps). P-20.
+    pub fn mark_boot_good(&self) {
+        if let Some(reg) = self.rollback_registry() {
+            reg.mark_good();
         }
     }
 
@@ -2492,6 +2538,35 @@ fn register_splashscreen_commands(router: &Arc<FerrumIpcRouter>) {
             });
 
             Ok(serde_json::json!({ "ok": true }))
+        },
+    );
+}
+
+/// Register the `app:mark-boot-good` invoke command (P-20).
+///
+/// JS apps call `window.ferrum.invoke('app:mark-boot-good')` once
+/// their first frame has rendered stably to tell the rollback
+/// registry "this build is healthy, don't auto-revert me". Idempotent
+/// — calling it twice is safe and only updates the registry file
+/// once. The Rust-side equivalent is `FerrumEngineCore::mark_boot_good`,
+/// which the App process calls from its `DelegateAction::RevealWindow`
+/// path as a fallback.
+fn register_app_lifecycle_commands(
+    router: &Arc<FerrumIpcRouter>,
+    rollback_slot: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
+) {
+    router.register_command(
+        "app:mark-boot-good".to_string(),
+        move |_args: serde_json::Value| {
+            if let Some(reg) = rollback_slot.lock().clone() {
+                reg.mark_good();
+                Ok(serde_json::json!({ "ok": true, "marked": true }))
+            } else {
+                Ok(serde_json::json!({
+                    "ok": false,
+                    "err": "rollback registry not installed (no updater config)"
+                }))
+            }
         },
     );
 }

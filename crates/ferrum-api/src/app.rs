@@ -786,21 +786,31 @@ impl App {
             // (1) Rollback registry: registers the current build as
             // "booted, awaiting `mark_good()`". The 30-second window
             // gives the WebView time to call
-            // `window.ferrum.app.markBootGood()` (or we mark it
-            // implicitly after a stable first frame).
+            // `window.ferrum.invoke('app:mark-boot-good')` (or we mark
+            // it implicitly after a stable first frame).
+            //
+            // P-20: install the registry handle on the engine so the
+            // `app:mark-boot-good` invoke command and the Rust-side
+            // `core.mark_boot_good()` both target the same registry.
             let app_dir = self.core.updater().app_dir();
-            match ferrum_updater::RollbackRegistry::open(&app_dir, &self.core.config().app.version) {
-                (ferrum_updater::RollbackOpen::Fresh, registry) => {
-                    let _ = registry;
-                    eprintln!("[Main] rollback registry opened (fresh)");
+            let version = self.core.config().app.version.clone();
+            let (open_outcome, registry) =
+                ferrum_updater::RollbackRegistry::open(&app_dir, &version);
+            self.core.set_rollback_registry(std::sync::Arc::new(registry));
+            match open_outcome {
+                ferrum_updater::RollbackOpen::Fresh => {
+                    eprintln!("[Main] rollback registry opened (fresh; awaiting mark_good)");
                 }
-                (ferrum_updater::RollbackOpen::Needed { .. }, _registry) => {
-                    eprintln!("[Main] rollback registry flagged `Needed` — last build was bad; reverting");
+                ferrum_updater::RollbackOpen::Needed { failed_build } => {
+                    eprintln!(
+                        "[Main] rollback registry flagged `Needed` — build '{}' was bad; reverting",
+                        failed_build
+                    );
                     if let Err(e) = ferrum_updater::rollback::perform_rollback_blocking(&app_dir) {
                         eprintln!("[Main] rollback failed: {e}");
                     }
                 }
-                (ferrum_updater::RollbackOpen::Error(msg), _) => {
+                ferrum_updater::RollbackOpen::Error(msg) => {
                     eprintln!("[Main] rollback registry reported an error: {msg}; ignoring");
                 }
             }
