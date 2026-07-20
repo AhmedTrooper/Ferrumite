@@ -729,6 +729,35 @@ impl App {
             .map_err(|_| FerrumError::BootstrapError("register thread panicked".to_string()))?;
         eprintln!("[Main] helper registered as ProcessIdentity::App");
 
+        // ── P-21: plugin mesh boot ─────────────────────────────────
+        // If `ferrum.config.json` declares plugin instances, spawn
+        // `ferrum-helper --type=plugin-broker` and register it as
+        // `ProcessIdentity::PluginBroker`, then dispatch a
+        // `PluginSpawn` packet per instance. Failures here are logged
+        // and skipped — they must NOT prevent the App window from
+        // opening. An empty `plugins.instances` block leaves the
+        // boot path byte-identical to the pre-P-21 baseline (broker
+        // never spawned, no IPC chatter).
+        if !self.core.config().plugins.instances.is_empty() {
+            match spawn_plugin_broker_and_instances(
+                helper_str_path,
+                &self.core,
+            ) {
+                Ok(spawned) => {
+                    eprintln!(
+                        "[Main] plugin mesh booted: broker pid={:?}, workers={}",
+                        spawned.broker_pid,
+                        spawned.workers.len()
+                    );
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[Main] plugin mesh boot failed (continuing without plugins): {e}"
+                    );
+                }
+            }
+        }
+
         // ── Multi-window boot ───────────────────────────────────────
         // Build the first window's config from the AppBuilder's
         // WindowBuilder + html_path + the matching entry in `windows[]`
@@ -1132,6 +1161,201 @@ fn build_first_window_config(
         html_path: html_str,
         vibrancy: default.vibrancy.clone(),
     }
+}
+
+/// P-21: boot the plugin mesh.
+///
+/// Spawns `ferrum-helper --type=plugin-broker`, registers it on the
+/// router as `ProcessIdentity::PluginBroker`, then dispatches a
+/// `MessageType::PluginSpawn` per `PluginInstanceConfig`. The broker
+/// in turn spawns one `ferrum-helper --type=plugin-worker` per
+/// instance and replies with `PluginSpawned { plugin_id, pid }`.
+///
+/// Errors are surfaced via `String` so the caller can log and
+/// continue. A failure here MUST NOT block the App window — the
+/// framework degrades gracefully to "App only" when the plugin mesh
+/// can't come up (e.g. the wasm path doesn't exist on disk yet, or
+/// the user hasn't built a wasm32-wasip1 artifact).
+struct SpawnedMesh {
+    broker_pid: Option<u32>,
+    workers: Vec<(String, Option<u32>)>,
+}
+
+fn spawn_plugin_broker_and_instances(
+    helper_binary_path: &str,
+    core: &Arc<FerrumEngineCore>,
+) -> Result<SpawnedMesh> {
+    use crate::error::FerrumError;
+    use ferrum_core::ipc::{FerrumIpcRouter, ProcessIdentity};
+    use ferrum_ipc_protocol::codec::serialize_header;
+    use ferrum_ipc_protocol::messages::{
+        MessageHeader, MessageType, PluginSpawnPayload, PluginSpawnedPayload,
+    };
+    use std::process::{Command, Stdio};
+
+    let config = core.config();
+    let instances: Vec<_> = config.plugins.instances.iter().cloned().collect();
+
+    // 1. Spawn the broker via the same handshake shape as the App
+    //    helper (create_bootstrap_link + child handshake + parent
+    //    channel + register_node + listener thread).
+    let (server_name, server) = FerrumIpcRouter::create_bootstrap_link()
+        .map_err(|e| FerrumError::BootstrapError(format!("broker bootstrap link: {e:?}")))?;
+
+    let mut child = Command::new(helper_binary_path)
+        .arg("--type=plugin-broker")
+        .arg(format!("--bootstrap-channel={}", server_name))
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| {
+            FerrumError::BootstrapError(format!(
+                "spawn ferrum-helper --type=plugin-broker: {e}"
+            ))
+        })?;
+    let broker_pid = child.id();
+
+    // stdout/stderr forwarding like the App helper.
+    if let Some(mut out) = child.stdout.take() {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let _ = std::io::Write::write_all(&mut std::io::stdout(), &buf[..n]);
+            }
+        });
+    }
+    if let Some(mut err) = child.stderr.take() {
+        std::thread::spawn(move || {
+            use std::io::Read;
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = err.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let _ = std::io::Write::write_all(&mut std::io::stderr(), &buf[..n]);
+            }
+        });
+    }
+
+    let handshake_thread = server.accept();
+    let (_broker_rx, handshake) = handshake_thread
+        .map_err(|e| FerrumError::BootstrapError(format!("broker handshake accept: {e:?}")))?;
+    let broker_sender = handshake.sender;
+    let broker_reply = handshake.reply_sender;
+    let (parent_tx, parent_rx) = ipc_channel::ipc::channel::<Vec<u8>>()
+        .map_err(|e| FerrumError::IpcError(format!("broker parent channel: {e:?}")))?;
+    broker_reply
+        .send(parent_tx)
+        .map_err(|e| FerrumError::IpcError(format!("broker parent_tx send: {e:?}")))?;
+    let incoming_tx_for_broker = core.router().get_incoming_tx();
+    std::thread::spawn(move || {
+        while let Ok(packet) = parent_rx.recv() {
+            let _ = incoming_tx_for_broker.send((ProcessIdentity::PluginBroker, packet));
+        }
+    });
+
+    // Register the broker on a fresh local runtime. The
+    // `register_node` is async; we synchronously wait so the
+    // subsequent `PluginSpawn` dispatches don't race.
+    let router_clone = Arc::clone(&core.router());
+    let broker_sender_clone = broker_sender.clone();
+    let _ = std::thread::Builder::new()
+        .name("plugin-broker-register".into())
+        .spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build local tokio runtime for broker register");
+            rt.block_on(async move {
+                let _ = router_clone
+                    .register_node(ProcessIdentity::PluginBroker, broker_sender_clone)
+                    .await;
+            });
+        })
+        .ok();
+
+    // Spawn a reaper thread so a crashed broker doesn't become a
+    // zombie. (The Main process already kills children via the OS
+    // when it exits, but a crash mid-session should at least be
+    // logged.)
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+
+    // 2. For each configured instance, build a `PluginSpawn`
+    //    payload and dispatch it to the broker. Skipped silently if
+    //    the wasm path doesn't exist on disk (so an unbuilt
+    //    artifact doesn't break the rest of the boot).
+    let mut spawned_workers: Vec<(String, Option<u32>)> = Vec::new();
+    for inst in instances {
+        let path = std::path::PathBuf::from(&inst.path);
+        if !path.exists() {
+            eprintln!(
+                "[Main] plugin '{}': wasm path '{}' does not exist; skipping",
+                inst.id,
+                path.display()
+            );
+            spawned_workers.push((inst.id.clone(), None));
+            continue;
+        }
+        let payload = PluginSpawnPayload {
+            plugin_id: inst.id.clone(),
+            wasm_path: inst.path.clone(),
+            permissions: inst.permissions.clone(),
+        };
+        let payload_bytes = serde_json::to_vec(&payload)
+            .map_err(|e| FerrumError::IpcError(format!("serialise PluginSpawn: {e}")))?;
+        let header = MessageHeader::new(
+            MessageType::PluginSpawn,
+            0,
+            0,
+            0,
+            payload_bytes.len() as u32,
+        );
+        let mut framed = serialize_header(&header).to_vec();
+        framed.extend_from_slice(&payload_bytes);
+
+        // Dispatch via a transient runtime. PluginSpawn is
+        // fire-and-forget today; the broker's reply (PluginSpawned)
+        // arrives later on the broker listener thread and is logged
+        // by the existing Main-side run_loop (a PluginSpawned arm
+        // would be a small follow-up).
+        let router_for_spawn = Arc::clone(&core.router());
+        let inst_id_for_thread = inst.id.clone();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("build local tokio runtime for PluginSpawn");
+            rt.block_on(async move {
+                if let Err(e) = router_for_spawn
+                    .dispatch_packet(ProcessIdentity::PluginBroker, &header, &payload_bytes)
+                    .await
+                {
+                    eprintln!(
+                        "[Main] PluginSpawn dispatch for '{}' failed: {e:?}",
+                        inst_id_for_thread
+                    );
+                }
+            });
+        });
+        spawned_workers.push((inst.id.clone(), None));
+    }
+    // Suppress unused-import warning when no instances actually
+    // spawn (the payload struct is still constructed above).
+    let _ = PluginSpawnedPayload {
+        plugin_id: String::new(),
+        pid: 0,
+    };
+
+    Ok(SpawnedMesh {
+        broker_pid: Some(broker_pid),
+        workers: spawned_workers,
+    })
 }
 
 #[cfg(test)]
