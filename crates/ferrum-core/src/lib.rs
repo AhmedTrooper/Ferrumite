@@ -380,19 +380,112 @@ impl FerrumEngineCore {
                                                 &response_header,
                                                 &response_payload,
                                             ).await;
+                                        } else if req.name == "plugin.invoke" {
+                                            // P-21: route to a plugin
+                                            // worker. The JS-side contract is
+                                            // `await window.ferrum.invoke(
+                                            //   "plugin.invoke",
+                                            //   { plugin_id, command, args }
+                                            // )`. We build a bincode
+                                            // `PluginWorkerExecPayload` (the
+                                            // high-frequency inner-mesh codec)
+                                            // and dispatch a `PluginWorkerExec`
+                                            // packet to the broker with the
+                                            // original `sequence_id` so the
+                                            // eventual `PluginResponse` from
+                                            // the worker correlates with the
+                                            // JS Promise on the App side.
+                                            let plugin_id = req.args.get("plugin_id")
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| s.to_string());
+                                            let command = req.args.get("command")
+                                                .and_then(|v| v.as_str())
+                                                .map(|s| s.to_string());
+                                            let inner_args = req.args.get("args").cloned()
+                                                .unwrap_or(serde_json::Value::Null);
+                                            let inner_payload = match serde_json::to_vec(&inner_args) {
+                                                Ok(b) => b,
+                                                Err(_) => Vec::new(),
+                                            };
+                                            match (plugin_id, command) {
+                                                (Some(plugin_id), Some(command)) => {
+                                                    let exec = ferrum_ipc_protocol::messages::PluginWorkerExecPayload {
+                                                        plugin_id,
+                                                        command,
+                                                        payload: inner_payload,
+                                                        request_id: header.sequence_id as u64,
+                                                    };
+                                                    let exec_bytes = match bincode::serialize(&exec) {
+                                                        Ok(b) => b,
+                                                        Err(e) => {
+                                                            eprintln!("[Main] plugin.invoke: bincode serialise failed: {e}");
+                                                            continue;
+                                                        }
+                                                    };
+                                                    let exec_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                        ferrum_ipc_protocol::messages::MessageType::PluginWorkerExec,
+                                                        header.sequence_id,
+                                                        0, 0,
+                                                        exec_bytes.len() as u32,
+                                                    );
+                                                    if let Err(e) = router.dispatch_packet(
+                                                        ProcessIdentity::PluginBroker,
+                                                        &exec_header,
+                                                        &exec_bytes,
+                                                    ).await {
+                                                        eprintln!("[Main] plugin.invoke: broker dispatch failed: {e:?}");
+                                                    }
+                                                }
+                                                _ => {
+                                                    // Bad args shape; reply
+                                                    // with an immediate error
+                                                    // so the JS Promise
+                                                    // rejects instead of
+                                                    // hanging.
+                                                    let err_envelope = serde_json::json!({
+                                                        "err": "plugin.invoke requires {plugin_id, command, args}"
+                                                    });
+                                                    let err_bytes = serde_json::to_vec(&err_envelope)
+                                                        .unwrap_or_default();
+                                                    let err_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                        ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                        header.sequence_id,
+                                                        0, 0,
+                                                        err_bytes.len() as u32,
+                                                    );
+                                                    let _ = router.dispatch_packet(
+                                                        ProcessIdentity::App,
+                                                        &err_header,
+                                                        &err_bytes,
+                                                    ).await;
+                                                }
+                                            }
                                         } else {
-                                            println!("[Main Process] Command '{}' not found in Main, delegating to PluginBroker...", req.name);
-                                            let plugin_header = ferrum_ipc_protocol::messages::MessageHeader::new(
-                                                ferrum_ipc_protocol::messages::MessageType::PluginCommand,
+                                            // Unknown command and not a plugin
+                                            // invoke — respond with an error
+                                            // envelope so the JS Promise
+                                            // rejects (rather than hanging
+                                            // forever) instead of silently
+                                            // dropping the request.
+                                            println!(
+                                                "[Main Process] Command '{}' not found, no plugin delegation.",
+                                                req.name
+                                            );
+                                            let err_envelope = serde_json::json!({
+                                                "err": format!("unknown command: {}", req.name)
+                                            });
+                                            let err_bytes = serde_json::to_vec(&err_envelope)
+                                                .unwrap_or_default();
+                                            let err_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::CommandResponse,
                                                 header.sequence_id,
                                                 0, 0,
-                                                payload.len() as u32
+                                                err_bytes.len() as u32,
                                             );
-
                                             let _ = router.dispatch_packet(
-                                                ProcessIdentity::PluginBroker,
-                                                &plugin_header,
-                                                payload
+                                                ProcessIdentity::App,
+                                                &err_header,
+                                                &err_bytes,
                                             ).await;
                                         }
                                     }
@@ -493,6 +586,73 @@ impl FerrumEngineCore {
                                             &framed,
                                         )
                                         .await;
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::PluginResponse => {
+                                    // P-21: the broker has forwarded a
+                                    // worker's `PluginWorkerResult`
+                                    // payload up as a JSON
+                                    // `PluginResponsePayload`. Decode
+                                    // it, then ship a
+                                    // `CommandResponse` envelope
+                                    // (`{ok|err}` JSON, matching the
+                                    // Main's local-handler shape) back
+                                    // to the App so its
+                                    // `dispatch_packet_to_webview`
+                                    // resolver can resolve the JS
+                                    // Promise that triggered the
+                                    // invoke.
+                                    //
+                                    // The broker carries the
+                                    // `request_id` (= the original JS
+                                    // App-side sequence_id). We shove
+                                    // it back into the `sequence_id`
+                                    // field of the `CommandResponse`
+                                    // header so the App's
+                                    // `pending.remove(seq)` lookup
+                                    // finds the right js_id.
+                                    match serde_json::from_slice::<ferrum_ipc_protocol::messages::PluginResponsePayload>(payload) {
+                                        Ok(resp) => {
+                                            // The worker sends raw
+                                            // bytes (today these are
+                                            // just whatever the
+                                            // `__ferrum_abi_invoke`
+                                            // host call returned). We
+                                            // wrap them as `{ok}` if
+                                            // they parse as JSON,
+                                            // otherwise we pass them
+                                            // through as a string
+                                            // inside `{ok}`.
+                                            let envelope = match serde_json::from_slice::<serde_json::Value>(&resp.payload) {
+                                                Ok(v) => serde_json::json!({ "ok": v }),
+                                                Err(_) => {
+                                                    let s = String::from_utf8_lossy(&resp.payload).to_string();
+                                                    serde_json::json!({ "ok": s })
+                                                }
+                                            };
+                                            let envelope_bytes = serde_json::to_vec(&envelope)
+                                                .unwrap_or_else(|_| b"{\"err\":\"PluginResponse serialise failed\"}".to_vec());
+                                            let reply_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                resp.request_id as u32,
+                                                0, 0,
+                                                envelope_bytes.len() as u32,
+                                            );
+                                            if let Err(e) = router.dispatch_packet(
+                                                ProcessIdentity::App,
+                                                &reply_header,
+                                                &envelope_bytes,
+                                            ).await {
+                                                eprintln!(
+                                                    "[Main] PluginResponse → CommandResponse dispatch failed: {e:?}"
+                                                );
+                                            }
+                                        }
+                                        Err(e) => {
+                                            eprintln!(
+                                                "[Main] PluginResponse: bad JSON payload: {e}"
+                                            );
+                                        }
+                                    }
                                 }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
