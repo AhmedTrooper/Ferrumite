@@ -646,6 +646,7 @@ impl AppProcess {
                             &entry.webview,
                             MessageType::EmitEvent,
                             &frame,
+                            header.sequence_id,
                         );
                     }
                 }
@@ -653,7 +654,22 @@ impl AppProcess {
             _ => {
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {
-                        dispatch_packet_to_webview(&entry.webview, header.msg_type, payload);
+                        // P-21: CommandResponse carries the JS Promise
+                        // resolution envelope. Resolve the matching
+                        // callback before falling through to the generic
+                        // fan-out (which would have done nothing useful
+                        // anyway since the envelope isn't a
+                        // CustomEvent-shaped payload).
+                        if header.msg_type == MessageType::CommandResponse {
+                            resolve_command_response(
+                                &entry.webview,
+                                payload,
+                                header.sequence_id,
+                                &self.shared,
+                            );
+                        } else {
+                            dispatch_packet_to_webview(&entry.webview, header.msg_type, payload, header.sequence_id);
+                        }
                     }
                 }
             }
@@ -1463,8 +1479,20 @@ fn config_change_detail(p: &ConfigChangedPayload) -> serde_json::Value {
 
 /// Forward a Main → helper packet directly to a WebView for evaluation.
 /// Used by `AppProcess::handle_ipc_packet` for non-window-management
-/// messages (EmitEvent, CommandResponse).
-fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload: &[u8]) {
+/// messages (EmitEvent, ProcessEvent, ConfigChanged, NotificationEvent,
+/// ShmSegmentHandle, ProcessStreamChunk, DeepLinkEvent,
+/// SecondaryInstance, UpdateAvailable, UpdateProgress, UpdateApplied,
+/// UpdateRolledBack).
+///
+/// `sequence_id` is unused here — `CommandResponse` is resolved via
+/// `resolve_command_response` at the call site before this function
+/// is invoked. Kept in the signature for source-level symmetry.
+fn dispatch_packet_to_webview(
+    webview: &WebView,
+    msg_type: MessageType,
+    payload: &[u8],
+    _sequence_id: u32,
+) {
     match msg_type {
         MessageType::EmitEvent => {
             if payload.len() >= 4 {
@@ -1529,14 +1557,13 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             let _ = webview.evaluate_javascript(&script, |_| ());
         }
         MessageType::CommandResponse => {
-            // Resolve is handled by WindowDelegate via the pending
-            // callback map; nothing to do here.
+            // P-21: handled by `resolve_command_response` at the call
+            // site (before this function is invoked) because it needs
+            // `header.sequence_id` and a `SharedDelegateState`
+            // handle. Falling through to here would be a bug — the
+            // call site filters out CommandResponse packets.
         }
         MessageType::ProcessEvent => {
-            // Forward Main's process-registry event to JS as a
-            // `ferrum-process-event` CustomEvent. The `kind` and `id`
-            // travel inside the JSON payload; the JS shim's
-            // onSpawned/onExited/... helpers dispatch by kind.
             if let Ok(p) = serde_json::from_slice::<ProcessEventPayload>(payload) {
                 let detail = serde_json::json!({
                     "kind": p.kind,
@@ -1554,10 +1581,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::ConfigChanged => {
-            // Forward Main's config-store change to JS as a
-            // `ferrum-config-changed` CustomEvent. The JS shim's
-            // `window.ferrum.config.onChange` helper dispatches by scope +
-            // path.
             if let Ok(p) = serde_json::from_slice::<ConfigChangedPayload>(payload) {
                 let detail = config_change_detail(&p);
                 let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
@@ -1570,10 +1593,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::NotificationEvent => {
-            // Forward Main's notification event to JS as a
-            // `ferrum-notification-event` CustomEvent. The JS shim's
-            // `window.ferrum.os.notification.onEvent` helper dispatches by
-            // kind.
             if let Ok(p) = serde_json::from_slice::<NotificationEventPayload>(payload) {
                 let detail = serde_json::json!({
                     "kind": match p.kind {
@@ -1595,11 +1614,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::ShmSegmentHandle => {
-            // SHM is request/response, not push — the awaiting invoke()
-            // promise resolves via the CommandResponse channel directly.
-            // We still update a window-scoped "last handle" hint so JS
-            // tooling (devtools, debug overlays) can introspect the
-            // most recent share without re-invoking.
             if let Ok(p) = serde_json::from_slice::<ferrum_ipc_protocol::messages::ShmSegmentMeta>(payload) {
                 let body = serde_json::to_string(&serde_json::json!({
                     "id": p.id,
@@ -1616,11 +1630,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::ProcessStreamChunk => {
-            // Forward raw stdout/stderr chunks from a tracked process as
-            // a `ferrum-process-stream-chunk` CustomEvent. The JS shim
-            // decodes the base64 payload into a Uint8Array and fans out
-            // to listeners registered via
-            // `window.ferrum.process.onStdoutChunk/onStderrChunk`.
             if let Ok(p) = serde_json::from_slice::<ferrum_ipc_protocol::messages::ProcessStreamChunkWire>(payload) {
                 let channel_str = match p.channel {
                     ferrum_ipc_protocol::messages::StreamChannel::Stdout => "stdout",
@@ -1643,9 +1652,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::DeepLinkEvent => {
-            // Forward the deep-link event from Main as a
-            // `ferrum-deeplink` CustomEvent so every WebView can
-            // listen via `window.ferrum.app.onDeepLink`.
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::DeepLinkEventPayload,
             >(payload) {
@@ -1675,8 +1681,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::SecondaryInstance => {
-            // Forward the secondary-instance event from Main as a
-            // `ferrum-secondary-instance` CustomEvent.
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::SecondaryInstancePayload,
             >(payload) {
@@ -1695,9 +1699,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::UpdateAvailable => {
-            // Forward the manifest from Main as a `ferrum-update-available`
-            // CustomEvent. JS subscribes via
-            // `window.ferrum.updater.onAvailable`.
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateAvailablePayload,
             >(payload) {
@@ -1715,9 +1716,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::UpdateProgress => {
-            // Streaming progress from Main → App. Dispatched as
-            // `ferrum-update-progress` so `window.ferrum.updater.onProgress`
-            // can drive a per-chunk UI.
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateProgressPayload,
             >(payload) {
@@ -1726,7 +1724,6 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
                     "percent": p.percent,
                     "downloaded": p.downloaded,
                     "total": p.total,
-                    "note": p.note,
                 });
                 let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
                 let script = format!(
@@ -1738,19 +1735,12 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::UpdateApplied => {
-            // Main acknowledges the swap. JS treats this as "you can
-            // prompt the user to relaunch".
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateAppliedPayload,
             >(payload) {
                 let detail = serde_json::json!({
-                    "version": p.new_version,
-                    "channel": "",
-                    "strategy": match p.strategy {
-                        ferrum_ipc_protocol::messages::UpdateStrategyWire::OnLaunch => "on-launch",
-                        ferrum_ipc_protocol::messages::UpdateStrategyWire::OnQuit => "on-quit",
-                        ferrum_ipc_protocol::messages::UpdateStrategyWire::Manual => "manual",
-                    },
+                    "newVersion": p.new_version,
+                    "strategy": p.strategy,
                 });
                 let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
                 let script = format!(
@@ -1762,14 +1752,12 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
             }
         }
         MessageType::UpdateRolledBack => {
-            // Main tells us the prior build was reinstated. JS can
-            // surface a non-blocking banner.
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateRolledBackPayload,
             >(payload) {
                 let detail = serde_json::json!({
-                    "previousVersion": p.restored_build,
                     "failedBuild": p.failed_build,
+                    "restoredBuild": p.restored_build,
                     "reason": p.reason,
                 });
                 let body = serde_json::to_string(&detail).unwrap_or_else(|_| "null".into());
@@ -1784,6 +1772,64 @@ fn dispatch_packet_to_webview(webview: &WebView, msg_type: MessageType, payload:
         _ => {}
     }
 }
+
+/// P-21: resolve the JS Promise that initiated the invoke whose reply
+/// just arrived. The body is a JSON envelope `{ok|err}` (the same
+/// shape Main emits for local-handler CommandResponse packets).
+///
+/// `sequence_id` is the App-allocated seq from
+/// `SharedDelegateState::alloc_seq` — it was shipped to Main in the
+/// original `InvokeCommand` header. Main's broker→worker round-trip
+/// forwards it through the inner mesh and back as a
+/// `PluginResponse`, where Main translates it back into a
+/// `CommandResponse` whose `header.sequence_id` matches the
+/// original. We look that seq up in `pending`, pop the JS-side
+/// callback id, and synthesise an `evaluate_script` snippet that
+/// resolves/rejects the Promise.
+///
+/// If the seq is unknown (e.g. a stale reply arriving after the JS
+/// side has already given up) we silently drop — there is no
+/// listener to surface it to anyway.
+fn resolve_command_response(
+    webview: &WebView,
+    payload: &[u8],
+    sequence_id: u32,
+    shared: &SharedDelegateState,
+) {
+    let envelope: serde_json::Value = match serde_json::from_slice(payload) {
+        Ok(v) => v,
+        Err(_) => serde_json::Value::Null,
+    };
+    let js_id = match shared.take_pending(sequence_id) {
+        Some(id) => id,
+        None => {
+            // Stale / unknown seq. Don't try to resolve a
+            // nonexistent callback.
+            return;
+        }
+    };
+    let snippet = match envelope.get("err") {
+        Some(err) => {
+            let err_lit = serde_json::to_string(err).unwrap_or_else(|_| "\"plugin error\"".into());
+            format!(
+                "if(window.__ferrum_callbacks['{js_id}']){{window.__ferrum_callbacks['{js_id}'].reject({err});delete window.__ferrum_callbacks['{js_id}'];}}",
+                js_id = js_id,
+                err = err_lit,
+            )
+        }
+        None => {
+            let ok_lit = serde_json::to_string(envelope.get("ok").unwrap_or(&serde_json::Value::Null))
+                .unwrap_or_else(|_| "null".into());
+            format!(
+                "if(window.__ferrum_callbacks['{js_id}']){{window.__ferrum_callbacks['{js_id}'].resolve({ok});delete window.__ferrum_callbacks['{js_id}'];}}",
+                js_id = js_id,
+                ok = ok_lit,
+            )
+        }
+    };
+    let _ = webview.evaluate_javascript(&snippet, |_| ());
+}
+
 
 /// Per-window WebView delegate. Each window has one of these; they all
 /// share a single `Rc<SharedDelegateState>` for IPC and sequence IDs.
