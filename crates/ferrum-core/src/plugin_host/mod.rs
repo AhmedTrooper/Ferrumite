@@ -333,6 +333,7 @@ fn handle_plugin_spawn(
     });
 
     let _ = PluginWorkerResultPayload {
+        plugin_id: String::new(),
         request_id: 0,
         success: true,
         payload: Vec::new(),

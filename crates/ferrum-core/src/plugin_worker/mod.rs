@@ -183,6 +183,9 @@ pub fn run_plugin_worker(
                     invoke_export(&mut store, &instance, &exec.command, &exec.payload);
 
                 let result = PluginWorkerResultPayload {
+                    // P-21: echo the plugin_id back so the broker
+                    // can route the result without re-deriving it.
+                    plugin_id: plugin_id.to_string(),
                     request_id: exec.request_id,
                     success,
                     payload: result_payload,

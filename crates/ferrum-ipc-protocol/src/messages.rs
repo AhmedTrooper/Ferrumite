@@ -362,6 +362,13 @@ pub struct PluginWorkerReadyPayload {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PluginWorkerExecPayload {
+    /// P-21: the string plugin_id the Main producer received from the
+    /// `plugin.invoke` JS call. The broker keys its worker registry on
+    /// this exact string (it was the value used when `PluginSpawn`
+    /// registered the worker), so the worker side does not need to
+    /// inspect this field — it is purely a routing hint from Main to
+    /// broker to worker.
+    pub plugin_id: String,
     pub command: String,
     pub payload: Vec<u8>,
     pub request_id: u64,
@@ -369,6 +376,10 @@ pub struct PluginWorkerExecPayload {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PluginWorkerResultPayload {
+    /// P-21: same routing hint echoed back so the broker can
+    /// attribute the result to the right plugin without inspecting
+    /// `request_id`. Worker → broker → Main propagation.
+    pub plugin_id: String,
     pub request_id: u64,
     pub success: bool,
     pub payload: Vec<u8>,
