@@ -1167,4 +1167,47 @@ mod tests {
         assert_eq!(config.label, "main");
         assert_eq!(config.title, "Ferrumite App");
     }
+
+    /// P-16 smoke test: the JS shim string injected into every WebView
+    /// exposes `window.ferrum.splashscreen.close(label)` and that
+    /// helper invokes the `splashscreen:close` Rust command with
+    /// `label` defaulting to `"splash"`. We assert on the literal shim
+    /// source so the test stays a pure string check — no runtime
+    /// window setup required. (The full end-to-end "splash → main →
+    /// splash.destroy" flow needs a real WebView and is covered by the
+    /// manual verification step in `problem_to_fix.md` P-16.)
+    #[test]
+    fn splashscreen_close_shim_is_present() {
+        // Pull the shim source straight out of ferrum-core so we
+        // don't duplicate the const in two places.
+        let shim = include_str!("../../ferrum-core/src/app_process.rs");
+        let start = shim.find("const INJECTED_SHIM:").expect("INJECTED_SHIM exists");
+        let body_start = shim[start..]
+            .find("r#\"")
+            .map(|o| start + o + 3)
+            .expect("raw-string opener");
+        let body_end = shim[body_start..]
+            .find("\"#;")
+            .map(|o| body_start + o)
+            .expect("raw-string closer");
+        let body = &shim[body_start..body_end];
+
+        assert!(
+            body.contains("splashscreen:"),
+            "INJECTED_SHIM should expose a splashscreen namespace"
+        );
+        assert!(
+            body.contains("close: function(label)")
+                || body.contains("close: function (label)"),
+            "splashscreen.close should accept an optional label argument"
+        );
+        assert!(
+            body.contains("'splashscreen:close'"),
+            "splashscreen.close should invoke the splashscreen:close Rust command"
+        );
+        assert!(
+            body.contains("label || 'splash'"),
+            "splashscreen.close should default the label to 'splash'"
+        );
+    }
 }

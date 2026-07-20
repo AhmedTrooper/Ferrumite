@@ -1793,6 +1793,20 @@ const INJECTED_SHIM: &str = r#"(function() {
                 };
             }
         },
+        // P-16: Splash screen namespace. App code declares a window
+        // labeled "splash" alongside "main" in ferrum.config.json;
+        // once the main window's first frame has fired, the app code
+        // calls `window.ferrum.splashscreen.close()` to tear down the
+        // splash window and free its WebRender memory. The Rust side
+        // forwards this to the App process's `WindowCommand::destroy`
+        // path which closes the native window.
+        splashscreen: {
+            close: function(label) {
+                return window.ferrum.invoke('splashscreen:close', {
+                    label: label || 'splash'
+                });
+            }
+        },
         process: {
             spawn: function(spec) {
                 return window.ferrum.invoke('process:spawn', spec || {});
