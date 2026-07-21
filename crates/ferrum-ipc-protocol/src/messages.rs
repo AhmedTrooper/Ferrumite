@@ -3,6 +3,8 @@
 use ipc_channel::ipc::IpcSender;
 use serde::{Deserialize, Serialize};
 
+fn default_true() -> bool { true }
+
 /// Window attributes shared across the IPC boundary so the helper process can
 /// create winit `Window`s with the exact size/title/decorations the user
 /// configured (and so JS-driven `window:create` can pass new configs over IPC).
@@ -19,7 +21,7 @@ pub struct WindowConfig {
     pub height: f64,
     #[serde(default)]
     pub resizable: bool,
-    #[serde(default)]
+    #[serde(default = "default_true")]
     pub visible: bool,
     #[serde(default)]
     pub decorations: bool,
@@ -255,9 +257,17 @@ pub enum MessageType {
     /// `target_label` and is delivered only to the WebView whose registry
     /// label matches. P-13.
     EmitEventTo = 60,
+    /// Main → App → JS: a native application menu item was selected.
+    /// Payload is [`MenuEventPayload`]. P-23.
+    MenuEvent = 61,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MenuEventPayload {
+    pub id: String,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TrayEventPayload {

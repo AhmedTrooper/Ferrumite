@@ -654,25 +654,27 @@ impl App {
         // the app's logs are visible in the same stream as Main's.
         if let Some(mut out) = child.stdout.take() {
             std::thread::spawn(move || {
-                use std::io::Read;
+                use std::io::{Read, Write};
                 let mut buf = [0u8; 4096];
                 while let Ok(n) = out.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
-                    let _ = std::io::Write::write_all(&mut std::io::stdout(), &buf[..n]);
+                    let _ = std::io::stdout().write_all(&buf[..n]);
+                    let _ = std::io::stdout().flush();
                 }
             });
         }
         if let Some(mut err) = child.stderr.take() {
             std::thread::spawn(move || {
-                use std::io::Read;
+                use std::io::{Read, Write};
                 let mut buf = [0u8; 4096];
                 while let Ok(n) = err.read(&mut buf) {
                     if n == 0 {
                         break;
                     }
-                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &buf[..n]);
+                    let _ = std::io::stderr().write_all(&buf[..n]);
+                    let _ = std::io::stderr().flush();
                 }
             });
         }

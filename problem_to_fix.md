@@ -1095,6 +1095,19 @@ git add . && git commit -m "feat: supervise and auto-restart framework helper pr
 
 ---
 
+### P-33 — Window remains hidden on launch due to missing config default and event loop waker
+
+- **Status**: ✅ Completed
+- **Severity**: 🔴 CRITICAL — apps boot but are invisible
+- **Root cause**: `WindowConfig` serialization lacked a custom `default_true` for the `visible` field, causing the `serde_json` fallback to parse as `false`. Additionally, the event loop lacked a `waker` trigger when First-Frame Auto-Reveal fired `RevealWindow`, causing the layout complete signal to hang until unrelated events triggered the winit loop.
+- **Approach**: Added `#[serde(default = "default_true")]` to `visible`. Plumbed `EventLoopProxy<AppEvent>` into `SharedDelegateState` to trigger `AppEvent::Wake` upon `DelegateAction::RevealWindow`.
+- **Commit**:
+```
+git add . && git commit -m 'fix: resolve window visibility defaulting and explicitly wake event loop for First-Frame Auto-Reveal'
+```
+
+---
+
 ## Competitive gap → problem map (quick reference)
 
 | Production need (vs Tauri 2 / Electron) | Problem |

@@ -43,6 +43,11 @@ parking_lot.workspace = true
 tray-icon = "0.19"
 notify = "8.0.0"
 window-vibrancy = "0.8.0"
+muda = "0.19.3"
 
 [dev-dependencies]
 wat = "1.253.0"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+glib = "0.22.8"
+gtk = "0.18.2"

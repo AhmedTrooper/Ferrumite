@@ -16,7 +16,6 @@ use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tokio::runtime::Builder as RuntimeBuilder;
 
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
@@ -195,16 +194,6 @@ pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
         .install_default()
         .map_err(|e| format!("Failed to install rustls crypto provider: {e:?}"))?;
 
-    let rt = RuntimeBuilder::new_multi_thread()
-        .enable_all()
-        .worker_threads(2)
-        .build()
-        .map_err(|e| format!("Failed to start tokio runtime: {e}"))?;
-    rt.block_on(run_app_async(bootstrap_token))?;
-    Ok(())
-}
-
-async fn run_app_async(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
     let broker_sender: IpcSender<HandshakeMessage> =
         IpcSender::connect(bootstrap_token.to_string())?;
     let (my_sender, my_receiver) = ipc::channel()?;
@@ -215,21 +204,33 @@ async fn run_app_async(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
     })?;
     let main_sender: IpcSender<Vec<u8>> = reply_rx.recv()?;
     println!("[App] Handshake complete, entering winit EventLoop.");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
 
-    let incoming = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
-    let incoming_for_thread = incoming.clone();
-    std::thread::spawn(move || {
-        while let Ok(packet) = my_receiver.recv() {
-            incoming_for_thread.lock().unwrap().push(packet);
-        }
-    });
 
+    println!("[App] Building winit EventLoop...");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
     let event_loop = EventLoop::<AppEvent>::with_user_event()
         .build()
         .map_err(|e| format!("EventLoop: {e}"))?;
+    println!("[App] winit EventLoop built successfully.");
+    let _ = std::io::Write::flush(&mut std::io::stdout());
     let proxy = event_loop.create_proxy();
 
-    let shared = Rc::new(SharedDelegateState::new(main_sender));
+    let incoming = Arc::new(Mutex::new(Vec::<Vec<u8>>::new()));
+    let incoming_for_thread = incoming.clone();
+    let proxy_for_thread = proxy.clone();
+    std::thread::spawn(move || {
+        println!("[App] my_receiver thread spawned");
+        while let Ok(packet) = my_receiver.recv() {
+            println!("[App] my_receiver thread received packet of len {}", packet.len());
+            incoming_for_thread.lock().unwrap().push(packet);
+            let res = proxy_for_thread.send_event(AppEvent::Wake);
+            println!("[App] send_event(Wake) result: {:?}", res);
+        }
+        println!("[App] my_receiver thread exited!");
+    });
+
+    let shared = Rc::new(SharedDelegateState::new(main_sender, proxy.clone()));
     let mut app = AppProcess::new(shared, incoming, proxy);
 
     event_loop
@@ -241,6 +242,7 @@ async fn run_app_async(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
 /// Shared state accessed by every per-window delegate.
 struct SharedDelegateState {
     main_sender: IpcSender<Vec<u8>>,
+    proxy: EventLoopProxy<AppEvent>,
     next_seq_id: std::sync::atomic::AtomicU32,
     pending: std::sync::Mutex<HashMap<u32, String>>,
     /// Actions queued by Servo callbacks for `AppProcess` to apply on
@@ -259,9 +261,10 @@ enum DelegateAction {
 }
 
 impl SharedDelegateState {
-    fn new(main_sender: IpcSender<Vec<u8>>) -> Self {
+    fn new(main_sender: IpcSender<Vec<u8>>, proxy: EventLoopProxy<AppEvent>) -> Self {
         Self {
             main_sender,
+            proxy,
             next_seq_id: std::sync::atomic::AtomicU32::new(1),
             pending: std::sync::Mutex::new(HashMap::new()),
             actions: std::sync::Mutex::new(VecDeque::new()),
@@ -283,6 +286,7 @@ impl SharedDelegateState {
 
     fn push_action(&self, action: DelegateAction) {
         self.actions.lock().unwrap().push_back(action);
+        let _ = self.proxy.send_event(AppEvent::Wake);
     }
 
     fn drain_actions(&self) -> VecDeque<DelegateAction> {
@@ -397,6 +401,8 @@ struct AppProcess {
     keep_alive_on_window_all_closed: bool,
     /// System tray icon (if initialized).
     tray: Option<tray_icon::TrayIcon>,
+    /// Application menu bar (if set).
+    app_menu: Option<muda::Menu>,
 }
 
 impl AppProcess {
@@ -414,6 +420,22 @@ impl AppProcess {
             incoming,
             keep_alive_on_window_all_closed: false,
             tray: None,
+            app_menu: {
+                #[cfg(target_os = "macos")]
+                {
+                    let default_items = crate::menu::build_default_macos_edit_menu();
+                    if let Ok(m) = crate::menu::build_muda_menu(&default_items) {
+                        let _ = m.init_for_nsapp();
+                        Some(m)
+                    } else {
+                        None
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                {
+                    None
+                }
+            },
         }
     }
 
@@ -520,6 +542,40 @@ impl AppProcess {
             }
         }
 
+        // Poll muda MenuEvents and dispatch to WebViews as ferrum-menu-event (P-23)
+        while let Ok(event) = muda::MenuEvent::receiver().try_recv() {
+            let payload_struct = ferrum_ipc_protocol::messages::MenuEventPayload {
+                id: event.id().0.clone(),
+            };
+            let body_str = serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
+            if self.registry.is_empty() {
+                if let Ok(payload_bytes) = serde_json::to_vec(&payload_struct) {
+                    let seq = self.shared.alloc_seq();
+                    let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                        ferrum_ipc_protocol::messages::MessageType::MenuEvent,
+                        seq,
+                        0,
+                        0,
+                        payload_bytes.len() as u32,
+                    );
+                    let mut pkt = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+                    pkt.extend_from_slice(&payload_bytes);
+                    let _ = self.shared.main_sender.send(pkt);
+                }
+            } else {
+                let script = format!(
+                    "window.dispatchEvent(new CustomEvent('ferrum-menu-event', \
+                     {{ detail: {body} }}));",
+                    body = body_str
+                );
+                for label in self.registry.labels().cloned().collect::<Vec<_>>() {
+                    if let Some(entry) = self.registry.get(&label) {
+                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                    }
+                }
+            }
+        }
+
         self.drain_delegate_actions();
     }
 
@@ -576,20 +632,36 @@ impl AppProcess {
     /// Route an IPC packet from Main to either a queued `WindowCreate`
     /// (before the first window exists) or to an existing window.
     fn handle_ipc_packet(&mut self, packet: &[u8]) {
+        println!("[App] handle_ipc_packet called with len={}", packet.len());
         let header_size = std::mem::size_of::<MessageHeader>();
         if packet.len() < header_size {
+            println!("[App] handle_ipc_packet: packet len {} < header_size {}", packet.len(), header_size);
             return;
         }
-        let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size])
-        else {
-            return;
+        let header = match ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+            Ok(h) => h,
+            Err(e) => {
+                println!("[App] handle_ipc_packet: deserialize_header failed: {:?}", e);
+                return;
+            }
         };
+        println!("[App] handle_ipc_packet: header deserialized msg_type={:?}", header.msg_type);
         let payload = &packet[header_size..];
         match header.msg_type {
             MessageType::WindowCreate => {
-                if let Ok(p) = serde_json::from_slice::<WindowCreatePayload>(payload) {
-                    if let Some(proxy) = self.proxy.as_ref() {
-                        let _ = proxy.send_event(AppEvent::CreateWindow(p.config, p.url));
+                match serde_json::from_slice::<WindowCreatePayload>(payload) {
+                    Ok(p) => {
+                        println!("[App] handle_ipc_packet: WindowCreate received for label={}", p.config.label);
+                        if let Some(proxy) = self.proxy.as_ref() {
+                            if let Err(e) = proxy.send_event(AppEvent::CreateWindow(p.config, p.url)) {
+                                println!("[App] proxy.send_event failed: {e:?}");
+                            }
+                        } else {
+                            println!("[App] proxy is None during WindowCreate!");
+                        }
+                    }
+                    Err(e) => {
+                        println!("[App] Failed to deserialize WindowCreatePayload: {e}");
                     }
                 }
             }
@@ -695,6 +767,17 @@ impl AppProcess {
                     };
                     if is_err {
                         eprintln!("[App] tray:set-tooltip: {}", err_msg);
+                    }
+                }
+                "menu:set" => {
+                    if let Some(items_val) = cmd.args.get("items") {
+                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(items_val.clone()) {
+                            if let Ok(menu) = crate::menu::build_muda_menu(&items) {
+                                #[cfg(target_os = "macos")]
+                                let _ = menu.init_for_nsapp();
+                                self.app_menu = Some(menu);
+                            }
+                        }
                     }
                 }
                 other => {
@@ -1029,8 +1112,9 @@ impl AppProcess {
         }
         let proxy = self
             .proxy
-            .take()
-            .ok_or_else(|| "proxy already consumed".to_string())?;
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| "proxy not available".to_string())?;
         let waker = Waker { proxy };
         let servo = ServoBuilder::default()
             .event_loop_waker(Box::new(waker))
@@ -1107,8 +1191,9 @@ impl AppProcess {
         cfg: WindowConfig,
         url: Option<String>,
     ) {
+        println!("[App] create_window started for label={}", cfg.label);
         if let Err(e) = self.ensure_servo() {
-            eprintln!("[App] ensure_servo: {e}");
+            println!("[App] ensure_servo: {e}");
             return;
         }
 
@@ -2393,6 +2478,22 @@ const INJECTED_SHIM: &str = r#"(function() {
                 return window.ferrum.invoke('tray:set-tooltip', { tooltip: String(tooltip) });
             }
         },
+        menu: {
+            set: function(items) {
+                return window.ferrum.invoke('menu:set', { items: items || [] });
+            },
+            onClick: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_menu_listeners) {
+                    window.__ferrum_menu_listeners = [];
+                }
+                window.__ferrum_menu_listeners.push(cb);
+                return function() {
+                    window.__ferrum_menu_listeners =
+                        window.__ferrum_menu_listeners.filter(function(x) { return x !== cb; });
+                };
+            }
+        },
         app: {
             // ── Deep-link forwarding ──
             // Subscribe to incoming `myscheme://` URLs. The callback
@@ -2603,8 +2704,13 @@ const INJECTED_SHIM: &str = r#"(function() {
         // branch but the `__ferrum_tray_listeners` registered via
         // `window.ferrum.tray.onTrayClick` would otherwise miss it.
         // Alias the event here so the tray API is single-source.
-        if (eventName === 'ferrum-tray-event' && window.__ferrum_tray_listeners) {
+        if (eventName === 'ferrum-tray-event' || eventName === 'ferrum-menu-event') && window.__ferrum_tray_listeners {
             window.__ferrum_tray_listeners.forEach(function(cb) {
+                try { cb(data); } catch(err) { console.error(err); }
+            });
+        }
+        if (eventName === 'ferrum-menu-event' || eventName === 'ferrum-tray-event') && window.__ferrum_menu_listeners {
+            window.__ferrum_menu_listeners.forEach(function(cb) {
                 try { cb(data); } catch(err) { console.error(err); }
             });
         }

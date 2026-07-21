@@ -4,6 +4,7 @@ pub mod app_process;
 pub mod fs_watcher;
 pub mod host;
 pub mod ipc;
+pub mod menu;
 pub mod plugin_host;
 pub mod plugin_worker;
 
@@ -168,6 +169,10 @@ impl FerrumEngineCore {
         // (P-06). The actual `TrayIcon` lives in the App process; we
         // bridge by sending `WindowCommand` packets.
         register_tray_bridge_commands(&router);
+
+        // Register `menu:set` invoke command (P-23). The actual application
+        // menu lives in the App process; we bridge by sending `WindowCommand`.
+        register_menu_bridge_commands(&router);
 
         // Register `fs:watch` and `fs:unwatch` invoke commands and
         // wire the registry onto the engine core so the watcher
@@ -595,6 +600,32 @@ impl FerrumEngineCore {
                                             &framed,
                                         )
                                         .await;
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::MenuEvent => {
+                                    // P-23: App process forwards menu-item
+                                    // selections up to Main when zero windows exist.
+                                    // Repackage as an `EmitEvent` packet and route it
+                                    // back to the App process.
+                                    let name_bytes = b"ferrum-menu-event";
+                                    let mut framed =
+                                        Vec::with_capacity(4 + name_bytes.len() + payload.len());
+                                    framed.extend_from_slice(&(name_bytes.len() as u32).to_be_bytes());
+                                    framed.extend_from_slice(name_bytes);
+                                    framed.extend_from_slice(payload);
+
+                                    let relay_header =
+                                        ferrum_ipc_protocol::messages::MessageHeader::new(
+                                            ferrum_ipc_protocol::messages::MessageType::EmitEvent,
+                                            0,
+                                            0,
+                                            0,
+                                            framed.len() as u32,
+                                        );
+                                    let _ = router.dispatch_packet(
+                                        ProcessIdentity::App,
+                                        &relay_header,
+                                        &framed,
+                                    ).await;
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::PluginResponse => {
                                     // P-21: the broker has forwarded a
@@ -1199,7 +1230,7 @@ fn install_process_event_forwarder(
     registry.register_listener(Arc::new(IpcForwarder::new(Arc::clone(router))));
 }
 
-/// Register the `proxy:config` invoke command on the router. JS code calls
+/// Register `proxy:config` invoke command on the router. JS code calls
 /// this through the standard `invoke('proxy:config', { ... })` pipeline.
 ///
 /// The wire-format payload is [`ferrum_ipc_protocol::ProxyConfigPayload`]
@@ -1600,7 +1631,7 @@ fn register_os_commands(
         let os_notif = Arc::clone(&os_notif);
         move |args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
             let req: NotificationCancelRequest = serde_json::from_value(args)
-                .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
+                .map_err(|e| serde_json::json!({ "err": format!("bad uuid: {e}") }))?;
             let id = uuid::Uuid::parse_str(&req.notification_id)
                 .map_err(|e| serde_json::json!({ "err": format!("bad uuid: {e}") }))?;
             os_notif.cancel(id);
@@ -2871,4 +2902,44 @@ fn register_tray_bridge_commands(router: &Arc<FerrumIpcRouter>) {
             Ok(serde_json::json!({ "ok": true }))
         },
     );
+}
+
+fn register_menu_bridge_commands(router: &Arc<FerrumIpcRouter>) {
+    let r_set = Arc::clone(router);
+    router.register_command("menu:set".to_string(), move |args: serde_json::Value| {
+        let payload = ferrum_ipc_protocol::messages::WindowCommandPayload {
+            window_label: "*".to_string(),
+            command: "menu:set".to_string(),
+            args,
+        };
+        let payload_bytes = serde_json::to_vec(&payload).map_err(|e| {
+            serde_json::json!({ "err": format!("serialisation: {e}") })
+        })?;
+        let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+            ferrum_ipc_protocol::messages::MessageType::WindowCommand,
+            0,
+            0,
+            0,
+            payload_bytes.len() as u32,
+        );
+        let r_clone = Arc::clone(&r_set);
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            let result = rt.block_on(async move {
+                use crate::ipc::ProcessIdentity;
+                r_clone
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                    .await
+            });
+            let _ = tx.send(result);
+        });
+        rx.recv()
+            .map_err(|_| serde_json::json!({ "err": "menu:set thread died" }))?
+            .map_err(|e| serde_json::json!({ "err": format!("{e:?}") }))?;
+        Ok(serde_json::json!({ "ok": true }))
+    });
 }
