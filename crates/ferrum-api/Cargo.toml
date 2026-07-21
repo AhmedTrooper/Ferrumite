@@ -23,4 +23,3 @@ ferrum-process-registry = { version = "0.1.0", path = "../ferrum-process-registr
 ferrum-net = { version = "0.1.0", path = "../ferrum-net" }
 ferrum-single-instance = { version = "0.1.0", path = "../ferrum-single-instance" }
 ferrum-updater = { version = "0.1.0", path = "../ferrum-updater" }
-

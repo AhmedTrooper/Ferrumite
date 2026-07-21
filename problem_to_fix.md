@@ -384,15 +384,29 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 18 | **P-19** | ✅ Done — `apply_update_with_rollback_handshake` + `cleanup_staging` + `publish_update_applied` wired into `run_download` |
 | 19 | **P-20** | ✅ Done — `FerrumEngineCore::rollback_registry` slot + `set_rollback_registry` + `mark_boot_good` + `register_app_lifecycle_commands` (`app:mark-boot-good` invoke) wired into `App::run` |
 | 20 | **P-17** | ✅ Done — `WindowConfig::vibrancy: Option<String>` field + `apply_vibrancy_for_cfg/str` helpers + `set-vibrancy` `WindowCommand` arm + JS shim |
+| 21 | **P-21** | ⬜ Plugin mesh production path — capability tokens, grant on spawn, JS `plugin.invoke`, race-free broker register (blocks WASM marketplace claim vs Tauri/Electron) |
+| 22 | **P-22** | ⬜ Updater `tar.gz`/`zip` extractors are stubs — production auto-update fails for standard release bundles |
+| 23 | **P-23** | ⬜ Native application menu bar missing — Electron `Menu` / Tauri `muda` table stakes |
+| 24 | **P-24** | ⬜ OS-global shortcuts missing — only in-window winit matching; no `globalShortcut` equivalent |
+| 25 | **P-25** | ⬜ Navigation allowlist + CSP not enforced — WebView can navigate anywhere; no CSP headers on asset server |
+| 26 | **P-26** | ⬜ `network:fetch` capability is config-only — enforcer exists, no app-side HTTP invoke command |
+| 27 | **P-27** | ⬜ Asset server unauthenticated on localhost — any local process can scrape app assets |
+| 28 | **P-28** | ⬜ No `shell.open` / open path / open URL — tauri-plugin-shell / Electron `shell` parity |
+| 29 | **P-29** | ⬜ Production bundler + CLI path hardcoding — no NSIS/DMG/AppImage/MSI; scaffold embeds absolute monorepo path |
+| 30 | **P-30** | ⬜ No TypeScript JS SDK package — only inline `INJECTED_SHIM` string; no `@ferrumite/api` types |
+| 31 | **P-31** | ⬜ Window geometry not persisted — README claims it; no save/restore across restarts |
+| 32 | **P-32** | ⬜ App/helper crash does not auto-restart — multi-process architecture without supervisor recovery |
 
 ---
 
 ## Final Tally
 
-- **Total problems**: 20
-- **Completed**: 20 / 20 (100%)
-- **Last commit**: `b31a5dc feat: integrate rollback registry mark_good into app startup to enable auto-revert of crashlooping updates`
+- **Total problems**: 32
+- **Completed**: 20 / 32 (P-01 … P-20)
+- **Open (production competitive track)**: 12 / 32 (P-21 … P-32)
+- **Last completed commit**: `b31a5dc feat: integrate rollback registry mark_good into app startup to enable auto-revert of crashlooping updates`
 - **Workflow**: every commit followed `cargo check` (0 warn/0 err) → `cargo test` (only pre-existing `resolve_window_create_*` failures remain) → `cargo run -p ferrum-api` (window opens, asset server up, IPC handshake succeeds) → window closed cleanly → 1-line commit.
+- **Competitive bar**: P-21…P-32 are production blockers vs Tauri 2.x and Electron 30+ — not polish. Fix order is security/reliability first, then DX/packaging.
 
 ---
 
@@ -605,3 +619,495 @@ git add . && git commit -m "feat: wire updater staged swap to rollback registry 
 ```
 git add . && git commit -m "feat: integrate rollback registry mark_good into app startup to enable auto-revert of crashlooping updates"
 ```
+
+---
+
+# Production competitive track (P-21 … P-32)
+
+> **Bar**: each item below is something a team shipping a real product (Slack / Linear / Obsidian / VS Code class) would hit within the first week of adopting Ferrumite instead of Tauri 2.x or Electron 30+.
+> **Rule unchanged**: fix one problem per attempt; `cargo check` green before commit.
+
+---
+
+### P-21 — Plugin mesh is not production-complete (tokens, grant, JS API, races)
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 CRITICAL — the README's primary differentiator ("WASM sandboxed plugins") cannot be used end-to-end by a real app
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri 2 ships a mature plugin system (`tauri-plugin-*`) that works on first `cargo tauri dev`.
+  - Electron ships `utilityProcess` + preload isolation that works for extension hosts (VS Code).
+  - Ferrumite already has broker spawn, worker wasmtime, and `plugin.invoke` routing **scaffolding**, but the security grant path and public JS API are incomplete — so the "plugin marketplace" story is not shippable.
+- **Root cause (audited)**:
+  1. `CentralizedCapabilityEnforcer::register_plugin_token` is **only called from unit tests** (`enforcer.rs`). Boot-time `spawn_plugin_broker_and_instances` never maps `PluginInstanceConfig.permissions: Vec<String>` → capability bitmask → `register_plugin_token(token, mask)`.
+  2. Plugin worker store hard-codes `validation_token: 0` (`plugin_worker/mod.rs`) with a comment that the broker "will push a per-plugin token once wired". Host ABI `verify_action_privilege` then **fail-closes every real host call**.
+  3. Broker `register_node` runs on a fire-and-forget thread; `PluginSpawn` dispatches on *another* fire-and-forget thread without joining register → classic `NodeNotRegistered` race under load.
+  4. `PluginSpawned` replies are not tracked into `SpawnedMesh.workers` (always `None` pid); Main has no authoritative map of live plugin_id → pid for kill/restart.
+  5. JS shim has **no** `window.ferrum.plugin.invoke(pluginId, command, args)` helper — only a raw Main-side special-case for invoke name `"plugin.invoke"`. App authors must know the internal command name.
+  6. Permission string identifiers (`"fs:read"`) are never converted to `Capabilities::FILE_SYSTEM_*` bits used by the token matrix.
+- **Files**:
+  - `crates/ferrum-api/src/app.rs` (`spawn_plugin_broker_and_instances`)
+  - `crates/ferrum-core/src/plugin_host/mod.rs`
+  - `crates/ferrum-core/src/plugin_worker/mod.rs`
+  - `crates/ferrum-core/src/plugin_worker/host_calls.rs`
+  - `crates/ferrum-core/src/host/enforcer.rs`
+  - `crates/ferrum-plugin-api/src/capabilities.rs`
+  - `crates/ferrum-core/src/lib.rs` (`plugin.invoke` arm)
+  - `crates/ferrum-core/src/app_process.rs` (`INJECTED_SHIM`)
+  - `crates/ferrum-core/src/host/config.rs` (schema already present)
+- **Approach**:
+  1. Add `permission_ids_to_mask(ids: &[String]) -> u64` in `ferrum-plugin-api` (or enforcer) mapping `"fs:read"` → `FILE_SYSTEM_READ`, `"fs:write"` → `FILE_SYSTEM_WRITE`, `"network:fetch"` → `NETWORK_HTTP`, `"clipboard"` → `SYSTEM_CLIPBOARD`. Unknown ids → log + skip (fail closed for that bit).
+  2. On each successful `PluginSpawn`, Main generates a cryptographically random `u64` token, calls `enforcer.register_plugin_token(token, mask)`, and includes `token` in the spawn handshake to the worker (extend `PluginSpawnPayload` or a follow-up `PluginGrant` message).
+  3. Worker stores the granted token in `WasmPluginStoreData.validation_token` instead of `0`.
+  4. Join broker `register_node` **before** any `PluginSpawn` dispatch (same pattern as App helper registration — already joins).
+  5. Handle `MessageType::PluginSpawned` in Main run_loop; populate a `HashMap<String /*plugin_id*/, u32 /*pid*/>` shared with kill/restart.
+  6. Add JS shim:
+     ```js
+     window.ferrum.plugin = {
+       invoke: function(pluginId, command, args) {
+         return window.ferrum.invoke('plugin.invoke', {
+           plugin_id: pluginId, command: command, args: args || {}
+         });
+       },
+       list: function() { return window.ferrum.invoke('plugin:list', {}); }
+     };
+     ```
+  7. Add `plugin:list` invoke returning configured + live instances.
+  8. Integration test: spawn a fixture wasm that calls `__ferrum_abi_invoke` for `fs:read` under allow path → success; under deny path → fail closed.
+- **Acceptance (production bar)**:
+  - Demo-app with `plugins.instances = [ferrum-plugin-fs]` boots broker + worker without races.
+  - `window.ferrum.plugin.invoke('ferrum-plugin-fs', 'read_text_file', { path })` round-trips.
+  - Token not in enforcer matrix → host call returns 0 / Promise rejects.
+  - `cargo check --workspace --all-targets` 0 warn/0 err.
+- **Commit**:
+```
+git add . && git commit -m "feat: complete plugin mesh with capability token grant, race-free broker spawn, and window.ferrum.plugin.invoke"
+```
+
+---
+
+### P-22 — Updater archive extraction is stubbed (tar.gz / zip)
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 CRITICAL — production auto-update cannot install real release artifacts
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri updater downloads signed archives and extracts them.
+  - Electron (electron-updater / Squirrel / NSIS) installs packaged updates.
+  - Ferrumite's rollback + staging + ed25519 path is solid (P-19/P-20), but `extract_tar_gz` / `extract_zip` **always return `UpdaterError::Staging`**. Only `format=raw` works — unusable for multi-file app bundles (binary + resources + helper).
+- **Root cause**:
+  - `crates/ferrum-updater/src/staging.rs` lines ~215–235:
+    ```rust
+    // For the framework's first release we leave this as a stub that returns an explicit error
+    Err(UpdaterError::Staging("tar.gz extraction not bundled; ..."))
+    ```
+  - `apply_update` branches on `BundleFormat::TarGz | Zip | Raw` but TarGz/Zip never succeed.
+- **Files**:
+  - `crates/ferrum-updater/src/staging.rs`
+  - `crates/ferrum-updater/Cargo.toml` (add `flate2` + `tar` and/or `zip` via `cargo add`)
+  - `crates/ferrum-updater/src/lib.rs` (re-exports / error surface)
+  - tests under `crates/ferrum-updater/`
+- **Approach**:
+  1. Implement `extract_tar_gz` with `flate2::read::GzDecoder` + `tar::Archive`, extracting into `dest` with **path-traversal rejection** (reject entries with `..` or absolute paths — Zip Slip class).
+  2. Implement `extract_zip` with the `zip` crate, same Zip Slip guards + symlink rejection on Unix.
+  3. Preserve permissions on Unix executables (`ferrum-helper` must stay `+x` after extract).
+  4. Unit tests: craft a small in-memory/on-disk archive with (a) valid nested tree, (b) `../escape` entry that must be rejected, (c) executable bit preserved.
+  5. Document in `docs/auto_updater.md` that `format: "tar.gz" | "zip" | "raw"` are all first-class.
+- **Acceptance**:
+  - `apply_update` with a signed tar.gz fixture populates `current/` and returns `UpdateApplyOutcome`.
+  - Malicious `../` entry → `Err`, staging cleaned.
+  - Raw path unchanged.
+- **Commit**:
+```
+git add . && git commit -m "feat: implement production tar.gz and zip extractors for updater with zip-slip rejection"
+```
+
+---
+
+### P-23 — Native application menu bar not implemented
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — every shipping desktop app needs File/Edit/View/Help menus
+- **Why this blocks Tauri/Electron competition**:
+  - Electron: `Menu.buildFromTemplate` is day-1 API; macOS apps are rejected by users without a proper menu bar.
+  - Tauri 2: `muda` menu crate is first-class (`Menu`, `Submenu`, `PredefinedMenuItem`).
+  - Ferrumite only has a **tray** menu (`tray-icon` Show/Quit). No application menu bar, no window menu, no context menu.
+- **Root cause**:
+  - No `muda` / menu module in workspace.
+  - No `MessageType` for menu events.
+  - No `window.ferrum.menu.*` JS API.
+  - No `ferrum.config.json` menu schema.
+- **Files** (new + touch):
+  - `crates/ferrum-core/src/menu.rs` (new) or `crates/ferrum-os/src/menu.rs`
+  - `crates/ferrum-core/src/app_process.rs` (attach menu to winit window / macOS app)
+  - `crates/ferrum-ipc-protocol/src/messages.rs` (`MenuEvent`, `MenuCommand`)
+  - `crates/ferrum-core/src/lib.rs` (register `menu:set` / relay events)
+  - `crates/ferrum-core/src/app_process.rs` `INJECTED_SHIM`
+  - `crates/ferrum-core/src/host/config.rs` (optional declarative menus)
+- **Approach**:
+  1. Add `muda` dependency (same stack Tauri uses; already peer with `tray-icon`).
+  2. Define a JSON-serialisable menu tree: `{ id, label, accelerator?, enabled?, children? | predefined? }`.
+  3. App process builds `muda::Menu` from tree, attaches via `muda` window extension / macOS `MenuBar`.
+  4. Menu events → IPC `MenuEvent { id }` → Main → emit `ferrum-menu-event` to JS.
+  5. JS: `window.ferrum.menu.set(tree)`, `window.ferrum.menu.onClick(cb)`, `window.ferrum.menu.setItemEnabled(id, bool)`.
+  6. Ship a default Edit menu on macOS (Undo/Redo/Cut/Copy/Paste/SelectAll) so text fields work — without this, macOS users cannot paste into inputs (production blocker).
+- **Acceptance**:
+  - macOS: menu bar shows app name + Edit; Cmd+V works in a text input.
+  - Linux/Windows: window menu or top-level menu renders; click fires JS callback.
+  - Dynamic rebuild via `menu.set` does not leak menus.
+- **Commit**:
+```
+git add . && git commit -m "feat: add native application menu bar via muda with JS menu API and macOS Edit defaults"
+```
+
+---
+
+### P-24 — OS-global shortcuts missing (only in-window winit matching)
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — media keys, push-to-talk, tray-only apps need global hotkeys
+- **Why this blocks Tauri/Electron competition**:
+  - Electron: `globalShortcut.register('CommandOrControl+Shift+I', ...)`.
+  - Tauri 2: `global-shortcut` plugin.
+  - Ferrumite `ShortcutManager` only matches keys **when the window has focus** (winit keyboard events). When the app is tray-only (`keep_alive_on_window_all_closed`) or unfocused, shortcuts are dead.
+- **Root cause**:
+  - `crates/ferrum-api/src/shortcut.rs` is pure pattern parse + HashMap lookup against winit events.
+  - No `global-hotkey` crate, no OS register/unregister, no IPC for global fires.
+- **Files**:
+  - `crates/ferrum-api/src/shortcut.rs` (split local vs global)
+  - `crates/ferrum-core/src/app_process.rs` (poll global hotkey receiver in event loop)
+  - `crates/ferrum-core/src/lib.rs` (`shortcut:register-global` / `shortcut:unregister-global`)
+  - `crates/ferrum-ipc-protocol/src/messages.rs`
+  - `INJECTED_SHIM`
+  - capability rule `shortcut:global` (default deny)
+- **Approach**:
+  1. Add `global-hotkey` crate (used by Tauri).
+  2. Keep existing in-window shortcuts as-is.
+  3. Global registry lives in App process (needs event loop / platform thread).
+  4. Gated invoke: `shortcut:registerGlobal({ accelerator, id })` requires `shortcut:global` permission.
+  5. On fire → emit `ferrum-global-shortcut` with `{ id, accelerator }` to JS (and Main when no windows).
+  6. Unregister on window destroy / app exit to avoid OS-level leaks.
+- **Acceptance**:
+  - With all windows minimized, registered global shortcut still fires JS callback.
+  - Without permission rule → deny.
+  - Duplicate accelerator → structured error, not panic.
+- **Commit**:
+```
+git add . && git commit -m "feat: add capability-gated OS global shortcuts via global-hotkey crate"
+```
+
+---
+
+### P-25 — Navigation allowlist and CSP not enforced
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Security gap — compromised or buggy frontend can navigate to arbitrary origins and exfiltrate
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri 2: `app.security.csp` + `dangerousRemoteDomainIpcAccess` + navigation allowlist are core security.
+  - Electron: `webPreferences` + `session.webRequest` + `will-navigate` handlers are mandatory hardening.
+  - Ferrumite loads `http://127.0.0.1:PORT/...` into Servo with **no navigation policy, no CSP injection, no remote URL block**. README says "Remote-loaded URLs future" but local pages can still `window.location = 'https://evil.example'`.
+- **Root cause**:
+  - `app_process.rs` WebView construction has no `on_navigation` / policy hook.
+  - `asset_server.rs` serves with raw `ServeDir` — no `Content-Security-Policy` header.
+  - Config has no `security.csp` / `security.dangerousRemoteDomainIpcAccess` schema.
+- **Files**:
+  - `crates/ferrum-core/src/host/config.rs` (`SecurityConfig { csp, allow_navigation, freeze_prototype }`)
+  - `crates/ferrum-core/src/app_process.rs` (navigation gate + CSP meta/header apply)
+  - `crates/ferrum-api/src/asset_server.rs` (response middleware for CSP)
+  - `ferrum.config.json` schema + docs
+- **Approach**:
+  1. Config:
+     ```json
+     "security": {
+       "csp": "default-src 'self'; connect-src 'self' https://api.example.com",
+       "allow_navigation": ["http://127.0.0.1:*/*", "ferrum://localhost/*"],
+       "allow_ipc": ["http://127.0.0.1:*/*"]
+     }
+     ```
+  2. Default deny navigation: only URLs matching `allow_navigation` globs may proceed; others cancel + log + emit `ferrum-navigation-blocked`.
+  3. Inject CSP via (a) HTTP header on asset server responses and (b) optional meta tag injection for first HTML document.
+  4. IPC bridge (`__ferrum_invoke`) only accepted from documents whose origin matches `allow_ipc` (prevents a navigated-away page from keeping the bridge if navigation gate fails open).
+  5. Unit tests for glob match; integration test that blocked navigation never loads.
+- **Acceptance**:
+  - `location.href = 'https://example.com'` does not leave the app origin.
+  - Asset responses include CSP header from config.
+  - Default config for demo-app is secure-by-default (self only).
+- **Commit**:
+```
+git add . && git commit -m "feat: enforce navigation allowlist and CSP headers matching Tauri-style security defaults"
+```
+
+---
+
+### P-26 — `network:fetch` capability exists in config but no app HTTP command
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature + security gap — apps either use unscoped browser fetch or cannot call allow-listed APIs from Rust
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri: `http` plugin with scope (`https://api.github.com/*`) — browser CORS is bypassed safely under capability rules.
+  - Electron: main-process `net` / `fetch` with session isolation.
+  - Ferrumite config already declares:
+    ```json
+    "identifier": "network:fetch",
+    "allow": ["https://*.github.com", { "url": "https://api.ferrumite.dev", "methods": ["GET", "POST"] }]
+    ```
+    and `verify_network_permission` is implemented — but **no invoke command** performs the HTTP call for app JS. Browser `fetch` is unconstrained by the enforcer (Servo origin is localhost).
+- **Root cause**:
+  - Enforcer tests cover `network:fetch` patterns.
+  - WASM host_calls path checks `network:*` for plugins only.
+  - No `register_http_commands` / `http:fetch` in `ferrum-core` bootstrap.
+  - `ferrum-net::ProxyClient` exists and is perfect for this but is only wired to proxy config + updater.
+- **Files**:
+  - `crates/ferrum-core/src/lib.rs` (`register_http_commands`)
+  - `crates/ferrum-net/src/client.rs` (reuse)
+  - `crates/ferrum-core/src/host/enforcer.rs` (already has verify)
+  - `INJECTED_SHIM` → `window.ferrum.http.fetch(url, init)`
+  - `docs/` new or extend configuration_engine.md
+- **Approach**:
+  1. Invoke `http:fetch` args: `{ url, method, headers?, body?, timeout_ms? }`.
+  2. Before request: `enforcer.verify_network_permission("network:fetch", url, method)` — deny → structured error.
+  3. Execute via `ProxyClient` (honours proxy registry / PAC).
+  4. Response: `{ status, headers, body_b64 | body_text }` with size cap from config (default 10 MiB) to prevent memory bombs.
+  5. JS helper mirrors `fetch` subset so ports from Tauri http plugin are mechanical.
+  6. Never enable "browser fetch is fine" as the security story — document that capability-scoped `ferrum.http.fetch` is the supported path for privileged APIs.
+- **Acceptance**:
+  - Allowed URL + method → 200 body returned to JS.
+  - Disallowed host → `"Permission denied: network:fetch"` without network I/O.
+  - Oversized body → error, connection closed.
+- **Commit**:
+```
+git add . && git commit -m "feat: add capability-scoped http:fetch invoke command backed by ProxyClient and enforcer"
+```
+
+---
+
+### P-27 — Embedded asset server is unauthenticated localhost HTTP
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Security gap — any process on the machine can read the app's frontend assets and discover structure
+- **Why this blocks Tauri/Electron competition**:
+  - Electron custom `app://` / `file://` protocols are process-bound.
+  - Tauri custom protocol (`asset:` / `ipc:`) does not expose a world-readable TCP port.
+  - Ferrumite binds `127.0.0.1:0` and prints the port; **any local malware / other user process** can `curl http://127.0.0.1:$PORT/index.html` and read the entire SPA, source maps, config leftovers in `dist/`.
+- **Root cause**:
+  - `asset_server.rs` uses plain `ServeDir` with no token, no cookie, no `Sec-Fetch` check, no loopback peer credential check.
+  - Port is discoverable via `/proc/net/tcp` or log files.
+- **Files**:
+  - `crates/ferrum-api/src/asset_server.rs`
+  - `crates/ferrum-core/src/app_process.rs` (pass token into WebView URL or header)
+  - `crates/ferrum-core/src/host/config.rs` (optional harden flags)
+- **Approach**:
+  1. At boot generate a 256-bit random `ASSET_TOKEN`.
+  2. Serve only requests that present `Authorization: Bearer <token>` **or** query `?ferrum_token=` (Servo may not set custom headers on navigation — prefer embedding token in the URL path prefix: `http://127.0.0.1:PORT/t/<token>/index.html`).
+  3. Middleware rejects missing/wrong token with 404 (no confirmation leak).
+  4. Disable directory listings; do not serve dotfiles; reject `..`.
+  5. Longer-term (can be P-33 follow-up): replace HTTP with custom `ferrum://` protocol (see related gaps) — tokenised HTTP is the minimal production fix that unblocks shipping.
+- **Acceptance**:
+  - `curl http://127.0.0.1:$PORT/index.html` without token → 404.
+  - WebView with tokenised URL loads the app normally.
+  - Token not written to world-readable logs (redact in println).
+- **Commit**:
+```
+git add . && git commit -m "fix: gate embedded asset server on per-boot bearer token to stop local asset scraping"
+```
+
+---
+
+### P-28 — No shell.open / open_path / open_url
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — cannot "Open in browser", "Show in folder", "Open with default app"
+- **Why this blocks Tauri/Electron competition**:
+  - Electron: `shell.openExternal`, `shell.openPath`, `shell.showItemInFolder`.
+  - Tauri: `tauri-plugin-shell` / `opener` plugin with scope.
+  - Ferrumite has dialogs, clipboard, notifications — but **zero** "hand off to OS" APIs. Real apps need this for OAuth redirects, docs links, revealing downloads.
+- **Root cause**:
+  - No `opener` / `open` crate usage.
+  - No `shell:*` invoke commands or permission identifiers.
+- **Files**:
+  - `crates/ferrum-os/src/shell.rs` (new)
+  - `crates/ferrum-os/src/service.rs` (aggregate)
+  - `crates/ferrum-core/src/lib.rs` (`register_shell_commands`)
+  - `INJECTED_SHIM`
+  - enforcer path/url scope: `shell:open-url`, `shell:open-path`
+- **Approach**:
+  1. Use `open` crate (cross-platform) behind `ShellService`.
+  2. Commands:
+     - `shell:open-url` — only `http(s):` and allow-listed custom schemes from config.
+     - `shell:open-path` — path must match `shell:open-path` allow scope (default `$DOWNLOAD/*`, `$APP_DATA/*`).
+     - `shell:show-in-folder` — reveal in file manager.
+  3. **Never** pass arbitrary strings to the shell interpreter — only OS association APIs.
+  4. JS: `window.ferrum.shell.openUrl(url)`, `.openPath(path)`, `.showInFolder(path)`.
+- **Acceptance**:
+  - `openUrl('https://example.com')` launches default browser.
+  - `openUrl('file:///etc/passwd')` denied.
+  - `openPath` outside allow scope denied.
+- **Commit**:
+```
+git add . && git commit -m "feat: add capability-scoped shell openUrl/openPath/showInFolder OS handoff APIs"
+```
+
+---
+
+### P-29 — Production bundler missing; CLI hardcodes monorepo absolute path
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Ship blocker — cannot produce installers; `ferrumite new` is broken outside one machine
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri: `cargo tauri build` → `.deb` / `.AppImage` / `.msi` / `.dmg` / NSIS.
+  - Electron: `electron-builder` / `forge` → same.
+  - Ferrumite CLI:
+    - Only `new` / `build` / `dev`.
+    - `cli/src/main.rs` hardcodes:
+      ```rust
+      let local_api_path = "/home/ahmedtrooper/ProgrammingFiles/Proffes/Ferrumite/crates/ferrum-api";
+      ```
+      Every external developer gets a Cargo.toml pointing at a path that does not exist on their machine.
+    - No icon pipeline, no codesign hooks, no bundle identifier → platform package mapping.
+- **Root cause**:
+  - CLI is a scaffold prototype, not a release tool.
+  - No `ferrumite bundle` command, no bundler crate, no templates for `.desktop` / Info.plist / WiX.
+- **Files**:
+  - `cli/src/main.rs` (fix path resolution; add `bundle`)
+  - `cli/templates/` (new)
+  - optional `crates/ferrum-bundler/` (new) — or keep logic in CLI for v1
+  - `docs/developer_cli.md`
+- **Approach**:
+  1. **Immediate fix**: resolve `ferrum-api` dep as (a) `FERRUMITE_PATH` env, (b) walk-up from cwd for workspace `crates/ferrum-api`, (c) crates.io version placeholder — **never** a developer-home absolute path.
+  2. `ferrumite bundle --target linux-appimage|linux-deb|macos-dmg|windows-nsis`:
+     - `cargo build --release` of the app + `ferrum-helper`.
+     - Stage tree: `bin/`, `resources/ui/`, `ferrum.config.json`.
+     - Linux: generate `.desktop` + AppImage via `appimagetool` if present, else tarball + install script.
+     - macOS: `.app` bundle layout + optional `codesign` invocation when identity env set.
+     - Windows: zip + optional NSIS script generation (actual makensis optional).
+  3. Read `bundle_id`, icons, product name from `ferrum.config.json`.
+  4. Document minimum external tools per platform.
+- **Acceptance**:
+  - `ferrumite new demo && cd demo && cargo check` works on a clean machine with Ferrumite installed or path-adjacent.
+  - `ferrumite bundle` produces an artifact under `target/release/bundle/` with helper + UI co-located so updater `raw`/`tar.gz` packaging has a real input.
+- **Commit**:
+```
+git add . && git commit -m "feat: fix CLI path resolution and add ferrumite bundle for production install artifacts"
+```
+
+---
+
+### P-30 — No TypeScript JS SDK package (`@ferrumite/api`)
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 DX gap — Electron/Tauri teams expect typed imports; Ferrumite only has an untyped injected string
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri: `import { invoke } from '@tauri-apps/api/core'` with full `.d.ts`.
+  - Electron: `@types/electron` + preload typings.
+  - Ferrumite: entire public JS surface is a multi-KB template literal `INJECTED_SHIM` in `app_process.rs`. No npm package, no TypeScript, no tree-shaking, no IDE autocomplete, no versioned API changelog for frontend teams.
+- **Root cause**:
+  - No `packages/api` / `npm` workspace.
+  - Shim is the only runtime; types cannot be imported by Vite/React apps.
+- **Files** (new package + glue):
+  - `packages/api/` (TypeScript source + generated `.d.ts`)
+  - `packages/api/package.json` (`@ferrumite/api`)
+  - `crates/ferrum-core/src/app_process.rs` (shim becomes thin bootstrap that defers to bundled ESM or keeps dual path)
+  - docs: how to `npm i @ferrumite/api` alongside Vite
+- **Approach**:
+  1. Author TypeScript modules mirroring shim namespaces: `core` (invoke/listen/emit), `window`, `fs`, `http`, `menu`, `shell`, `plugin`, `tray`, `updater`, `clipboard`, `dialog`, `notification`, `process`, `shortcut`.
+  2. Types for every invoke payload/result used by the framework.
+  3. Runtime: in production the injected shim still installs `window.ferrum`; the npm package is a typed facade over `window.ferrum` (same pattern as Tauri's API package).
+  4. CI: `tsc --noEmit` + publish workflow (manual tag).
+  5. Demo UI optionally imports types for editor experience even if runtime is shim.
+- **Acceptance**:
+  - `import { invoke } from '@ferrumite/api'` typechecks.
+  - Facade methods match shim 1:1 (snapshot test of exported names).
+  - Version aligned with workspace `0.1.0`.
+- **Commit**:
+```
+git add . && git commit -m "feat: add @ferrumite/api TypeScript SDK as typed facade over window.ferrum"
+```
+
+---
+
+### P-31 — Window geometry not persisted across restarts
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟡 Product gap — README claims window state persistence; users re-position every launch
+- **Why this blocks Tauri/Electron competition**:
+  - Electron: `electron-window-state` is ubiquitous.
+  - Tauri: window state plugins / built-in position save patterns.
+  - Ferrumite README Features list says ✅ "Window state persistence (size, position, maximized)" — **no implementation found** (`rg` for save/restore window geometry is empty). That is a false claim and a trust issue.
+- **Root cause**:
+  - `WindowConfig` has width/height but no x/y/maximized persistence path.
+  - No write of geometry on `Moved`/`Resized`/`CloseRequested`.
+  - `ferrum-config` store exists but is never used for window frames.
+- **Files**:
+  - `crates/ferrum-core/src/app_process.rs` (listen move/resize; flush state)
+  - `crates/ferrum-config/src/store.rs` (scope `window_state`)
+  - `crates/ferrum-core/src/host/config.rs` (`window.remember_state: bool`, default true)
+  - `crates/ferrum-ipc-protocol/src/messages.rs` if Main owns the file write
+- **Approach**:
+  1. On debounced resize/move (200 ms), write `{ label: { x, y, w, h, maximized } }` to `$APP_DATA/window-state.json`.
+  2. On `WindowCreate`, if remember_state and entry exists, override config geometry (clamp to visible monitors — do not restore off-screen).
+  3. Multi-monitor: if saved monitor disconnected, center on primary.
+  4. Tests: serialize/deserialize round-trip; clamp logic unit-tested.
+  5. Align README claim with reality (or remove the checkmark until merged).
+- **Acceptance**:
+  - Move + resize main window, quit, relaunch → same geometry.
+  - Off-screen saved position → window visible on primary display.
+- **Commit**:
+```
+git add . && git commit -m "feat: persist and restore per-label window geometry across app restarts"
+```
+
+---
+
+### P-32 — App / helper process crash does not auto-restart
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 Reliability gap — multi-process architecture becomes a liability without supervision
+- **Why this blocks Tauri/Electron competition**:
+  - Electron: renderer crash → `render-process-gone` → apps routinely reload; main can respawn.
+  - Chromium-style process model assumes supervisor recovery.
+  - Ferrumite runs Main + App (`ferrum-helper --type=app`) + optional broker/workers. If the App helper dies, Main's listener thread prints "terminated" and the user is left with a **headless main process** (or a dead tray) until kill. No respawn, no crash event to JS, no metrics.
+- **Root cause**:
+  - `FerrumHostManager` tracks `Child` handles and kills them on Drop — but never `try_wait` in a supervisor loop for unexpected exits.
+  - App helper reaper in `app.rs` is `let _ = child.wait();` with no restart.
+  - Broker reaper similarly logs only.
+  - No `MessageType::ProcessCrashed` for framework-owned helpers (only user `process:*` registry).
+- **Files**:
+  - `crates/ferrum-core/src/host/mod.rs`
+  - `crates/ferrum-api/src/app.rs` (helper spawn path)
+  - `crates/ferrum-core/src/lib.rs` (run_loop crash handling)
+  - `crates/ferrum-ipc-protocol/src/messages.rs` (`HelperExited` event)
+  - config: `app.helper_restart: { enabled, max_attempts, backoff_ms }`
+- **Approach**:
+  1. Supervisor thread per framework child: on non-zero / signal exit, emit internal event.
+  2. Policy:
+     - App helper: restart up to N times with exponential backoff; re-register IPC; recreate last-known window set from config + runtime registry snapshot.
+     - Plugin worker: restart individual plugin if `plugins.instances[].restart: true`; else mark dead and emit `ferrum-plugin-crashed`.
+     - Broker: restart broker then re-spawn configured instances.
+  3. If App helper exceeds max attempts → emit fatal event, exit Main with code 1 (so process managers / updater rollback can react).
+  4. Never restart on clean `Shutdown` message.
+  5. Integration test with a mock helper that exits once then stays up (or unit-test the backoff state machine).
+- **Acceptance**:
+  - Kill App helper PID once → window returns within restart policy without user relaunching.
+  - Kill loop beyond max → Main exits non-zero; no infinite fork bomb.
+  - Clean quit still clean (no restart).
+- **Commit**:
+```
+git add . && git commit -m "feat: supervise and auto-restart framework helper processes with backoff and crash events"
+```
+
+---
+
+## Competitive gap → problem map (quick reference)
+
+| Production need (vs Tauri 2 / Electron) | Problem |
+|----------------------------------------|---------|
+| Working sandboxed plugin system end-to-end | **P-21** |
+| Real release archives for auto-update | **P-22** |
+| Native menu bar + macOS Edit/paste | **P-23** |
+| Global hotkeys (tray / background) | **P-24** |
+| CSP + navigation allowlist | **P-25** |
+| Capability-scoped HTTP from app code | **P-26** |
+| Non-scrapeable local assets | **P-27** |
+| Open in browser / reveal in folder | **P-28** |
+| Installers + usable CLI for third parties | **P-29** |
+| Typed frontend SDK | **P-30** |
+| Remember window size/position | **P-31** |
+| Multi-process crash recovery | **P-32** |

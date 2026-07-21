@@ -965,26 +965,86 @@ impl App {
     /// explicitly via `AppBuilder::helper_binary_path` or discovered
     /// relative to the current executable (production layout) and the
     /// workspace (dev layout).
+    ///
+    /// In dev mode (`CARGO_MANIFEST_DIR` is set by `cargo run`), if the
+    /// helper binary does not yet exist, it is compiled automatically via
+    /// a one-shot `cargo build -p ferrum-helper` call. This is safe here
+    /// because by the time `App::run()` executes, the outer Cargo process
+    /// has already finished its own build and released the build-directory
+    /// file lock — so the nested Cargo invocation never deadlocks.
     fn locate_helper_binary(&self) -> PathBuf {
         match self.helper_binary_path.clone() {
             Some(p) => p,
             None => {
+                // ── Production layout: helper sits next to the main exe ──
                 let mut path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
                 path.pop();
                 path.push("ferrum-helper");
-                if !path.exists() {
-                    if let Ok(cargo_dir) = std::env::var("CARGO_MANIFEST_DIR") {
-                        let mut dev_path = PathBuf::from(cargo_dir);
-                        dev_path.pop();
-                        dev_path.pop();
-                        dev_path.push("target");
-                        dev_path.push("debug");
-                        dev_path.push("ferrum-helper");
-                        if dev_path.exists() {
-                            path = dev_path;
+                if path.exists() {
+                    return path;
+                }
+
+                // ── Dev layout: look in target/debug/ ────────────────────
+                // CARGO_MANIFEST_DIR is only set when launched via `cargo run`.
+                if let Ok(cargo_dir) = std::env::var("CARGO_MANIFEST_DIR") {
+                    // cargo_dir = .../crates/ferrum-api  →  pop twice → workspace root
+                    let mut workspace = PathBuf::from(&cargo_dir);
+                    workspace.pop();
+                    workspace.pop();
+
+                    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+                    let dev_path = workspace.join("target").join(profile).join("ferrum-helper");
+
+                    if !dev_path.exists() {
+                        // Binary not built yet — compile it now.
+                        // This is safe: by the time App::run() is called,
+                        // `cargo run` has finished compiling and has released
+                        // the target/.cargo-lock, so this nested invocation
+                        // will not deadlock.
+                        tracing::info!(
+                            "ferrum-helper not found at {:?}; building it now (first-run setup)…",
+                            dev_path
+                        );
+
+                        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+                        let mut cmd = std::process::Command::new(&cargo);
+                        cmd.args(["build", "-p", "ferrum-helper"]);
+                        if profile == "release" {
+                            cmd.arg("--release");
+                        }
+                        // Run from the workspace root so Cargo finds the members.
+                        cmd.current_dir(&workspace);
+
+                        match cmd.status() {
+                            Ok(s) if s.success() => {
+                                tracing::info!("ferrum-helper built successfully.");
+                            }
+                            Ok(s) => {
+                                tracing::warn!(
+                                    "cargo build -p ferrum-helper exited with {:?}; \
+                                     spawn will likely fail",
+                                    s.code()
+                                );
+                            }
+                            Err(e) => {
+                                tracing::warn!(
+                                    "could not invoke cargo to build ferrum-helper: {e}; \
+                                     spawn will likely fail"
+                                );
+                            }
                         }
                     }
+
+                    if dev_path.exists() {
+                        return dev_path;
+                    }
+
+                    // Fallback: maybe it was already in a different target dir
+                    // that cargo chose; just return the computed path and let
+                    // the spawn error surface a clear OS message.
+                    path = dev_path;
                 }
+
                 path
             }
         }
