@@ -37,6 +37,13 @@ agree on this pre-image or every manifest is rejected.** The
 `verify_manifest_signature` helper in `ferrum-updater::verify`
 documents the exact byte layout.
 
+## Supported Bundle Formats
+
+The updater natively supports three payload formats, specified in the manifest (or its platform entries):
+- **`tar.gz`**: Extracted into the staging directory with zip-slip path traversal rejection and Unix executable bit preservation.
+- **`zip`**: Extracted into the staging directory with zip-slip path traversal rejection and Unix executable bit preservation.
+- **`raw`**: Staged directly without extraction.
+
 ## Configuring the framework
 
 Add an `updater` block to `ferrum.config.json`:

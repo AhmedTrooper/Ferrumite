@@ -20,6 +20,12 @@ hex = "0.4.3"
 base64.workspace = true
 futures-util = "0.3.32"
 reqwest = { version = "0.13.4", features = ["stream"] }
+flate2 = "1.1.9"
+tar = "0.4.46"
+zip = "8.6.0"
 
 [lib]
 path = "src/lib.rs"
+
+[dev-dependencies]
+tempfile = "3.27.0"

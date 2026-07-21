@@ -385,7 +385,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 19 | **P-20** | ✅ Done — `FerrumEngineCore::rollback_registry` slot + `set_rollback_registry` + `mark_boot_good` + `register_app_lifecycle_commands` (`app:mark-boot-good` invoke) wired into `App::run` |
 | 20 | **P-17** | ✅ Done — `WindowConfig::vibrancy: Option<String>` field + `apply_vibrancy_for_cfg/str` helpers + `set-vibrancy` `WindowCommand` arm + JS shim |
 | 21 | **P-21** | ⬜ Plugin mesh production path — capability tokens, grant on spawn, JS `plugin.invoke`, race-free broker register (blocks WASM marketplace claim vs Tauri/Electron) |
-| 22 | **P-22** | ⬜ Updater `tar.gz`/`zip` extractors are stubs — production auto-update fails for standard release bundles |
+| 22 | **P-22** | ✅ Updater `tar.gz`/`zip` extractors are stubs — production auto-update fails for standard release bundles |
 | 23 | **P-23** | ⬜ Native application menu bar missing — Electron `Menu` / Tauri `muda` table stakes |
 | 24 | **P-24** | ⬜ OS-global shortcuts missing — only in-window winit matching; no `globalShortcut` equivalent |
 | 25 | **P-25** | ⬜ Navigation allowlist + CSP not enforced — WebView can navigate anywhere; no CSP headers on asset server |
@@ -687,7 +687,7 @@ git add . && git commit -m "feat: complete plugin mesh with capability token gra
 
 ### P-22 — Updater archive extraction is stubbed (tar.gz / zip)
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 CRITICAL — production auto-update cannot install real release artifacts
 - **Why this blocks Tauri/Electron competition**:
   - Tauri updater downloads signed archives and extracts them.
