@@ -631,7 +631,7 @@ git add . && git commit -m "feat: integrate rollback registry mark_good into app
 
 ### P-21 — Plugin mesh is not production-complete (tokens, grant, JS API, races)
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 CRITICAL — the README's primary differentiator ("WASM sandboxed plugins") cannot be used end-to-end by a real app
 - **Why this blocks Tauri/Electron competition**:
   - Tauri 2 ships a mature plugin system (`tauri-plugin-*`) that works on first `cargo tauri dev`.

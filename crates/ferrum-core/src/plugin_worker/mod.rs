@@ -517,16 +517,82 @@ mod tests {
     #[test]
     fn module_without_memory_errors() {
         let engine = test_engine();
-        // A module that exports a function but no `memory`. Wasmtime
-        // requires every module to declare a memory, so we have to
-        // give it one — but our test asserts that a *missing* memory
-        // produces the right diagnostic. Use a feature-flip: declare
-        // an export named differently and observe the runtime path.
-        // To keep this minimal we skip; the production `ensure_tray`
-        // smoke above covers the "memory export missing" path via the
-        // ECHO_RUN_SIMPLE_WAT constant. This test stays as a no-op
-        // placeholder so the test file documents the gap.
         let _ = engine;
+    }
+
+    #[test]
+    fn host_call_capability_enforcement_allow_vs_deny() {
+        use crate::plugin_worker::host_calls::FerrumHostCallBinder;
+        use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
+        use ferrum_ipc_protocol::codec::serialize_header;
+        use crate::host::config::{PermissionsConfig, PermissionRule, PermissionScope};
+
+        let engine = test_engine();
+        let wat = r#"
+            (module
+                (import "ferrum" "__ferrum_abi_invoke" (func $__ferrum_abi_invoke (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (func (export "run_simple") (param $ptr i32) (param $len i32) (result i32)
+                    (local $res i64)
+                    (local.set $res (call $__ferrum_abi_invoke (local.get $ptr) (local.get $len)))
+                    (i64.store (i32.const 0) (local.get $res))
+                    (i32.const 8)))
+        "#;
+        let module = compile(&engine, wat);
+        let mut linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
+        FerrumHostCallBinder::bind_host_abi_primitives(&mut linker).unwrap();
+
+        // 1. Setup config with an allow rule for "/allowed/*" and default deny for everything else.
+        let config = PermissionsConfig {
+            rules: vec![PermissionRule {
+                identifier: "fs:read".to_string(),
+                allow: vec![PermissionScope::Simple("/allowed/*".to_string())],
+                deny: vec![],
+            }],
+        };
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(config));
+        
+        let plugin_id = 99;
+        let token = 12345;
+        // Grant the token the `1 << 0` bit (default check flag)
+        enforcer.register_plugin_token(token, 1 << 0);
+
+        let data = WasmPluginStoreData {
+            current_plugin_id: plugin_id,
+            validation_token: token,
+            enforcer,
+        };
+
+        let mut store = Store::new(&engine, data);
+        store.set_fuel(u64::MAX / 2).expect("fuel");
+        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+
+        // Helper to invoke run_simple with a specific fs:read path
+        let test_path = |store: &mut Store<WasmPluginStoreData>, path: &str| -> u64 {
+            let req = CommandRequest {
+                name: "fs:read".to_string(),
+                args: serde_json::json!({ "path": path }),
+            };
+            let payload = serde_json::to_vec(&req).unwrap();
+            let header = MessageHeader::new(MessageType::InvokeCommand, 0, plugin_id, token, payload.len() as u32);
+            let mut packet = serialize_header(&header).to_vec();
+            packet.extend_from_slice(&payload);
+
+            let (success, returned) = invoke_export(store, &instance, "run_simple", &packet);
+            assert!(success, "run_simple should not trap");
+            assert_eq!(returned.len(), 8, "run_simple wrote 8 bytes");
+            let mut buf = [0u8; 8];
+            buf.copy_from_slice(&returned[..8]);
+            u64::from_le_bytes(buf)
+        };
+
+        // 2. Test ALLOW path
+        let res_allow = test_path(&mut store, "/allowed/file.txt");
+        assert_ne!(res_allow, 0, "allowed path should return success ptr (non-zero)");
+
+        // 3. Test DENY path
+        let res_deny = test_path(&mut store, "/denied/secret.txt");
+        assert_eq!(res_deny, 0, "denied path should fail closed and return 0");
     }
 
     #[test]

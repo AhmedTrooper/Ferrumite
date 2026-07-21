@@ -663,6 +663,20 @@ impl FerrumEngineCore {
                                         }
                                     }
                                 }
+                                ferrum_ipc_protocol::messages::MessageType::PluginSpawned => {
+                                    if let Ok(spawned) = serde_json::from_slice::<ferrum_ipc_protocol::messages::PluginSpawnedPayload>(payload) {
+                                        println!("[Main] Plugin spawned: {} (pid={})", spawned.plugin_id, spawned.pid);
+                                        let mut guard = self.plugin_workers.lock();
+                                        guard.insert(spawned.plugin_id, spawned.pid);
+                                    }
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::PluginCrashed => {
+                                    if let Ok(crashed) = serde_json::from_slice::<ferrum_ipc_protocol::messages::PluginSpawnedPayload>(payload) {
+                                        println!("[Main] Plugin stopped: {} (pid={})", crashed.plugin_id, crashed.pid);
+                                        let mut guard = self.plugin_workers.lock();
+                                        guard.remove(&crashed.plugin_id);
+                                    }
+                                }
                                 _ => {
                                     println!("[Main Process] Received message {:?} from {:?}", header.msg_type, identity);
                                     crate::ipc::wake_event_loop();
