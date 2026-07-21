@@ -381,10 +381,6 @@ impl WindowRegistry {
 /// Top-level app-process state, owned by the winit `ApplicationHandler`.
 struct AppProcess {
     shared: Rc<SharedDelegateState>,
-    /// Initial URL + config for the first window. Main is expected to
-    /// send a `WindowCreate` packet as the first thing after handshake.
-    pending_first_window: Option<WindowConfig>,
-    pending_first_url: Option<String>,
     /// All windows currently owned by this process.
     registry: WindowRegistry,
     /// Cached EventLoopProxy — created before `run_app` consumes the loop.
@@ -411,8 +407,6 @@ impl AppProcess {
     ) -> Self {
         Self {
             shared,
-            pending_first_window: None,
-            pending_first_url: None,
             registry: WindowRegistry::new(),
             proxy: Some(proxy),
             servo: None,
@@ -594,16 +588,8 @@ impl AppProcess {
         match header.msg_type {
             MessageType::WindowCreate => {
                 if let Ok(p) = serde_json::from_slice::<WindowCreatePayload>(payload) {
-                    let cfg = p.config;
-                    let url = p.url;
-                    if self.registry.is_empty() {
-                        // No windows yet — capture as first-window bootstrap.
-                        self.pending_first_window = Some(cfg);
-                        self.pending_first_url = url;
-                    } else {
-                        if let Some(proxy) = self.proxy.as_ref() {
-                            let _ = proxy.send_event(AppEvent::CreateWindow(cfg, url));
-                        }
+                    if let Some(proxy) = self.proxy.as_ref() {
+                        let _ = proxy.send_event(AppEvent::CreateWindow(p.config, p.url));
                     }
                 }
             }
@@ -1229,31 +1215,11 @@ impl AppProcess {
 }
 
 impl ApplicationHandler<AppEvent> for AppProcess {
-    fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
-        // Drain any IPC that arrived before the event loop started —
-        // Main's first `WindowCreate` packet usually lands here.
+    fn resumed(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        // Drain any IPC that arrived before the event loop started.
+        // WindowCreate packets will be sent as AppEvent::CreateWindow and handled
+        // in user_event.
         self.pump_ipc();
-        if !self.registry.is_empty() {
-            return;
-        }
-        let cfg = self
-            .pending_first_window
-            .take()
-            .unwrap_or_else(|| WindowConfig {
-                label: "main".to_string(),
-                title: "Ferrumite App".to_string(),
-                width: 800.0,
-                height: 600.0,
-                resizable: true,
-                visible: true,
-                decorations: true,
-                transparent: false,
-                fullscreen: false,
-                html_path: Some("index.html".to_string()),
-                vibrancy: None,
-            });
-        let url = self.pending_first_url.take();
-        self.create_window(event_loop, cfg, url);
     }
 
     fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, event: AppEvent) {
