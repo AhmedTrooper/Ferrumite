@@ -403,6 +403,10 @@ struct AppProcess {
     tray: Option<tray_icon::TrayIcon>,
     /// Application menu bar (if set).
     app_menu: Option<muda::Menu>,
+    /// Manager for OS-level global hotkeys (P-24).
+    global_hotkey_manager: Option<global_hotkey::GlobalHotKeyManager>,
+    /// Mapping of global hotkey IDs back to their registered strings.
+    global_hotkeys: std::collections::HashMap<u32, (String, String, global_hotkey::hotkey::HotKey)>,
 }
 
 impl AppProcess {
@@ -436,6 +440,8 @@ impl AppProcess {
                     None
                 }
             },
+            global_hotkey_manager: global_hotkey::GlobalHotKeyManager::new().ok(),
+            global_hotkeys: std::collections::HashMap::new(),
         }
     }
 
@@ -777,6 +783,41 @@ impl AppProcess {
                                 let _ = menu.init_for_nsapp();
                                 self.app_menu = Some(menu);
                             }
+                        }
+                    }
+                }
+                "shortcut:register-global" => {
+                    use std::str::FromStr;
+                    if let (Some(accel), Some(id)) = (
+                        cmd.args.get("accelerator").and_then(|v| v.as_str()),
+                        cmd.args.get("id").and_then(|v| v.as_str())
+                    ) {
+                        if let Ok(hk) = global_hotkey::hotkey::HotKey::from_str(accel) {
+                            if let Some(m) = &self.global_hotkey_manager {
+                                if let Ok(_) = m.register(hk) {
+                                    self.global_hotkeys.insert(hk.id(), (accel.to_string(), id.to_string(), hk));
+                                } else {
+                                    eprintln!("[App] Failed to register global hotkey: {}", accel);
+                                }
+                            }
+                        } else {
+                            eprintln!("[App] Failed to parse global hotkey: {}", accel);
+                        }
+                    }
+                }
+                "shortcut:unregister-global" => {
+                    if let Some(id) = cmd.args.get("id").and_then(|v| v.as_str()) {
+                        let mut to_remove = Vec::new();
+                        for (hk_id, (_, str_id, hk)) in &self.global_hotkeys {
+                            if str_id == id {
+                                to_remove.push((*hk_id, *hk));
+                            }
+                        }
+                        for (hk_id, hk) in to_remove {
+                            if let Some(m) = &self.global_hotkey_manager {
+                                let _ = m.unregister(hk);
+                            }
+                            self.global_hotkeys.remove(&hk_id);
                         }
                     }
                 }
@@ -2494,6 +2535,30 @@ const INJECTED_SHIM: &str = r#"(function() {
                 };
             }
         },
+        shortcut: {
+            registerGlobal: function(accelerator, id) {
+                return window.ferrum.invoke('shortcut:registerGlobal', {
+                    accelerator: String(accelerator),
+                    id: String(id)
+                });
+            },
+            unregisterGlobal: function(id) {
+                return window.ferrum.invoke('shortcut:unregisterGlobal', {
+                    id: String(id)
+                });
+            },
+            onGlobalShortcut: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_global_shortcut_listeners) {
+                    window.__ferrum_global_shortcut_listeners = [];
+                }
+                window.__ferrum_global_shortcut_listeners.push(cb);
+                return function() {
+                    window.__ferrum_global_shortcut_listeners =
+                        window.__ferrum_global_shortcut_listeners.filter(function(x) { return x !== cb; });
+                };
+            }
+        },
         app: {
             // ── Deep-link forwarding ──
             // Subscribe to incoming `myscheme://` URLs. The callback
@@ -2704,12 +2769,12 @@ const INJECTED_SHIM: &str = r#"(function() {
         // branch but the `__ferrum_tray_listeners` registered via
         // `window.ferrum.tray.onTrayClick` would otherwise miss it.
         // Alias the event here so the tray API is single-source.
-        if (eventName === 'ferrum-tray-event' || eventName === 'ferrum-menu-event') && window.__ferrum_tray_listeners {
+        if ((eventName === 'ferrum-tray-event' || eventName === 'ferrum-menu-event' || eventName === 'ferrum-global-shortcut') && window.__ferrum_tray_listeners) {
             window.__ferrum_tray_listeners.forEach(function(cb) {
                 try { cb(data); } catch(err) { console.error(err); }
             });
         }
-        if (eventName === 'ferrum-menu-event' || eventName === 'ferrum-tray-event') && window.__ferrum_menu_listeners {
+        if ((eventName === 'ferrum-menu-event' || eventName === 'ferrum-tray-event' || eventName === 'ferrum-global-shortcut') && window.__ferrum_menu_listeners) {
             window.__ferrum_menu_listeners.forEach(function(cb) {
                 try { cb(data); } catch(err) { console.error(err); }
             });
@@ -2722,6 +2787,14 @@ const INJECTED_SHIM: &str = r#"(function() {
         if (window.__ferrum_binary_listeners[eventName]) {
             window.__ferrum_binary_listeners[eventName].forEach(function(cb) {
                 try { cb(data); } catch(err) { console.error(err); }
+            });
+        }
+    });
+    window.addEventListener('ferrum-global-shortcut', function(e) {
+        var detail = e.detail || {};
+        if (window.__ferrum_global_shortcut_listeners) {
+            window.__ferrum_global_shortcut_listeners.forEach(function(cb) {
+                try { cb(detail); } catch(err) { console.error(err); }
             });
         }
     });

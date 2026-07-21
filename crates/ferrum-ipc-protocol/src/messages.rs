@@ -260,6 +260,9 @@ pub enum MessageType {
     /// Main → App → JS: a native application menu item was selected.
     /// Payload is [`MenuEventPayload`]. P-23.
     MenuEvent = 61,
+    /// App → Main (or directly dispatched): a global hotkey was pressed.
+    /// Payload is [`GlobalShortcutEventPayload`]. P-24.
+    GlobalShortcutEvent = 62,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -267,6 +270,12 @@ pub enum MessageType {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MenuEventPayload {
     pub id: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GlobalShortcutEventPayload {
+    pub id: String,
+    pub accelerator: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

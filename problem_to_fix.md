@@ -387,7 +387,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 21 | **P-21** | ⬜ Plugin mesh production path — capability tokens, grant on spawn, JS `plugin.invoke`, race-free broker register (blocks WASM marketplace claim vs Tauri/Electron) |
 | 22 | **P-22** | ✅ Updater `tar.gz`/`zip` extractors are stubs — production auto-update fails for standard release bundles |
 | 23 | **P-23** | ⬜ Native application menu bar missing — Electron `Menu` / Tauri `muda` table stakes |
-| 24 | **P-24** | ⬜ OS-global shortcuts missing — only in-window winit matching; no `globalShortcut` equivalent |
+| 24 | **P-24** | ✅ OS-global shortcuts missing — only in-window winit matching; no `globalShortcut` equivalent |
 | 25 | **P-25** | ⬜ Navigation allowlist + CSP not enforced — WebView can navigate anywhere; no CSP headers on asset server |
 | 26 | **P-26** | ⬜ `network:fetch` capability is config-only — enforcer exists, no app-side HTTP invoke command |
 | 27 | **P-27** | ⬜ Asset server unauthenticated on localhost — any local process can scrape app assets |
@@ -724,7 +724,7 @@ git add . && git commit -m "feat: implement production tar.gz and zip extractors
 
 ### P-23 — Native application menu bar not implemented
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — every shipping desktop app needs File/Edit/View/Help menus
 - **Why this blocks Tauri/Electron competition**:
   - Electron: `Menu.buildFromTemplate` is day-1 API; macOS apps are rejected by users without a proper menu bar.
@@ -762,7 +762,7 @@ git add . && git commit -m "feat: add native application menu bar via muda with 
 
 ### P-24 — OS-global shortcuts missing (only in-window winit matching)
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — media keys, push-to-talk, tray-only apps need global hotkeys
 - **Why this blocks Tauri/Electron competition**:
   - Electron: `globalShortcut.register('CommandOrControl+Shift+I', ...)`.

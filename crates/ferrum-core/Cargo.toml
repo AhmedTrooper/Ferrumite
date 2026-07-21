@@ -44,6 +44,7 @@ tray-icon = "0.19"
 notify = "8.0.0"
 window-vibrancy = "0.8.0"
 muda = "0.19.3"
+global-hotkey = "0.8.0"
 
 [dev-dependencies]
 wat = "1.253.0"
