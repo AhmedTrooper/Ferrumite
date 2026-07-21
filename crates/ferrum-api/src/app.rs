@@ -1097,6 +1097,7 @@ async fn dispatch_window_create(core: &FerrumEngineCore, config: WindowConfig) {
         .html_path
         .as_deref()
         .map(|p| crate::asset_server::resolve_window_url(p).to_string());
+    eprintln!("[Main] dispatch_window_create: html_path={:?} url={:?}", config.html_path, url);
     let payload = match serde_json::to_vec(&WindowCreatePayload {
         config,
         url: url.clone(),
@@ -1323,7 +1324,7 @@ fn spawn_plugin_broker_and_instances(
     // subsequent `PluginSpawn` dispatches don't race.
     let router_clone = Arc::clone(&core.router());
     let broker_sender_clone = broker_sender.clone();
-    let _ = std::thread::Builder::new()
+    let handle = std::thread::Builder::new()
         .name("plugin-broker-register".into())
         .spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -1336,7 +1337,8 @@ fn spawn_plugin_broker_and_instances(
                     .await;
             });
         })
-        .ok();
+        .expect("Failed to spawn plugin-broker-register thread");
+    let _ = handle.join();
 
     // Spawn a reaper thread so a crashed broker doesn't become a
     // zombie. (The Main process already kills children via the OS
@@ -1362,10 +1364,15 @@ fn spawn_plugin_broker_and_instances(
             spawned_workers.push((inst.id.clone(), None));
             continue;
         }
+        let token = uuid::Uuid::new_v4().as_u128() as u64;
+        let mask = ferrum_plugin_api::capabilities::CapabilityMask::permission_ids_to_mask(&inst.permissions);
+        core.enforcer().register_plugin_token(token, mask);
+
         let payload = PluginSpawnPayload {
             plugin_id: inst.id.clone(),
             wasm_path: inst.path.clone(),
             permissions: inst.permissions.clone(),
+            token,
         };
         let payload_bytes = serde_json::to_vec(&payload)
             .map_err(|e| FerrumError::IpcError(format!("serialise PluginSpawn: {e}")))?;

@@ -294,6 +294,7 @@ fn handle_plugin_spawn(
         .arg(format!("--bootstrap-channel={}", bootstrap_name))
         .arg(format!("--plugin-id={}", spawn.plugin_id))
         .arg(format!("--wasm-path={}", spawn.wasm_path))
+        .arg(format!("--token={}", spawn.token))
         .spawn()
         .map_err(|e| format!("spawn helper: {e}"))?;
 

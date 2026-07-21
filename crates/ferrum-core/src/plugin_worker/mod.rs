@@ -44,6 +44,7 @@ pub fn run_plugin_worker(
     bootstrap_token: &str,
     plugin_id: &str,
     wasm_path: &str,
+    validation_token: u64,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "[Plugin Worker {}] Starting in maximum isolation...",
@@ -107,11 +108,8 @@ pub fn run_plugin_worker(
         .unwrap_or_else(|_| stable_hash(plugin_id));
     let store_data = WasmPluginStoreData {
         current_plugin_id: plugin_id_u64,
-        // Default token is 0; the broker's PluginSpawnPayload (see
-        // P-18 for the multi-process execution plan) will supply a
-        // per-plugin token once the broker loop is wired. The
-        // existing single-process flow (this MVP) doesn't use it.
-        validation_token: 0,
+        // Use the token passed by the broker from the PluginSpawnPayload.
+        validation_token,
         enforcer: Arc::new(CentralizedCapabilityEnforcer::new(
             crate::host::config::PermissionsConfig::default(),
         )),

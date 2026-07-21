@@ -2562,6 +2562,7 @@ dependencies = [
  "ferrum-core",
  "ferrum-ipc-protocol",
  "ferrum-net",
+ "ferrum-plugin-api",
  "ferrum-process-registry",
  "ferrum-single-instance",
  "ferrum-updater",
@@ -2575,6 +2576,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "url",
+ "uuid",
  "winit",
 ]
 

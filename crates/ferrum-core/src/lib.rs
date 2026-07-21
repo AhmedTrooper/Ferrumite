@@ -77,6 +77,7 @@ pub struct FerrumEngineCore {
     /// Wrapped in a `parking_lot::Mutex` and shared with the
     /// `app:mark-boot-good` invoke handler. P-20.
     rollback_registry: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
+    plugin_workers: Arc<parking_lot::Mutex<std::collections::HashMap<String, u32>>>,
 }
 
 impl FerrumEngineCore {
@@ -174,6 +175,9 @@ impl FerrumEngineCore {
         // `ferrum-fs-change` events.
         register_fs_commands(&router, &fs_watchers);
 
+        let plugin_workers = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
+        register_plugin_commands(&router, Arc::clone(&plugin_workers));
+
         Ok(Self {
             router,
             enforcer,
@@ -189,6 +193,7 @@ impl FerrumEngineCore {
             updater,
             fs_watchers,
             rollback_registry: Arc::clone(&rollback_slot),
+            plugin_workers,
         })
     }
 
@@ -239,6 +244,9 @@ impl FerrumEngineCore {
         install_updater_progress_forwarder(&router, &updater_for_handlers);
         let fs_watchers = fs_watcher::FsWatcherRegistry::new();
 
+        let plugin_workers = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
+        register_plugin_commands(&router, Arc::clone(&plugin_workers));
+
         Self {
             router,
             enforcer,
@@ -254,6 +262,7 @@ impl FerrumEngineCore {
             updater,
             fs_watchers,
             rollback_registry: Arc::new(parking_lot::Mutex::new(None)),
+            plugin_workers,
         }
     }
 
@@ -1420,6 +1429,26 @@ fn register_fs_commands(
             Ok(()) => Ok(serde_json::json!({ "ok": true })),
             Err(e) => Err(serde_json::json!({ "err": e })),
         }
+    });
+}
+
+fn register_plugin_commands(
+    router: &Arc<FerrumIpcRouter>,
+    plugin_workers: Arc<parking_lot::Mutex<std::collections::HashMap<String, u32>>>,
+) {
+    let workers = Arc::clone(&plugin_workers);
+    router.register_command("plugin:list".to_string(), move |_args| {
+        let guard = workers.lock();
+        let list: Vec<serde_json::Value> = guard
+            .iter()
+            .map(|(id, pid)| {
+                serde_json::json!({
+                    "id": id,
+                    "pid": pid,
+                })
+            })
+            .collect();
+        Ok(serde_json::json!(list))
     });
 }
 

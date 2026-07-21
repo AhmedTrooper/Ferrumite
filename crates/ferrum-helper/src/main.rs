@@ -21,6 +21,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut bootstrap_channel_name = String::new();
     let mut plugin_id = String::new();
     let mut wasm_path = String::new();
+    let mut token: u64 = 0;
 
     for arg in &args {
         if arg.starts_with("--type=") {
@@ -31,6 +32,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             plugin_id = arg[12..].to_string();
         } else if arg.starts_with("--wasm-path=") {
             wasm_path = arg[12..].to_string();
+        } else if arg.starts_with("--token=") {
+            token = arg[8..].parse().unwrap_or(0);
         }
     }
 
@@ -96,6 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 &bootstrap_channel_name,
                 &plugin_id,
                 &wasm_path,
+                token,
             )
         }
         "app" => ferrum_core::app_process::run_app_process(&bootstrap_channel_name),

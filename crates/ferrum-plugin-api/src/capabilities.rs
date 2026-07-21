@@ -23,4 +23,20 @@ impl CapabilityMask {
     pub fn enable(&mut self, capability_bit: u64) {
         self.0 |= capability_bit;
     }
+
+    pub fn permission_ids_to_mask(ids: &[String]) -> u64 {
+        let mut mask = 0;
+        for id in ids {
+            match id.as_str() {
+                "fs:read" => mask |= Capabilities::FILE_SYSTEM_READ,
+                "fs:write" => mask |= Capabilities::FILE_SYSTEM_WRITE,
+                "network:fetch" => mask |= Capabilities::NETWORK_HTTP,
+                "clipboard" => mask |= Capabilities::SYSTEM_CLIPBOARD,
+                _ => {
+                    eprintln!("[Capabilities] Warning: Unknown permission '{}' requested. Failing closed for this bit.", id);
+                }
+            }
+        }
+        mask
+    }
 }

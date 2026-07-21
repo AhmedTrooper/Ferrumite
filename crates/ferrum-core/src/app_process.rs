@@ -2573,6 +2573,18 @@ const INJECTED_SHIM: &str = r#"(function() {
                             function(x) { return x !== wrapped; });
                 };
             }
+        },
+        plugin: {
+            invoke: function(plugin_id, command, args) {
+                return window.ferrum.invoke('plugin.invoke', {
+                    plugin_id: plugin_id,
+                    command: command,
+                    args: args || {}
+                });
+            },
+            list: function() {
+                return window.ferrum.invoke('plugin:list', {});
+            }
         }
     };
     window.__ferrum_launch_args = window.__ferrum_launch_args || [];

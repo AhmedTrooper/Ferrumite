@@ -321,6 +321,7 @@ pub struct PluginSpawnPayload {
     pub plugin_id: String,
     pub wasm_path: String,
     pub permissions: Vec<String>,
+    pub token: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
