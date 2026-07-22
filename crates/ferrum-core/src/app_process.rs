@@ -911,7 +911,7 @@ impl AppProcess {
             }
             MessageType::WindowCommand => {
                 if let Ok(cmd) = serde_json::from_slice::<WindowCommandPayload>(payload) {
-                    self.dispatch_window_command(&cmd);
+                    self.dispatch_window_command(&cmd, header.sequence_id);
                 }
             }
             MessageType::CloseConfirm => {
@@ -979,7 +979,7 @@ impl AppProcess {
     }
 
     /// Apply a `WindowCommand` from Main to the matching window.
-    fn dispatch_window_command(&mut self, cmd: &WindowCommandPayload) {
+    fn dispatch_window_command(&mut self, cmd: &WindowCommandPayload, sequence_id: u32) {
         // P-06: A window_label of "*" is the global channel used by
         // the Main-side `register_tray_bridge_commands` to send
         // tray-specific commands that don't belong to any window.
@@ -1091,7 +1091,7 @@ impl AppProcess {
                     None => {
                         let next = !win.is_maximized();
                         win.set_maximized(next);
-                        self.send_query_result(&cmd.window_label, "is_maximized", next);
+                        self.send_query_result(&cmd.window_label, "is_maximized", next, sequence_id);
                     }
                 }
             }
@@ -1125,7 +1125,7 @@ impl AppProcess {
                         } else {
                             Some(Fullscreen::Borderless(None))
                         });
-                        self.send_query_result(&cmd.window_label, "is_fullscreen", !is_fs);
+                        self.send_query_result(&cmd.window_label, "is_fullscreen", !is_fs, sequence_id);
                     }
                 }
             }
@@ -1197,15 +1197,15 @@ impl AppProcess {
             }
             "is_visible" => {
                 let v = win.is_visible().unwrap_or(false);
-                self.send_query_result(&cmd.window_label, "is_visible", v);
+                self.send_query_result(&cmd.window_label, "is_visible", v, sequence_id);
             }
             "is_maximized" => {
                 let v = win.is_maximized();
-                self.send_query_result(&cmd.window_label, "is_maximized", v);
+                self.send_query_result(&cmd.window_label, "is_maximized", v, sequence_id);
             }
             "is_minimized" => {
                 let v = win.is_minimized().unwrap_or(false);
-                self.send_query_result(&cmd.window_label, "is_minimized", v);
+                self.send_query_result(&cmd.window_label, "is_minimized", v, sequence_id);
             }
             "close" => {
                 // Preventable close: deliver `close-requested` to JS and
@@ -1344,7 +1344,7 @@ impl AppProcess {
         let _ = self.shared.main_sender.send(pkt);
     }
 
-    fn send_query_result(&self, label: &str, command: &str, value: bool) {
+    fn send_query_result(&self, label: &str, command: &str, value: bool, sequence_id: u32) {
         let payload_struct = WindowQueryResultPayload {
             window_label: label.to_string(),
             command: command.to_string(),
@@ -1356,7 +1356,7 @@ impl AppProcess {
         };
         let header = MessageHeader::new(
             MessageType::WindowQueryResult,
-            0,
+            sequence_id,
             0,
             0,
             payload.len() as u32,
@@ -1372,6 +1372,7 @@ impl AppProcess {
         label: &str,
         command: &str,
         value: serde_json::Value,
+        sequence_id: u32,
     ) {
         let payload_struct = WindowQueryResultPayload {
             window_label: label.to_string(),
@@ -1384,7 +1385,7 @@ impl AppProcess {
         };
         let header = MessageHeader::new(
             MessageType::WindowQueryResult,
-            0,
+            sequence_id,
             0,
             0,
             payload.len() as u32,

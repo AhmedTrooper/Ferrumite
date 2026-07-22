@@ -78,7 +78,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Not required:** Chromium `ipcRenderer` clone naming.
 
 ### P-02 — Window query commands complete the JS Promise round-trip
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar A)
 - **evidence:** App handles `is_visible` / `is_maximized` / `is_minimized` via `send_query_result`; JS must receive these as invoke results. Any path that only eprints or drops query results is incomplete.
 - **Done when:** `window.ferrum.invoke('window:is_visible', {label})` (and max/min variants) resolve to boolean values end-to-end; test covers at least one query.

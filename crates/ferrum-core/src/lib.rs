@@ -405,6 +405,44 @@ impl FerrumEngineCore {
                                                 &response_header,
                                                 &response_payload,
                                             ).await;
+                                        } else if req.name == "window:is_visible" || req.name == "window:is_maximized" || req.name == "window:is_minimized" {
+                                            if !self.enforcer().verify_generic_permission(&req.name) {
+                                                let err_envelope = serde_json::json!({
+                                                    "err": format!("Permission denied: {}", req.name)
+                                                });
+                                                let err_bytes = serde_json::to_vec(&err_envelope).unwrap_or_default();
+                                                let err_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                    ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                    header.sequence_id,
+                                                    0, 0,
+                                                    err_bytes.len() as u32,
+                                                );
+                                                let _ = router.dispatch_packet(
+                                                    ProcessIdentity::App,
+                                                    &err_header,
+                                                    &err_bytes,
+                                                ).await;
+                                            } else {
+                                                let label = req.args.get("label").and_then(|v| v.as_str()).unwrap_or("main").to_string();
+                                                let internal_cmd = req.name.strip_prefix("window:").unwrap().to_string();
+                                                let payload_struct = ferrum_ipc_protocol::messages::WindowCommandPayload {
+                                                    window_label: label,
+                                                    command: internal_cmd,
+                                                    args: req.args,
+                                                };
+                                                let query_payload = serde_json::to_vec(&payload_struct).unwrap_or_default();
+                                                let query_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                    ferrum_ipc_protocol::messages::MessageType::WindowCommand,
+                                                    header.sequence_id,
+                                                    0, 0,
+                                                    query_payload.len() as u32,
+                                                );
+                                                let _ = router.dispatch_packet(
+                                                    ProcessIdentity::App,
+                                                    &query_header,
+                                                    &query_payload,
+                                                ).await;
+                                            }
                                         } else if req.name == "plugin.invoke" {
                                             // P-21: route to a plugin
                                             // worker. The JS-side contract is
@@ -513,6 +551,23 @@ impl FerrumEngineCore {
                                                 &err_bytes,
                                             ).await;
                                         }
+                                    }
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::WindowQueryResult => {
+                                    if let Ok(res) = serde_json::from_slice::<ferrum_ipc_protocol::messages::WindowQueryResultPayload>(payload) {
+                                        let transport_val = serde_json::json!({ "ok": res.value });
+                                        let response_payload = serde_json::to_vec(&transport_val).unwrap_or_default();
+                                        let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                            ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                            header.sequence_id,
+                                            0, 0,
+                                            response_payload.len() as u32
+                                        );
+                                        let _ = router.dispatch_packet(
+                                            ProcessIdentity::App,
+                                            &response_header,
+                                            &response_payload,
+                                        ).await;
                                     }
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::CommandResponse => {
