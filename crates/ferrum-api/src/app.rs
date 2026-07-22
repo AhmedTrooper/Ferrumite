@@ -1580,6 +1580,9 @@ mod tests {
 
     #[test]
     fn resolve_window_create_priority_cascade_js_overrides_config() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        
         let mut cfg = FerrumConfig::default();
         cfg.windows = vec![WindowConfig {
             label: "settings".into(),
@@ -1593,6 +1596,7 @@ mod tests {
             fullscreen: false,
             html_path: Some("ui/settings.html".into()),
             vibrancy: None,
+            ..Default::default()
         }];
 
         let core = FerrumEngineCore::bootstrap_for_test(cfg);
@@ -1612,6 +1616,9 @@ mod tests {
 
     #[test]
     fn resolve_window_create_falls_back_to_defaults() {
+        let rt = tokio::runtime::Runtime::new().unwrap();
+        let _guard = rt.enter();
+        
         let core = FerrumEngineCore::bootstrap_for_test(FerrumConfig::default());
         let js_args = serde_json::json!({});
         let config = resolve_window_create_config(&core, js_args);

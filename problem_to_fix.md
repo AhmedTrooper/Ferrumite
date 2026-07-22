@@ -282,7 +282,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | ID | Status | Title |
 |---|---|---|
 | P-01 | fixed | Reliable invoke channel |
-| P-02 | unsolved | Window query Promise round-trip |
+| P-02 | fixed | Window query Promise round-trip |
 | P-03 | unsolved | Full window JS surface |
 | P-04 | unsolved | Real window center |
 | P-05 | unsolved | alwaysOnTop / icon / geometry / theme |

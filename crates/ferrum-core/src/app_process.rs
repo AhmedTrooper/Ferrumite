@@ -352,7 +352,7 @@ struct SharedDelegateState {
     main_sender: IpcSender<Vec<u8>>,
     proxy: EventLoopProxy<AppEvent>,
     next_seq_id: std::sync::atomic::AtomicU32,
-    pending: std::sync::Mutex<HashMap<u32, String>>,
+    pending: std::sync::Mutex<HashMap<u32, (String, String)>>,
     /// Actions queued by Servo callbacks for `AppProcess` to apply on
     /// the next event-loop tick.
     actions: std::sync::Mutex<VecDeque<DelegateAction>>,
@@ -388,12 +388,18 @@ impl SharedDelegateState {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn register_pending(&self, seq: u32, js_id: String) {
-        self.pending.lock().unwrap().insert(seq, js_id);
+    fn register_pending(&self, seq: u32, window_label: String, js_id: String) {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.insert(seq, (window_label, js_id));
+        }
     }
 
-    fn take_pending(&self, seq: u32) -> Option<String> {
-        self.pending.lock().unwrap().remove(&seq)
+    fn take_pending(&self, seq: u32) -> Option<(String, String)> {
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.remove(&seq)
+        } else {
+            None
+        }
     }
 
     fn push_action(&self, action: DelegateAction) {
@@ -953,25 +959,21 @@ impl AppProcess {
                     }
                 }
             }
+            MessageType::CommandResponse => {
+                // P-21: CommandResponse carries the JS Promise
+                // resolution envelope. Resolve the matching
+                // callback by extracting the target window label from pending.
+                resolve_command_response(
+                    &mut self.registry,
+                    payload,
+                    header.sequence_id,
+                    &self.shared,
+                );
+            }
             _ => {
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {
-                        // P-21: CommandResponse carries the JS Promise
-                        // resolution envelope. Resolve the matching
-                        // callback before falling through to the generic
-                        // fan-out (which would have done nothing useful
-                        // anyway since the envelope isn't a
-                        // CustomEvent-shaped payload).
-                        if header.msg_type == MessageType::CommandResponse {
-                            resolve_command_response(
-                                &entry.webview,
-                                payload,
-                                header.sequence_id,
-                                &self.shared,
-                            );
-                        } else {
-                            dispatch_packet_to_webview(&entry.webview, header.msg_type, payload, header.sequence_id);
-                        }
+                        dispatch_packet_to_webview(&entry.webview, header.msg_type, payload, header.sequence_id);
                     }
                 }
             }
@@ -2153,7 +2155,7 @@ fn dispatch_packet_to_webview(
 /// side has already given up) we silently drop — there is no
 /// listener to surface it to anyway.
 fn resolve_command_response(
-    webview: &WebView,
+    registry: &mut WindowRegistry,
     payload: &[u8],
     sequence_id: u32,
     shared: &SharedDelegateState,
@@ -2162,14 +2164,20 @@ fn resolve_command_response(
         Ok(v) => v,
         Err(_) => serde_json::Value::Null,
     };
-    let js_id = match shared.take_pending(sequence_id) {
-        Some(id) => id,
+    let (window_label, js_id) = match shared.take_pending(sequence_id) {
+        Some(tuple) => tuple,
         None => {
             // Stale / unknown seq. Don't try to resolve a
             // nonexistent callback.
             return;
         }
     };
+    
+    let webview = match registry.get(&window_label) {
+        Some(entry) => &entry.webview,
+        None => return,
+    };
+
     let snippet = match envelope.get("err") {
         Some(err) => {
             let err_lit = serde_json::to_string(err).unwrap_or_else(|_| "\"plugin error\"".into());
@@ -2225,7 +2233,7 @@ impl WindowDelegate {
         }
 
         let seq = self.shared.alloc_seq();
-        self.shared.register_pending(seq, body.id.clone());
+        self.shared.register_pending(seq, self.window_label.clone(), body.id.clone());
         let req = CommandRequest {
             name: body.cmd,
             args: body.args,
@@ -3553,5 +3561,43 @@ mod tests {
         }
         
         assert_eq!(shared.pending.lock().unwrap().len(), 100, "Should have 100 pending callbacks");
+    }
+
+    #[test]
+    fn test_window_query_command_response_resolution() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        
+        let event_loop = builder.build().unwrap();
+
+        let proxy = event_loop.create_proxy();
+        let (tx, _rx) = ipc::channel().unwrap();
+        
+        let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState {
+            main_sender: tx,
+            proxy,
+            next_seq_id: std::sync::atomic::AtomicU32::new(1),
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            actions: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            security_policy: std::sync::RwLock::new(crate::app_process::SecurityPolicyPayload {
+                csp: "".to_string(),
+                allow_navigation: vec![],
+                allow_ipc: vec![],
+            }),
+        });
+
+        // Register a pending query from window "test_window" with JS callback "cb_query_123"
+        shared.register_pending(42, "test_window".to_string(), "cb_query_123".to_string());
+        
+        // Ensure take_pending retrieves it properly
+        let taken = shared.take_pending(42).expect("Should take pending query");
+        assert_eq!(taken.0, "test_window");
+        assert_eq!(taken.1, "cb_query_123");
     }
 }
