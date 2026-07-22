@@ -1,0 +1,13 @@
+{
+  "name": "@ferrumite/api",
+  "version": "0.1.0",
+  "description": "Ferrumite API package",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "tsc"
+  },
+  "devDependencies": {
+    "typescript": "^5.0.0"
+  }
+}

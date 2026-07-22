@@ -1072,7 +1072,7 @@ git add . && git commit -m "fix: replace unbounded IPC channels with bounded que
 
 ### P-30 — No TypeScript JS SDK package (`@ferrumite/api`)
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 DX gap — Electron/Tauri teams expect typed imports; Ferrumite only has an untyped injected string
 - **Why this blocks Tauri/Electron competition**:
   - Tauri: `import { invoke } from '@tauri-apps/api/core'` with full `.d.ts`.

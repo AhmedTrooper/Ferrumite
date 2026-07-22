@@ -3,3 +3,6 @@
 .puku-cli/
 target/
 boot.md
+node_modules/
+dist/
+bun.lockb
