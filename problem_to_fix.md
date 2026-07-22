@@ -393,9 +393,10 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 27 | **P-27** | ⬜ Asset server unauthenticated on localhost — any local process can scrape app assets |
 | 28 | **P-28** | ✅ Done — capability-scoped shell openUrl/openPath/showInFolder OS handoff APIs |
 | 29 | **P-29** | ✅ Done — fixed CLI path resolution via resolve_ferrum_api_dependency and implemented ferrumite bundle command for release artifacts |
-| 30 | **P-30** | ⬜ No TypeScript JS SDK package — only inline `INJECTED_SHIM` string; no `@ferrumite/api` types |
-| 31 | **P-31** | ⬜ Window geometry not persisted — README claims it; no save/restore across restarts |
-| 32 | **P-32** | ⬜ App/helper crash does not auto-restart — multi-process architecture without supervisor recovery |
+| 30 | **P-31** | ⬜ Window geometry not persisted — README claims it; no save/restore across restarts |
+| 31 | **P-32** | ⬜ App/helper crash does not auto-restart — multi-process architecture without supervisor recovery |
+| 32 | **P-35** | ⬜ FerrumIpcRouter Unbounded Queue Causes Potential OOM Under High-Frequency IPC |
+| 33 | **P-30** | ⬜ No TypeScript JS SDK package — `@ferrumite/api` types (deferred to end so SDK builds on finalized Rust code) |
 
 ---
 
@@ -967,39 +968,6 @@ git add . && git commit -m "feat: fix CLI path resolution and add ferrumite bund
 
 ---
 
-### P-30 — No TypeScript JS SDK package (`@ferrumite/api`)
-
-- **Status**: ⬜ Not started
-- **Severity**: 🟠 DX gap — Electron/Tauri teams expect typed imports; Ferrumite only has an untyped injected string
-- **Why this blocks Tauri/Electron competition**:
-  - Tauri: `import { invoke } from '@tauri-apps/api/core'` with full `.d.ts`.
-  - Electron: `@types/electron` + preload typings.
-  - Ferrumite: entire public JS surface is a multi-KB template literal `INJECTED_SHIM` in `app_process.rs`. No npm package, no TypeScript, no tree-shaking, no IDE autocomplete, no versioned API changelog for frontend teams.
-- **Root cause**:
-  - No `packages/api` / `npm` workspace.
-  - Shim is the only runtime; types cannot be imported by Vite/React apps.
-- **Files** (new package + glue):
-  - `packages/api/` (TypeScript source + generated `.d.ts`)
-  - `packages/api/package.json` (`@ferrumite/api`)
-  - `crates/ferrum-core/src/app_process.rs` (shim becomes thin bootstrap that defers to bundled ESM or keeps dual path)
-  - docs: how to `npm i @ferrumite/api` alongside Vite
-- **Approach**:
-  1. Author TypeScript modules mirroring shim namespaces: `core` (invoke/listen/emit), `window`, `fs`, `http`, `menu`, `shell`, `plugin`, `tray`, `updater`, `clipboard`, `dialog`, `notification`, `process`, `shortcut`.
-  2. Types for every invoke payload/result used by the framework.
-  3. Runtime: in production the injected shim still installs `window.ferrum`; the npm package is a typed facade over `window.ferrum` (same pattern as Tauri's API package).
-  4. CI: `tsc --noEmit` + publish workflow (manual tag).
-  5. Demo UI optionally imports types for editor experience even if runtime is shim.
-- **Acceptance**:
-  - `import { invoke } from '@ferrumite/api'` typechecks.
-  - Facade methods match shim 1:1 (snapshot test of exported names).
-  - Version aligned with workspace `0.1.0`.
-- **Commit**:
-```
-git add . && git commit -m "feat: add @ferrumite/api TypeScript SDK as typed facade over window.ferrum"
-```
-
----
-
 ### P-31 — Window geometry not persisted across restarts
 
 - **Status**: ⬜ Not started
@@ -1098,6 +1066,39 @@ git add . && git commit -m 'fix: resolve window visibility defaulting and explic
 - **Commit**:
 ```
 git add . && git commit -m "fix: replace unbounded IPC channels with bounded queues to prevent OOM on high-frequency events"
+```
+
+---
+
+### P-30 — No TypeScript JS SDK package (`@ferrumite/api`)
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 DX gap — Electron/Tauri teams expect typed imports; Ferrumite only has an untyped injected string
+- **Why this blocks Tauri/Electron competition**:
+  - Tauri: `import { invoke } from '@tauri-apps/api/core'` with full `.d.ts`.
+  - Electron: `@types/electron` + preload typings.
+  - Ferrumite: entire public JS surface is a multi-KB template literal `INJECTED_SHIM` in `app_process.rs`. No npm package, no TypeScript, no tree-shaking, no IDE autocomplete, no versioned API changelog for frontend teams.
+- **Root cause**:
+  - No `packages/api` / `npm` workspace.
+  - Shim is the only runtime; types cannot be imported by Vite/React apps.
+- **Files** (new package + glue):
+  - `packages/api/` (TypeScript source + generated `.d.ts`)
+  - `packages/api/package.json` (`@ferrumite/api`)
+  - `crates/ferrum-core/src/app_process.rs` (shim becomes thin bootstrap that defers to bundled ESM or keeps dual path)
+  - docs: how to `npm i @ferrumite/api` alongside Vite
+- **Approach**:
+  1. Author TypeScript modules mirroring shim namespaces: `core` (invoke/listen/emit), `window`, `fs`, `http`, `menu`, `shell`, `plugin`, `tray`, `updater`, `clipboard`, `dialog`, `notification`, `process`, `shortcut`.
+  2. Types for every invoke payload/result used by the framework.
+  3. Runtime: in production the injected shim still installs `window.ferrum`; the npm package is a typed facade over `window.ferrum` (same pattern as Tauri's API package).
+  4. CI: `tsc --noEmit` + publish workflow (manual tag).
+  5. Demo UI optionally imports types for editor experience even if runtime is shim.
+- **Acceptance**:
+  - `import { invoke } from '@ferrumite/api'` typechecks.
+  - Facade methods match shim 1:1 (snapshot test of exported names).
+  - Version aligned with workspace `0.1.0`.
+- **Commit**:
+```
+git add . && git commit -m "feat: add @ferrumite/api TypeScript SDK as typed facade over window.ferrum"
 ```
 
 ---
