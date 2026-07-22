@@ -1003,7 +1003,7 @@ git add . && git commit -m "feat: persist and restore per-label window geometry 
 
 ### P-32 — App / helper process crash does not auto-restart
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 Reliability gap — multi-process architecture becomes a liability without supervision
 - **Why this blocks Tauri/Electron competition**:
   - Electron: renderer crash → `render-process-gone` → apps routinely reload; main can respawn.

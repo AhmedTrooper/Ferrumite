@@ -602,6 +602,15 @@ impl App {
             .to_str()
             .ok_or_else(|| FerrumError::BootstrapError("Invalid helper path".to_string()))?;
 
+        let first_config = build_first_window_config(
+            &self.window_builder,
+            self.html_path.as_ref(),
+            &self.core.config(),
+        );
+        let mut attempts = 0;
+        let helper_restart = self.core.config().app.helper_restart.clone();
+
+        loop {
         // Create a one-shot OS-level IPC server. The helper connects
         // to it via `IpcSender::connect(name)`, performs the standard
         // `HandshakeMessage` exchange, and runs the winit + Servo +
@@ -810,11 +819,7 @@ impl App {
         // (if any). Send it as a `WindowCreate` IPC packet so the
         // helper can construct the first winit Window + WebView on
         // its event-loop thread.
-        let first_config = build_first_window_config(
-            &self.window_builder,
-            self.html_path.as_ref(),
-            &self.core.config(),
-        );
+        // `first_config` is defined outside the loop to be reused on restart.
         let core_for_first = Arc::clone(&self.core);
         let first_config_clone = first_config.clone();
         std::thread::spawn(move || {
@@ -998,8 +1003,42 @@ impl App {
         let status = child
             .wait()
             .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?;
-        if !status.success() {
-            eprintln!("[Main] Helper exited with non-zero status: {status:?}");
+        let exit_code = status.code().unwrap_or(1);
+        
+        let payload = ferrum_ipc_protocol::messages::HelperExitedPayload {
+            helper_type: "app".to_string(),
+            pid: child.id(),
+            exit_code: Some(exit_code),
+        };
+        let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+        let msg_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+            ferrum_ipc_protocol::messages::MessageType::HelperExited,
+            0, 0, 0,
+            payload_bytes.len() as u32,
+        );
+        let router_clone = std::sync::Arc::clone(&self.core.router());
+        std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            rt.block_on(async move {
+                let _ = router_clone.dispatch_packet(ferrum_core::ipc::ProcessIdentity::Main, &msg_header, &payload_bytes).await;
+            });
+        });
+
+        if status.success() {
+            break;
+        }
+
+        eprintln!("[Main] Helper exited with non-zero status: {status:?}");
+
+        if !helper_restart.enabled || attempts >= helper_restart.max_attempts {
+            eprintln!("[Main] App helper exceeded max restart attempts. Exiting Main.");
+            std::process::exit(1);
+        }
+
+        attempts += 1;
+        let backoff = helper_restart.backoff_ms * (1 << (attempts - 1));
+        eprintln!("[Main] App helper crashed, restarting in {}ms (attempt {})", backoff, attempts);
+        std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
         }
 
         // Tear down the core so the run_loop task exits cleanly.
@@ -1312,6 +1351,14 @@ fn spawn_plugin_broker_and_instances(
     helper_binary_path: &str,
     core: &Arc<FerrumEngineCore>,
 ) -> Result<SpawnedMesh> {
+    spawn_plugin_broker_and_instances_with_attempts(helper_binary_path, core, 0)
+}
+
+fn spawn_plugin_broker_and_instances_with_attempts(
+    helper_binary_path: &str,
+    core: &Arc<FerrumEngineCore>,
+    attempts: u32,
+) -> Result<SpawnedMesh> {
     use crate::error::FerrumError;
     use ferrum_core::ipc::{FerrumIpcRouter, ProcessIdentity};
     use ferrum_ipc_protocol::codec::serialize_header;
@@ -1406,12 +1453,43 @@ fn spawn_plugin_broker_and_instances(
         .expect("Failed to spawn plugin-broker-register thread");
     let _ = handle.join();
 
-    // Spawn a reaper thread so a crashed broker doesn't become a
-    // zombie. (The Main process already kills children via the OS
-    // when it exits, but a crash mid-session should at least be
-    // logged.)
+    // Spawn a reaper thread to supervise the broker.
+    let core_for_reaper = Arc::clone(core);
+    let helper_path_for_reaper = helper_binary_path.to_string();
     std::thread::spawn(move || {
-        let _ = child.wait();
+        let status = child.wait();
+        let exit_code = status.map(|s| s.code().unwrap_or(1)).unwrap_or(1);
+        
+        let payload = ferrum_ipc_protocol::messages::HelperExitedPayload {
+            helper_type: "plugin-broker".to_string(),
+            pid: child.id(),
+            exit_code: Some(exit_code),
+        };
+        let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+        let msg_header = MessageHeader::new(
+            MessageType::HelperExited,
+            0, 0, 0,
+            payload_bytes.len() as u32,
+        );
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let router_clone = Arc::clone(&core_for_reaper.router());
+        rt.block_on(async move {
+            let _ = router_clone.dispatch_packet(ProcessIdentity::Main, &msg_header, &payload_bytes).await;
+        });
+
+        let helper_restart = core_for_reaper.config().app.helper_restart.clone();
+        if exit_code != 0 && helper_restart.enabled && attempts < helper_restart.max_attempts {
+            let next_attempts = attempts + 1;
+            let backoff = helper_restart.backoff_ms * (1 << attempts);
+            eprintln!("[Main] Broker crashed, restarting in {}ms (attempt {})", backoff, next_attempts);
+            std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
+            
+            if let Ok(_spawned) = spawn_plugin_broker_and_instances_with_attempts(&helper_path_for_reaper, &core_for_reaper, next_attempts) {
+                // The broker will send PluginSpawned packets which run_loop will handle.
+            }
+        } else if exit_code != 0 {
+            eprintln!("[Main] Broker exceeded max restart attempts.");
+        }
     });
 
     // 2. For each configured instance, build a `PluginSpawn`

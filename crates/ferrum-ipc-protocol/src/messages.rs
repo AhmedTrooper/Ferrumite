@@ -254,10 +254,10 @@ pub enum MessageType {
     /// Payload is [`GlobalShortcutEventPayload`]. P-24.
     GlobalShortcutEvent = 62,
     /// Main → App helper: apply the security policy (navigation
-    /// allowlist, CSP value, IPC origin allowlist) **once** right
-    /// after the helper registers. Payload is
-    /// [`SecurityPolicyPayload`]. P-25.
     ApplySecurityPolicy = 63,
+    /// Internal: A framework-owned helper process (App, Broker, etc) exited unexpectedly.
+    /// Emitted by the supervisor thread to the Main event loop for respawn/crash handling. P-32.
+    HelperExited = 64,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -295,6 +295,13 @@ pub struct TrayEventPayload {
     pub kind: String,
     pub id: String,
     pub button: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HelperExitedPayload {
+    pub helper_type: String,
+    pub pid: u32,
+    pub exit_code: Option<i32>,
 }
 
 /// Wire-format payload for `MessageType::EmitEventTo` (P-13).

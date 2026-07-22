@@ -278,6 +278,10 @@ impl FerrumEngineCore {
         }
     }
 
+    pub fn plugin_workers(&self) -> Arc<parking_lot::Mutex<std::collections::HashMap<String, u32>>> {
+        Arc::clone(&self.plugin_workers)
+    }
+
     /// Install the rollback registry handle after `App::run` has
     /// opened it. P-20.
     pub fn set_rollback_registry(&self, registry: Arc<ferrum_updater::RollbackRegistry>) {

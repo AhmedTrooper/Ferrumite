@@ -3,10 +3,41 @@ use std::collections::HashMap;
 use std::fs;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct AppConfig {
-    pub name: String,
-    pub version: String,
+pub struct HelperRestartConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_max_attempts")]
+    pub max_attempts: u32,
+    #[serde(default = "default_backoff_ms")]
+    pub backoff_ms: u64,
 }
+
+impl Default for HelperRestartConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            max_attempts: 5,
+            backoff_ms: 1000,
+        }
+    }
+}
+
+fn default_true() -> bool { true }
+fn default_max_attempts() -> u32 { 5 }
+fn default_backoff_ms() -> u64 { 1000 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppConfig {
+    #[serde(default = "default_app_name")]
+    pub name: String,
+    #[serde(default = "default_app_version")]
+    pub version: String,
+    #[serde(default)]
+    pub helper_restart: HelperRestartConfig,
+}
+
+fn default_app_name() -> String { "Ferrumite App".to_string() }
+fn default_app_version() -> String { "0.1.0".to_string() }
 
 fn default_serve_dir() -> String {
     "ui/".to_string()
@@ -241,8 +272,9 @@ impl DeepLinksConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            name: "Ferrumite App".to_string(),
-            version: "0.1.0".to_string(),
+            name: default_app_name(),
+            version: default_app_version(),
+            helper_restart: HelperRestartConfig::default(),
         }
     }
 }
