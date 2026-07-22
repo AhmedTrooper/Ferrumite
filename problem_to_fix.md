@@ -96,7 +96,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Center places window on current/primary monitor work area using real geometry; works on Linux/macOS/Windows code paths.
 
 ### P-05 — Missing shell window APIs needed for Tauri/Electron-class apps
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar B)
 - **evidence:** No production `always_on_top`, window/app icon set-at-runtime, outer position/size getters as first-class invoke, theme (light/dark/system) window hint beyond partial events.
 - **Done when:** Documented invoke/JS APIs for: alwaysOnTop, setIcon (path or RGBA), getPosition/getSize (or equivalent), setTheme or clear theme API; implemented on App process via winit where available, with capability rules.
@@ -285,7 +285,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-02 | fixed | Window query Promise round-trip |
 | P-03 | fixed | Full window JS surface |
 | P-04 | fixed | Real window center |
-| P-05 | unsolved | alwaysOnTop / icon / geometry / theme |
+| P-05 | fixed | alwaysOnTop / icon / geometry / theme |
 | P-06 | unsolved | Sandbox strict policy |
 | P-07 | unsolved | Glob matcher complete |
 | P-08 | unsolved | Secure permission templates |
@@ -311,7 +311,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 3 / 29  
+**Fixed count:** 4 / 29  
 **Overall completeness (contract):** **~55%** now → **95–100%** when 29/29 fixed.
 
 ---

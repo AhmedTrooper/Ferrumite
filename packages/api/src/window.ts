@@ -25,3 +25,8 @@ export function isVisible(label?: string): Promise<boolean> { return window.ferr
 export function isMaximized(label?: string): Promise<boolean> { return window.ferrum.window.isMaximized(label); }
 export function isMinimized(label?: string): Promise<boolean> { return window.ferrum.window.isMinimized(label); }
 export function onEvent(name: string, cb: (e: any) => void): () => void { return window.ferrum.window.onEvent(name, cb); }
+export function alwaysOnTop(always: boolean, label?: string): Promise<any> { return window.ferrum.window.alwaysOnTop(always, label); }
+export function setIcon(opts: { path?: string, rgba?: number[], width?: number, height?: number }, label?: string): Promise<any> { return window.ferrum.window.setIcon(opts, label); }
+export function setTheme(theme: 'light' | 'dark' | 'system' | null, label?: string): Promise<any> { return window.ferrum.window.setTheme(theme, label); }
+export function getPosition(label?: string): Promise<{x: number, y: number}> { return window.ferrum.window.getPosition(label); }
+export function getSize(label?: string): Promise<{width: number, height: number}> { return window.ferrum.window.getSize(label); }

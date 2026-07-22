@@ -405,7 +405,7 @@ impl FerrumEngineCore {
                                                 &response_header,
                                                 &response_payload,
                                             ).await;
-                                        } else if req.name == "window:is_visible" || req.name == "window:is_maximized" || req.name == "window:is_minimized" {
+                                        } else if req.name == "window:is_visible" || req.name == "window:is_maximized" || req.name == "window:is_minimized" || req.name == "window:get_position" || req.name == "window:get_size" {
                                             if !self.enforcer().verify_generic_permission(&req.name) {
                                                 let err_envelope = serde_json::json!({
                                                     "err": format!("Permission denied: {}", req.name)

@@ -225,6 +225,46 @@ window.ferrum.invoke('window:create', {
 });
 ```
 
+### L. Always On Top (`window:always_on_top`)
+Pins the window to always display above other windows.
+*   **Arguments**: `{ always_on_top: boolean }`
+
+```javascript
+window.ferrum.invoke('window:always_on_top', { always_on_top: true });
+```
+
+### M. Set Window Icon (`window:set_icon`)
+Changes the window icon at runtime using a file path or raw RGBA bytes.
+*   **Arguments**: `{ path: string }` or `{ rgba: number[], width: number, height: number }`
+
+```javascript
+window.ferrum.invoke('window:set_icon', { path: "assets/icon.png" });
+```
+
+### N. Set Window Theme (`window:set_theme`)
+Overrides the OS window theme (light/dark) for the window decorations.
+*   **Arguments**: `{ theme: 'light' | 'dark' | 'system' | null }`
+
+```javascript
+window.ferrum.invoke('window:set_theme', { theme: "dark" });
+```
+
+### O. Get Window Position (`window:get_position`)
+Retrieves the outer position of the window on the screen.
+
+```javascript
+const pos = await window.ferrum.invoke('window:get_position');
+console.log("X:", pos.x, "Y:", pos.y);
+```
+
+### P. Get Window Size (`window:get_size`)
+Retrieves the outer size of the window in logical pixels.
+
+```javascript
+const size = await window.ferrum.invoke('window:get_size');
+console.log("Width:", size.width, "Height:", size.height);
+```
+
 ---
 
 ## 4. Multi-Window Viewport Navigation Patterns

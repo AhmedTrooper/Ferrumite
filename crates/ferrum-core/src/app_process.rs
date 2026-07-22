@@ -1196,6 +1196,61 @@ impl AppProcess {
             "reload" => {
                 let _ = entry.webview.evaluate_javascript("window.location.reload();", |_| ());
             }
+            "always_on_top" => {
+                let always = cmd.args.get("always_on_top").and_then(|v| v.as_bool()).unwrap_or(false);
+                let level = if always {
+                    winit::window::WindowLevel::AlwaysOnTop
+                } else {
+                    winit::window::WindowLevel::Normal
+                };
+                win.set_window_level(level);
+            }
+            "set_icon" => {
+                if let Some(rgba_val) = cmd.args.get("rgba").and_then(|v| v.as_array()) {
+                    let mut rgba = Vec::with_capacity(rgba_val.len());
+                    for v in rgba_val {
+                        if let Some(n) = v.as_u64() {
+                            rgba.push(n as u8);
+                        }
+                    }
+                    let width = cmd.args.get("width").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
+                    let height = cmd.args.get("height").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
+                    if let Ok(icon) = winit::window::Icon::from_rgba(rgba, width, height) {
+                        win.set_window_icon(Some(icon));
+                    }
+                } else if let Some(path) = cmd.args.get("path").and_then(|v| v.as_str()) {
+                    if let Ok(img) = image::open(path) {
+                        let rgba = img.into_rgba8();
+                        let (width, height) = rgba.dimensions();
+                        if let Ok(icon) = winit::window::Icon::from_rgba(rgba.into_raw(), width, height) {
+                            win.set_window_icon(Some(icon));
+                        }
+                    }
+                } else {
+                    win.set_window_icon(None);
+                }
+            }
+            "set_theme" => {
+                if let Some(theme_str) = cmd.args.get("theme").and_then(|v| v.as_str()) {
+                    match theme_str {
+                        "light" => win.set_theme(Some(winit::window::Theme::Light)),
+                        "dark" => win.set_theme(Some(winit::window::Theme::Dark)),
+                        _ => win.set_theme(None),
+                    }
+                } else {
+                    win.set_theme(None);
+                }
+            }
+            "get_position" => {
+                let pos = win.outer_position().unwrap_or(winit::dpi::PhysicalPosition::new(0, 0));
+                let v = serde_json::json!({ "x": pos.x, "y": pos.y });
+                self.send_query_result_value(&cmd.window_label, "get_position", v, sequence_id);
+            }
+            "get_size" => {
+                let size = win.outer_size();
+                let v = serde_json::json!({ "width": size.width, "height": size.height });
+                self.send_query_result_value(&cmd.window_label, "get_size", v, sequence_id);
+            }
             "is_visible" => {
                 let v = win.is_visible().unwrap_or(false);
                 self.send_query_result(&cmd.window_label, "is_visible", v, sequence_id);
@@ -2488,6 +2543,18 @@ const INJECTED_SHIM: &str = r#"(function() {
             isVisible: function(label) { return window.ferrum.invoke('window:is_visible', { label: label }); },
             isMaximized: function(label) { return window.ferrum.invoke('window:is_maximized', { label: label }); },
             isMinimized: function(label) { return window.ferrum.invoke('window:is_minimized', { label: label }); },
+            alwaysOnTop: function(always_on_top, label) { return window.ferrum.invoke('window:always_on_top', { always_on_top: !!always_on_top, label: label }); },
+            setIcon: function(opts, label) {
+                var payload = { label: label };
+                if (opts.path) payload.path = String(opts.path);
+                if (opts.rgba) payload.rgba = opts.rgba;
+                if (opts.width) payload.width = opts.width;
+                if (opts.height) payload.height = opts.height;
+                return window.ferrum.invoke('window:set_icon', payload);
+            },
+            setTheme: function(theme, label) { return window.ferrum.invoke('window:set_theme', { theme: theme ? String(theme) : null, label: label }); },
+            getPosition: function(label) { return window.ferrum.invoke('window:get_position', { label: label }); },
+            getSize: function(label) { return window.ferrum.invoke('window:get_size', { label: label }); },
             onEvent: function(name, cb) {
                 var key = String(name);
                 if (!window.__ferrum_window_listeners[key]) {

@@ -320,6 +320,9 @@ impl AppBuilder {
             ("window:go-back", "go_back"),
             ("window:go-forward", "go_forward"),
             ("window:reload", "reload"),
+            ("window:always_on_top", "always_on_top"),
+            ("window:set_icon", "set_icon"),
+            ("window:set_theme", "set_theme"),
         ];
 
         for (invoke_name, internal_cmd) in window_commands {
