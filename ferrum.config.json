@@ -61,6 +61,13 @@
         "identifier": "window:drag"
       },
       {
+        "identifier": "window:center"
+      },
+      {
+        "identifier": "shell:open-url",
+        "allow": ["https://*"]
+      },
+      {
         "identifier": "window:minimize"
       },
       {

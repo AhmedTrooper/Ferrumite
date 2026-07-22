@@ -607,6 +607,38 @@
             input:checked + .slider:before {
                 transform: translateX(20px);
             }
+
+            /* Responsive Design */
+            @media (max-width: 768px) {
+                .sidebar {
+                    position: absolute;
+                    left: -280px;
+                    transition: left 0.3s ease;
+                    height: 100%;
+                    box-shadow: var(--shadow-lg);
+                }
+                .sidebar.open {
+                    left: 0;
+                }
+                .main-wrapper {
+                    width: 100%;
+                }
+                .grid-bento {
+                    grid-template-columns: 1fr;
+                }
+                .grid-stats {
+                    grid-template-columns: 1fr;
+                }
+                .topbar {
+                    padding: 0 16px;
+                }
+                .search-bar {
+                    display: none;
+                }
+                #mobile-menu-btn {
+                    display: flex !important;
+                }
+            }
         </style>
     </head>
     <body>
@@ -722,12 +754,17 @@
         <div class="main-wrapper">
             <!-- Topbar -->
             <header class="topbar">
-                <div class="search-bar">
-                    <i class="fa-solid fa-magnifying-glass text-secondary"></i>
-                    <input
-                        type="text"
-                        placeholder="Search across dashboard..."
-                    />
+                <div style="display: flex; align-items: center; gap: 16px;">
+                    <button class="action-btn" id="mobile-menu-btn" style="display: none;">
+                        <i class="fa-solid fa-bars"></i>
+                    </button>
+                    <div class="search-bar">
+                        <i class="fa-solid fa-magnifying-glass text-secondary"></i>
+                        <input
+                            type="text"
+                            placeholder="Search across dashboard..."
+                        />
+                    </div>
                 </div>
 
                 <div class="topbar-actions">
@@ -963,6 +1000,28 @@
                                     </tr>
                                 </tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    <!-- API Sandbox Section -->
+                    <div class="card" style="margin-top: 32px;">
+                        <h2 class="card-title">Ferrumite API Sandbox</h2>
+                        <div style="display: flex; flex-wrap: wrap; gap: 12px;">
+                            <button class="btn-primary" id="btn-api-center">
+                                <i class="fa-solid fa-crosshairs"></i> Center Window
+                            </button>
+                            <button class="btn-secondary" id="btn-api-github" style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 8px; font-weight: 500;">
+                                <i class="fa-brands fa-github"></i> Open URL (Shell)
+                            </button>
+                            <button class="btn-secondary" id="btn-api-fs" style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 8px; font-weight: 500;">
+                                <i class="fa-solid fa-folder-open"></i> Read AppData (FS)
+                            </button>
+                            <button class="btn-secondary" id="btn-api-focus" style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 8px; font-weight: 500;">
+                                <i class="fa-solid fa-eye"></i> Focus Window
+                            </button>
+                        </div>
+                        <div id="api-log" style="margin-top: 16px; padding: 16px; background: rgba(0,0,0,0.05); border-radius: 8px; font-family: monospace; font-size: 0.85rem; color: var(--text-secondary); min-height: 50px;">
+                            API output will appear here...
                         </div>
                     </div>
                 </section>
@@ -1410,6 +1469,67 @@
                     }
                 });
             }
+
+            // Mobile menu toggle
+            const mobileMenuBtn = document.getElementById("mobile-menu-btn");
+            if (mobileMenuBtn) {
+                mobileMenuBtn.addEventListener("click", () => {
+                    document.querySelector(".sidebar").classList.toggle("open");
+                });
+            }
+
+            // API Demos
+            function logApi(msg) {
+                const el = document.getElementById("api-log");
+                if(el) {
+                    el.innerText = msg;
+                }
+            }
+
+            document.getElementById("btn-api-center")?.addEventListener("click", async () => {
+                if(window.ferrum) {
+                    try {
+                        await window.ferrum.invoke("window:center");
+                        logApi("Success: window:center invoked.");
+                    } catch(e) {
+                        logApi("Error: " + JSON.stringify(e));
+                    }
+                } else { logApi("window.ferrum not available"); }
+            });
+
+            document.getElementById("btn-api-github")?.addEventListener("click", async () => {
+                if(window.ferrum) {
+                    try {
+                        await window.ferrum.invoke("shell:open-url", { url: "https://github.com" });
+                        logApi("Success: shell:open-url invoked for https://github.com");
+                    } catch(e) {
+                        logApi("Error: " + JSON.stringify(e));
+                    }
+                } else { logApi("window.ferrum not available"); }
+            });
+
+            document.getElementById("btn-api-fs")?.addEventListener("click", async () => {
+                if(window.ferrum) {
+                    try {
+                        // Assuming fs:read accepts a path
+                        const res = await window.ferrum.invoke("fs:read", { path: "$APP_DATA/config.json" });
+                        logApi("Success fs:read: " + JSON.stringify(res));
+                    } catch(e) {
+                        logApi("Error/Not Found fs:read: " + JSON.stringify(e));
+                    }
+                } else { logApi("window.ferrum not available"); }
+            });
+
+            document.getElementById("btn-api-focus")?.addEventListener("click", async () => {
+                if(window.ferrum) {
+                    try {
+                        await window.ferrum.invoke("window:focus");
+                        logApi("Success: window:focus invoked.");
+                    } catch(e) {
+                        logApi("Error: " + JSON.stringify(e));
+                    }
+                } else { logApi("window.ferrum not available"); }
+            });
         </script>
     </body>
 </html>

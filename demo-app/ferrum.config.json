@@ -52,6 +52,9 @@
         "identifier": "window:drag"
       },
       {
+        "identifier": "window:center"
+      },
+      {
         "identifier": "window:minimize"
       },
       {
