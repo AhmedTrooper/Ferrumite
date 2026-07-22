@@ -223,7 +223,7 @@ mod tests {
         std::fs::write(tmp.join("hello.html"), b"<h1>Hello Ferrumite</h1>").unwrap();
 
         // ── Test 1: server binds and stores port ─────────────────────────────
-        start_asset_server(tmp.to_str().unwrap(), None).await;
+        start_asset_server(tmp.to_str().unwrap(), None, None).await;
         let port = *FERRUM_ASSET_PORT
             .get()
             .expect("port should be set after start");

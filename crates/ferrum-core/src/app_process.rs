@@ -2382,6 +2382,18 @@ const INJECTED_SHIM: &str = r#"(function() {
                 return bytes.replace(/^\s+|\s+$/g, '');
             }
         },
+        http: {
+            fetch: function(url, options) {
+                options = options || {};
+                return window.ferrum.invoke('http:fetch', {
+                    url: url,
+                    method: options.method || 'GET',
+                    headers: options.headers || null,
+                    body: options.body == null ? null : String(options.body),
+                    timeout_ms: options.timeout_ms || options.timeout || null
+                });
+            }
+        },
         net: {
             // Configure the proxy layer. `scope` is one of
             //   'call' | 'window' | 'app' | 'global'

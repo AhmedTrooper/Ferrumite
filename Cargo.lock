@@ -2702,6 +2702,7 @@ dependencies = [
  "parking_lot",
  "percent-encoding",
  "raw-window-handle",
+ "reqwest",
  "rustls",
  "serde",
  "serde_json",

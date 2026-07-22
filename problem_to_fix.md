@@ -389,7 +389,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 23 | **P-23** | ⬜ Native application menu bar missing — Electron `Menu` / Tauri `muda` table stakes |
 | 24 | **P-24** | ✅ OS-global shortcuts missing — only in-window winit matching; no `globalShortcut` equivalent |
 | 25 | **P-25** | ⬜ Navigation allowlist + CSP not enforced — WebView can navigate anywhere; no CSP headers on asset server |
-| 26 | **P-26** | ⬜ `network:fetch` capability is config-only — enforcer exists, no app-side HTTP invoke command |
+| 26 | **P-26** | ✅ Done — `http:fetch` invoke command backed by `ProxyClient` and `CentralizedCapabilityEnforcer` + `window.ferrum.http.fetch` |
 | 27 | **P-27** | ⬜ Asset server unauthenticated on localhost — any local process can scrape app assets |
 | 28 | **P-28** | ⬜ No `shell.open` / open path / open URL — tauri-plugin-shell / Electron `shell` parity |
 | 29 | **P-29** | ⬜ Production bundler + CLI path hardcoding — no NSIS/DMG/AppImage/MSI; scaffold embeds absolute monorepo path |
@@ -839,7 +839,7 @@ git add . && git commit -m "feat: enforce navigation allowlist and CSP headers m
 
 ### P-26 — `network:fetch` capability exists in config but no app HTTP command
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature + security gap — apps either use unscoped browser fetch or cannot call allow-listed APIs from Rust
 - **Why this blocks Tauri/Electron competition**:
   - Tauri: `http` plugin with scope (`https://api.github.com/*`) — browser CORS is bypassed safely under capability rules.
