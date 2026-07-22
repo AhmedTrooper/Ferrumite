@@ -175,6 +175,14 @@ fn attrs_from_config(cfg: &WindowConfig) -> WindowAttributes {
     } else {
         attrs
     };
+    let attrs = match (cfg.x, cfg.y) {
+        (Some(x), Some(y)) => attrs.with_position(PhysicalPosition::new(x as i32, y as i32)),
+        _ => attrs,
+    };
+    let attrs = match cfg.maximized {
+        Some(m) => attrs.with_maximized(m),
+        None => attrs,
+    };
     attrs
         .with_resizable(cfg.resizable)
         .with_decorations(cfg.decorations)
@@ -511,6 +519,9 @@ struct AppProcess {
     global_hotkey_manager: Option<global_hotkey::GlobalHotKeyManager>,
     /// Mapping of global hotkey IDs back to their registered strings.
     global_hotkeys: std::collections::HashMap<u32, (String, String, global_hotkey::hotkey::HotKey)>,
+    window_states: std::collections::HashMap<String, crate::window_state::WindowGeometry>,
+    window_state_dirty: bool,
+    last_window_state_change: Option<std::time::Instant>,
 }
 
 impl AppProcess {
@@ -546,6 +557,49 @@ impl AppProcess {
             },
             global_hotkey_manager: global_hotkey::GlobalHotKeyManager::new().ok(),
             global_hotkeys: std::collections::HashMap::new(),
+            window_states: crate::window_state::load_window_states(&crate::window_state::window_state_file_path()),
+            window_state_dirty: false,
+            last_window_state_change: None,
+        }
+    }
+
+    fn update_window_state(&mut self, label: &str) {
+        let Some(entry) = self.registry.get(label) else { return };
+        if !entry.config.remember_state {
+            return;
+        }
+        let window = &entry.window;
+        let pos = window.outer_position().unwrap_or_default();
+        let size = window.inner_size();
+        let maximized = window.is_maximized();
+
+        let state = crate::window_state::WindowGeometry {
+            x: pos.x,
+            y: pos.y,
+            width: size.width,
+            height: size.height,
+            maximized,
+        };
+        self.window_states.insert(label.to_string(), state);
+        self.window_state_dirty = true;
+        self.last_window_state_change = Some(std::time::Instant::now());
+    }
+
+    fn flush_window_state_if_dirty(&mut self) {
+        if self.window_state_dirty {
+            if let Some(t) = self.last_window_state_change {
+                if t.elapsed() >= std::time::Duration::from_millis(200) {
+                    self.flush_window_state_now();
+                }
+            }
+        }
+    }
+
+    fn flush_window_state_now(&mut self) {
+        if self.window_state_dirty {
+            let path = crate::window_state::window_state_file_path();
+            let _ = crate::window_state::save_window_states(&path, &self.window_states);
+            self.window_state_dirty = false;
         }
     }
 
@@ -1347,10 +1401,38 @@ impl AppProcess {
     fn create_window(
         &mut self,
         event_loop: &winit::event_loop::ActiveEventLoop,
-        cfg: WindowConfig,
+        mut cfg: WindowConfig,
         url: Option<String>,
     ) {
         println!("[App] create_window started for label={}", cfg.label);
+        if cfg.remember_state {
+            if let Some(saved) = self.window_states.get(&cfg.label) {
+                let monitors: Vec<crate::window_state::MonitorRect> = event_loop
+                    .available_monitors()
+                    .map(|m| crate::window_state::MonitorRect {
+                        x: m.position().x,
+                        y: m.position().y,
+                        width: m.size().width,
+                        height: m.size().height,
+                    })
+                    .collect();
+                let primary: Option<crate::window_state::MonitorRect> = event_loop
+                    .primary_monitor()
+                    .map(|m| crate::window_state::MonitorRect {
+                        x: m.position().x,
+                        y: m.position().y,
+                        width: m.size().width,
+                        height: m.size().height,
+                    });
+                let clamped = crate::window_state::clamp_geometry_to_monitors(saved, &monitors, primary);
+                cfg.x = Some(clamped.x as f64);
+                cfg.y = Some(clamped.y as f64);
+                cfg.width = clamped.width as f64;
+                cfg.height = clamped.height as f64;
+                cfg.maximized = Some(clamped.maximized);
+            }
+        }
+
         if let Err(e) = self.ensure_servo() {
             println!("[App] ensure_servo: {e}");
             return;
@@ -1466,6 +1548,10 @@ impl ApplicationHandler<AppEvent> for AppProcess {
         self.pump_ipc();
     }
 
+    fn about_to_wait(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        self.flush_window_state_if_dirty();
+    }
+
     fn user_event(&mut self, event_loop: &winit::event_loop::ActiveEventLoop, event: AppEvent) {
         self.pump_ipc();
         match event {
@@ -1504,6 +1590,8 @@ impl ApplicationHandler<AppEvent> for AppProcess {
 
         match event {
             WinitWindowEvent::CloseRequested => {
+                self.update_window_state(&label);
+                self.flush_window_state_now();
                 // Honor the JS-side handshake: if no close is in flight yet,
                 // send `close-requested` to JS and let the OS close cancel.
                 // We `prevent_default` semantics by NOT destroying here;
@@ -1529,6 +1617,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                         "height": size.height,
                     })),
                 );
+                self.update_window_state(&label);
             }
             WinitWindowEvent::Moved(pos) => {
                 self.emit_window_event(
@@ -1539,6 +1628,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                         "y": pos.y,
                     })),
                 );
+                self.update_window_state(&label);
             }
             WinitWindowEvent::Focused(focused) => {
                 self.emit_window_event(
@@ -1674,6 +1764,7 @@ fn config_change_detail(p: &ConfigChangedPayload) -> serde_json::Value {
         }
         ConfigScope::App => serde_json::json!({ "kind": "app" }),
         ConfigScope::Global => serde_json::json!({ "kind": "global" }),
+        ConfigScope::WindowState => serde_json::json!({ "kind": "window-state" }),
     };
     let origin = match p.origin {
         ConfigChangeWireOrigin::Memory => "memory",
@@ -3313,6 +3404,7 @@ mod tests {
             fullscreen: false,
             html_path: None,
             vibrancy: None,
+            ..WindowConfig::default()
         };
         let _ = attrs_from_config(&cfg);
     }

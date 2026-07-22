@@ -20,6 +20,8 @@ pub enum Scope {
     /// Global fallback config. Shared across all apps that use the same
     /// config root.
     Global,
+    /// Window geometry state persistence scope.
+    WindowState,
 }
 
 impl Scope {

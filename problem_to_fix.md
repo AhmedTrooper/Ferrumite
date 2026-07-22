@@ -970,7 +970,7 @@ git add . && git commit -m "feat: fix CLI path resolution and add ferrumite bund
 
 ### P-31 — Window geometry not persisted across restarts
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟡 Product gap — README claims window state persistence; users re-position every launch
 - **Why this blocks Tauri/Electron competition**:
   - Electron: `electron-window-state` is ubiquitous.

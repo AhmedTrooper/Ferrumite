@@ -7,6 +7,7 @@ pub mod ipc;
 pub mod menu;
 pub mod plugin_host;
 pub mod plugin_worker;
+pub mod window_state;
 
 pub use ferrum_macro::ferrum_command as command;
 
@@ -1342,6 +1343,7 @@ fn register_config_commands(
             WireScope::Window { label } => Scope::Window { label },
             WireScope::App => Scope::App,
             WireScope::Global => Scope::Global,
+            WireScope::WindowState => Scope::WindowState,
         }
     }
 
@@ -1522,6 +1524,7 @@ fn install_config_change_forwarder(
             Scope::Window { label } => WireScope::Window { label: label.clone() },
             Scope::App => WireScope::App,
             Scope::Global => WireScope::Global,
+            Scope::WindowState => WireScope::WindowState,
         }
     }
 

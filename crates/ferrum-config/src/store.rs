@@ -107,6 +107,7 @@ impl ConfigStore {
             Scope::Window { label } => format!("window-{}", sanitize(label)),
             Scope::App => "app".to_string(),
             Scope::Global => "global".to_string(),
+            Scope::WindowState => "window-state".to_string(),
         };
         self.root_dir.join(format!("{stem}.json"))
     }

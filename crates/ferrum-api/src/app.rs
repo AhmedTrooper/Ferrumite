@@ -1222,6 +1222,22 @@ fn resolve_window_create_config(
     if let Some(html_path) = js_args.get("html_path").and_then(|v| v.as_str()) {
         config.html_path = Some(html_path.to_string());
     }
+    if let Some(x) = js_args.get("x").and_then(|v| v.as_f64()) {
+        config.x = Some(x);
+    }
+    if let Some(y) = js_args.get("y").and_then(|v| v.as_f64()) {
+        config.y = Some(y);
+    }
+    if let Some(maximized) = js_args.get("maximized").and_then(|v| v.as_bool()) {
+        config.maximized = Some(maximized);
+    }
+    if let Some(remember_state) = js_args
+        .get("remember_state")
+        .or_else(|| js_args.get("rememberState"))
+        .and_then(|v| v.as_bool())
+    {
+        config.remember_state = remember_state;
+    }
     config
 }
 
@@ -1267,6 +1283,10 @@ fn build_first_window_config(
         fullscreen: default.fullscreen,
         html_path: html_str,
         vibrancy: default.vibrancy.clone(),
+        x: default.x,
+        y: default.y,
+        maximized: default.maximized,
+        remember_state: default.remember_state,
     }
 }
 
