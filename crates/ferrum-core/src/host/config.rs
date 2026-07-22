@@ -146,6 +146,14 @@ pub struct PluginInstanceConfig {
 /// Defaults to the asset server's origin only. Documents whose origin
 /// does not match any pattern have their `__ferrum_invoke:` log line
 /// intercepted and dropped before reaching Main.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxPolicy {
+    Strict,
+    BestEffort,
+    Off,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
     /// `Content-Security-Policy` header / meta value. Default: `"default-src 'self'"`.  
@@ -160,10 +168,17 @@ pub struct SecurityConfig {
     /// origin only.
     #[serde(default)]
     pub allow_ipc: Vec<String>,
+    /// Sandbox strictness policy for all child processes.
+    #[serde(default = "default_sandbox")]
+    pub sandbox: SandboxPolicy,
 }
 
 fn default_csp() -> String {
     "default-src 'self'".to_string()
+}
+
+fn default_sandbox() -> SandboxPolicy {
+    SandboxPolicy::BestEffort
 }
 
 impl Default for SecurityConfig {
@@ -172,6 +187,7 @@ impl Default for SecurityConfig {
             csp: default_csp(),
             allow_navigation: Vec::new(),
             allow_ipc: Vec::new(),
+            sandbox: default_sandbox(),
         }
     }
 }

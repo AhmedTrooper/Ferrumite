@@ -102,7 +102,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Documented invoke/JS APIs for: alwaysOnTop, setIcon (path or RGBA), getPosition/getSize (or equivalent), setTheme or clear theme API; implemented on App process via winit where available, with capability rules.
 
 ### P-06 — Production sandbox policy (fail-open is not production default)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar C)
 - **evidence:** `ferrum-helper` continues if `apply_sandbox` fails; only logs. Fine for dev; not for “hard isolation” claims.
 - **Done when:** Config flag e.g. `security.sandbox = "strict" | "best_effort" | "off"`. Strict mode aborts helper boot on sandbox failure. Default for `ferrumite new` production template is strict on supported platforms; dev template best_effort. Documented.
@@ -286,7 +286,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-03 | fixed | Full window JS surface |
 | P-04 | fixed | Real window center |
 | P-05 | fixed | alwaysOnTop / icon / geometry / theme |
-| P-06 | unsolved | Sandbox strict policy |
+| P-06 | fixed | Sandbox strict policy |
 | P-07 | unsolved | Glob matcher complete |
 | P-08 | unsolved | Secure permission templates |
 | P-09 | unsolved | Clipboard clear host parity |
@@ -311,8 +311,8 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 4 / 29  
-**Overall completeness (contract):** **~55%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 5 / 29  
+**Overall completeness (contract):** **~57%** now → **95–100%** when 29/29 fixed.
 
 ---
 

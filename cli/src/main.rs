@@ -142,6 +142,9 @@ serde_json = "1.0"
     "transparent": true,
     "fullscreen": false
   }},
+  "security": {{
+    "sandbox": "strict"
+  }},
   "shortcuts": {{
     "F5": "Reload",
     "Ctrl+R": "Reload",

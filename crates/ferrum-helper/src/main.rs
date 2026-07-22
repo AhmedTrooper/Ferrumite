@@ -65,17 +65,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     //    restricted kernel) we still want the app to run; the central
     //    capability enforcer in Main is the real security boundary.
     //    Set `FERRUMITE_SKIP_SANDBOX=1` to bypass entirely during dev.
-    if std::env::var_os("FERRUMITE_SKIP_SANDBOX").is_some() {
+    let sandbox_policy = std::env::var("FERRUMITE_SANDBOX_POLICY").unwrap_or_else(|_| "best_effort".to_string());
+
+    if std::env::var_os("FERRUMITE_SKIP_SANDBOX").is_some() || sandbox_policy == "off" {
         eprintln!(
-            "[helper] FERRUMITE_SKIP_SANDBOX set — skipping sandbox application for {:?}",
-            profile
+            "[helper] Sandbox skipped (policy='{}' or SKIP_SANDBOX set) for {:?}",
+            sandbox_policy, profile
         );
     } else if let Err(err) = ferrum_sandbox::apply_sandbox(profile) {
-        eprintln!(
-            "[helper] Sandbox could not be applied for {:?} ({:?}); continuing without kernel-level isolation. \
-             Capability enforcement at the IPC layer is still active.",
-            profile, err
-        );
+        if sandbox_policy == "strict" {
+            eprintln!("[helper] Sandbox could not be applied for {:?} ({:?}). Strict policy active, aborting boot.", profile, err);
+            std::process::exit(1);
+        } else {
+            eprintln!(
+                "[helper] Sandbox could not be applied for {:?} ({:?}); continuing without kernel-level isolation. \
+                 Capability enforcement at the IPC layer is still active.",
+                profile, err
+            );
+        }
     }
 
     // 4. Enter the dedicated process isolation event loop execution chain

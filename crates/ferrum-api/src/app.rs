@@ -508,6 +508,15 @@ impl App {
     /// blocks until the helper process exits (typically when the
     /// user closes the winit window).
     pub fn run(self) -> Result<()> {
+        let policy_str = match self.core.config().security.sandbox {
+            ferrum_core::host::config::SandboxPolicy::Strict => "strict",
+            ferrum_core::host::config::SandboxPolicy::BestEffort => "best_effort",
+            ferrum_core::host::config::SandboxPolicy::Off => "off",
+        };
+        unsafe {
+            std::env::set_var("FERRUMITE_SANDBOX_POLICY", policy_str);
+        }
+
         // ── Embedded Asset Server ────────────────────────────────────────
         let build_config = self.core.config().build.clone();
         let security_csp = self.core.config().security.csp.clone();
