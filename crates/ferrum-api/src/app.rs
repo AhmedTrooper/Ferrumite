@@ -710,7 +710,9 @@ impl App {
         let incoming_tx_for_helper = self.core.router().get_incoming_tx();
         std::thread::spawn(move || {
             while let Ok(packet) = parent_rx.recv() {
-                let _ = incoming_tx_for_helper.send((ProcessIdentity::App, packet));
+                if incoming_tx_for_helper.blocking_send((ProcessIdentity::App, packet)).is_err() {
+                    break;
+                }
             }
             eprintln!("[Main] helper→Main listener terminated");
         });
@@ -1428,7 +1430,9 @@ fn spawn_plugin_broker_and_instances_with_attempts(
     let incoming_tx_for_broker = core.router().get_incoming_tx();
     std::thread::spawn(move || {
         while let Ok(packet) = parent_rx.recv() {
-            let _ = incoming_tx_for_broker.send((ProcessIdentity::PluginBroker, packet));
+            if incoming_tx_for_broker.blocking_send((ProcessIdentity::PluginBroker, packet)).is_err() {
+                break;
+            }
         }
     });
 

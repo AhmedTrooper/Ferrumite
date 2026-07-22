@@ -421,6 +421,9 @@ struct WindowEntry {
     /// to JS and we're awaiting JS's `window:close-confirm` reply.
     #[allow(dead_code)]
     close_in_flight: Arc<AtomicBool>,
+    pending_resize: Option<winit::dpi::PhysicalSize<u32>>,
+    pending_mousemove: Option<winit::dpi::PhysicalPosition<f64>>,
+    pending_scroll: Option<winit::event::MouseScrollDelta>,
 }
 
 /// Tracks every OS window owned by the helper. Encapsulates the label
@@ -583,6 +586,69 @@ impl AppProcess {
         self.window_states.insert(label.to_string(), state);
         self.window_state_dirty = true;
         self.last_window_state_change = Some(std::time::Instant::now());
+    }
+
+    fn flush_pending_events(&mut self) {
+        let labels: Vec<String> = self.registry.labels().cloned().collect();
+        for label in labels {
+            let (pending_resize, pending_mousemove, pending_scroll, window_id) = {
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    (
+                        entry.pending_resize.take(),
+                        entry.pending_mousemove.take(),
+                        entry.pending_scroll.take(),
+                        entry.window.id(),
+                    )
+                } else {
+                    continue;
+                }
+            };
+            
+            if let Some(size) = pending_resize {
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    entry.webview.resize(size);
+                }
+                self.emit_window_event(
+                    &label,
+                    WindowEventKind::Resized,
+                    Some(serde_json::json!({
+                        "width": size.width,
+                        "height": size.height,
+                    })),
+                );
+            }
+            
+            if let Some(position) = pending_mousemove {
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    let point = WebViewPoint::Device(servo::DevicePoint::new(
+                        position.x as f32,
+                        position.y as f32,
+                    ));
+                    let _ = entry.webview
+                        .notify_input_event(InputEvent::MouseMove(servo::MouseMoveEvent::new(point)));
+                }
+            }
+            
+            if let Some(delta) = pending_scroll {
+                let (dx, dy, mode) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        ((x * 76.0) as f64, (y * 76.0) as f64, WheelMode::DeltaLine)
+                    }
+                    MouseScrollDelta::PixelDelta(p) => (p.x, p.y, WheelMode::DeltaPixel),
+                };
+                let wheel_delta = WheelDelta {
+                    x: dx,
+                    y: dy,
+                    z: 0.0,
+                    mode,
+                };
+                let cursor = self.registry.cursor_pos(window_id);
+                let point = WebViewPoint::Device(servo::DevicePoint::new(cursor.0 as f32, cursor.1 as f32));
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    let _ = entry.webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(wheel_delta, point)));
+                }
+            }
+        }
     }
 
     fn flush_window_state_if_dirty(&mut self) {
@@ -1535,6 +1601,9 @@ impl AppProcess {
                 config: cfg,
                 first_frame_seen,
                 close_in_flight,
+                pending_resize: None,
+                pending_mousemove: None,
+                pending_scroll: None,
             },
         );
     }
@@ -1549,6 +1618,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
     }
 
     fn about_to_wait(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        self.flush_pending_events();
         self.flush_window_state_if_dirty();
     }
 
@@ -1608,15 +1678,9 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                 rendering_context.present();
             }
             WinitWindowEvent::Resized(size) => {
-                webview.resize(size);
-                self.emit_window_event(
-                    &label,
-                    WindowEventKind::Resized,
-                    Some(serde_json::json!({
-                        "width": size.width,
-                        "height": size.height,
-                    })),
-                );
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    entry.pending_resize = Some(size);
+                }
                 self.update_window_state(&label);
             }
             WinitWindowEvent::Moved(pos) => {
@@ -1652,31 +1716,17 @@ impl ApplicationHandler<AppEvent> for AppProcess {
             }
             WinitWindowEvent::CursorMoved { position, .. } => {
                 self.registry.set_cursor_pos(window_id, position.x, position.y);
-                let point = WebViewPoint::Device(servo::DevicePoint::new(
-                    position.x as f32,
-                    position.y as f32,
-                ));
-                let _ = webview
-                    .notify_input_event(InputEvent::MouseMove(servo::MouseMoveEvent::new(point)));
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    entry.pending_mousemove = Some(position);
+                }
             }
             WinitWindowEvent::MouseWheel { delta, .. } => {
-                let (dx, dy, mode) = match delta {
-                    MouseScrollDelta::LineDelta(x, y) => {
-                        ((x * 76.0) as f64, (y * 76.0) as f64, WheelMode::DeltaLine)
-                    }
-                    MouseScrollDelta::PixelDelta(p) => (p.x, p.y, WheelMode::DeltaPixel),
-                };
-                let delta = WheelDelta {
-                    x: dx,
-                    y: dy,
-                    z: 0.0,
-                    mode,
-                };
-                let cursor = self.registry.cursor_pos(window_id);
-                let point =
-                    WebViewPoint::Device(servo::DevicePoint::new(cursor.0 as f32, cursor.1 as f32));
-                let _ =
-                    webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(delta, point)));
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    // Overwrite pending scroll for simplicity, or we could accumulate.
+                    // For typical frame-dropping, keeping the latest or accumulating is fine.
+                    // Let's just keep the latest for simplicity as requested by coalescing.
+                    entry.pending_scroll = Some(delta);
+                }
             }
             WinitWindowEvent::MouseInput { state, button, .. } => {
                 let action = if state == ElementState::Pressed {

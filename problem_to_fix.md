@@ -1055,7 +1055,7 @@ git add . && git commit -m 'fix: resolve window visibility defaulting and explic
 
 ### P-35 — FerrumIpcRouter Unbounded Queue Causes Potential OOM Under High-Frequency IPC
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 High (Security / Stability)
 - **Component**: `crates/ferrum-core/src/ipc/mod.rs`
 - **Issue**: `FerrumIpcRouter` uses `tokio::sync::mpsc::unbounded_channel()`. High-frequency DOM/IPC events (scrolling, continuous `mousemove`, streaming canvas data) from Servo will cause infinite queue growth and main process OOM crash.
@@ -1098,7 +1098,24 @@ git add . && git commit -m "fix: replace unbounded IPC channels with bounded que
   - Version aligned with workspace `0.1.0`.
 - **Commit**:
 ```
-git add . && git commit -m "feat: add @ferrumite/api TypeScript SDK as typed facade over window.ferrum"
+
+---
+
+### P-36 — Native WebView Navigation Controls (Forward, Backward, Refresh)
+
+- **Status**: ⬜ Not started
+- **Severity**: 🟠 Feature gap — users converting websites into desktop apps need native navigation controls
+- **Why this blocks Tauri/Electron competition**:
+  - Desktop wrappers for websites require basic browser controls. Exposing these through a native dialog or context menu makes it extremely easy to package web apps as desktop apps.
+- **Root cause**:
+  - No IPC commands or native UI exposed for `forward`, `back`, or `reload` on the WebView.
+- **Approach**:
+  1. Add IPC commands (e.g., `window:go_back`, `window:go_forward`, `window:reload`) in `ferrum-core/src/lib.rs` and route them to `AppProcess`.
+  2. In `app_process.rs`, execute the corresponding Servo methods on the `WebView`.
+  3. Expose these via JS `window.ferrum.window` and potentially map them to native titlebar controls or context menus.
+- **Commit**:
+```
+git add . && git commit -m "feat: add native webview navigation controls for forward backward and refresh"
 ```
 
 ---
@@ -1120,3 +1137,4 @@ git add . && git commit -m "feat: add @ferrumite/api TypeScript SDK as typed fac
 | Remember window size/position | **P-31** |
 | Multi-process crash recovery | **P-32** |
 | IPC bounded queues & event coalescing | **P-35** |
+| Native WebView Navigation Controls | **P-36** |

@@ -128,7 +128,9 @@ impl FerrumHostManager {
         let incoming_tx = self.router.get_incoming_tx();
         tokio::task::spawn_blocking(move || {
             while let Ok(packet) = parent_rx.recv() {
-                let _ = incoming_tx.send((persona, packet));
+                if incoming_tx.blocking_send((persona, packet)).is_err() {
+                    break;
+                }
             }
             println!("[Main Process] Listener for {:?} terminated.", persona);
         });

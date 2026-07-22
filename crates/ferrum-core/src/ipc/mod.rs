@@ -35,14 +35,14 @@ pub type CommandHandler =
 pub struct FerrumIpcRouter {
     senders: Arc<Mutex<HashMap<ProcessIdentity, IpcSender<Vec<u8>>>>>,
     pub(crate) handlers: Arc<parking_lot::Mutex<HashMap<String, CommandHandler>>>,
-    incoming_tx: mpsc::UnboundedSender<(ProcessIdentity, Vec<u8>)>,
-    incoming_rx: Arc<Mutex<mpsc::UnboundedReceiver<(ProcessIdentity, Vec<u8>)>>>,
+    incoming_tx: mpsc::Sender<(ProcessIdentity, Vec<u8>)>,
+    incoming_rx: Arc<Mutex<mpsc::Receiver<(ProcessIdentity, Vec<u8>)>>>,
 }
 
 impl FerrumIpcRouter {
     /// Spawns a brand-new centralized IPC connection controller.
     pub fn new() -> Self {
-        let (tx, rx) = mpsc::unbounded_channel();
+        let (tx, rx) = mpsc::channel(1024);
         Self {
             senders: Arc::new(Mutex::new(HashMap::new())),
             handlers: Arc::new(parking_lot::Mutex::new(HashMap::new())),
@@ -118,7 +118,7 @@ impl FerrumIpcRouter {
     }
 
     /// Internal hook to pipe data from child receivers into the main MPSC loop.
-    pub fn get_incoming_tx(&self) -> mpsc::UnboundedSender<(ProcessIdentity, Vec<u8>)> {
+    pub fn get_incoming_tx(&self) -> mpsc::Sender<(ProcessIdentity, Vec<u8>)> {
         self.incoming_tx.clone()
     }
 
