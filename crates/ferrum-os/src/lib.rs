@@ -20,6 +20,7 @@ pub mod dialogs;
 pub mod error;
 pub mod notifications;
 pub mod service;
+pub mod shell;
 
 pub use clipboard::{ClipboardImage, ClipboardService, validate_clipboard_image};
 pub use config::{
@@ -37,3 +38,4 @@ pub use notifications::{
     NotificationService, NotificationSpec,
 };
 pub use service::OsServices;
+pub use shell::ShellService;

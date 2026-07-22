@@ -2697,6 +2697,22 @@ const INJECTED_SHIM: &str = r#"(function() {
                         rgba_base64: b64
                     });
                 }
+            },
+            shell: {
+                openUrl: function(url) { return window.ferrum.shell.openUrl(url); },
+                openPath: function(path) { return window.ferrum.shell.openPath(path); },
+                showInFolder: function(path) { return window.ferrum.shell.showInFolder(path); }
+            }
+        },
+        shell: {
+            openUrl: function(url) {
+                return window.ferrum.invoke('shell:open-url', { url: String(url || '') });
+            },
+            openPath: function(path) {
+                return window.ferrum.invoke('shell:open-path', { path: String(path || '') });
+            },
+            showInFolder: function(path) {
+                return window.ferrum.invoke('shell:show-in-folder', { path: String(path || '') });
             }
         },
         shm: {

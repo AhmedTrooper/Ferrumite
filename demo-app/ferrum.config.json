@@ -40,6 +40,14 @@
         "allow": ["$APP_DATA/*"]
       },
       {
+        "identifier": "shell:open-url",
+        "allow": ["https://*", "http://*"]
+      },
+      {
+        "identifier": "shell:open-path",
+        "allow": ["$DOWNLOAD/*", "$APP_DATA/*"]
+      },
+      {
         "identifier": "window:drag"
       },
       {

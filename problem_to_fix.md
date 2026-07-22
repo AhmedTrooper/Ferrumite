@@ -391,7 +391,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 25 | **P-25** | ⬜ Navigation allowlist + CSP not enforced — WebView can navigate anywhere; no CSP headers on asset server |
 | 26 | **P-26** | ✅ Done — `http:fetch` invoke command backed by `ProxyClient` and `CentralizedCapabilityEnforcer` + `window.ferrum.http.fetch` |
 | 27 | **P-27** | ⬜ Asset server unauthenticated on localhost — any local process can scrape app assets |
-| 28 | **P-28** | ⬜ No `shell.open` / open path / open URL — tauri-plugin-shell / Electron `shell` parity |
+| 28 | **P-28** | ✅ Done — capability-scoped shell openUrl/openPath/showInFolder OS handoff APIs |
 | 29 | **P-29** | ⬜ Production bundler + CLI path hardcoding — no NSIS/DMG/AppImage/MSI; scaffold embeds absolute monorepo path |
 | 30 | **P-30** | ⬜ No TypeScript JS SDK package — only inline `INJECTED_SHIM` string; no `@ferrumite/api` types |
 | 31 | **P-31** | ⬜ Window geometry not persisted — README claims it; no save/restore across restarts |
@@ -905,36 +905,21 @@ git add . && git commit -m 'fix: gate embedded asset server on per-boot bearer t
 
 ### P-28 — No shell.open / open_path / open_url
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — cannot "Open in browser", "Show in folder", "Open with default app"
-- **Why this blocks Tauri/Electron competition**:
-  - Electron: `shell.openExternal`, `shell.openPath`, `shell.showItemInFolder`.
-  - Tauri: `tauri-plugin-shell` / `opener` plugin with scope.
-  - Ferrumite has dialogs, clipboard, notifications — but **zero** "hand off to OS" APIs. Real apps need this for OAuth redirects, docs links, revealing downloads.
-- **Root cause**:
-  - No `opener` / `open` crate usage.
-  - No `shell:*` invoke commands or permission identifiers.
-- **Files**:
-  - `crates/ferrum-os/src/shell.rs` (new)
-  - `crates/ferrum-os/src/service.rs` (aggregate)
-  - `crates/ferrum-core/src/lib.rs` (`register_shell_commands`)
-  - `INJECTED_SHIM`
-  - enforcer path/url scope: `shell:open-url`, `shell:open-path`
-- **Approach**:
-  1. Use `open` crate (cross-platform) behind `ShellService`.
-  2. Commands:
-     - `shell:open-url` — only `http(s):` and allow-listed custom schemes from config.
-     - `shell:open-path` — path must match `shell:open-path` allow scope (default `$DOWNLOAD/*`, `$APP_DATA/*`).
-     - `shell:show-in-folder` — reveal in file manager.
-  3. **Never** pass arbitrary strings to the shell interpreter — only OS association APIs.
-  4. JS: `window.ferrum.shell.openUrl(url)`, `.openPath(path)`, `.showInFolder(path)`.
-- **Acceptance**:
-  - `openUrl('https://example.com')` launches default browser.
-  - `openUrl('file:///etc/passwd')` denied.
-  - `openPath` outside allow scope denied.
+- **Original root cause**: `ferrum-os` had clipboard, dialog, and notification services but no shell hand-off service. There were no `shell:*` invoke commands, no `open` crate dependency, and no JS APIs to launch external browser URLs or open/reveal local paths.
+- **Resolution**:
+  1. `crates/ferrum-os/Cargo.toml`: added `open = "5.4.0"` dependency via `cargo add open -p ferrum-os`.
+  2. `crates/ferrum-os/src/shell.rs` (new module): implemented `ShellService` with `open_url(url)`, `open_path(path)`, and `show_in_folder(path)` (using macOS `open -R`, Windows `explorer /select`, and Linux file manager target directory).
+  3. `crates/ferrum-os/src/service.rs`: added `pub shell: Arc<ShellService>` to `OsServices` aggregate container.
+  4. `crates/ferrum-ipc-protocol/src/messages.rs`: added `ShellOpenUrlRequest`, `ShellOpenPathRequest`, and `ShellShowInFolderRequest` wire structs.
+  5. `crates/ferrum-core/src/host/enforcer.rs`: expanded `expand_variables` to support `$DOWNLOAD` path wildcards (maps to `$HOME/Downloads`).
+  6. `crates/ferrum-core/src/lib.rs`: implemented `register_shell_commands` providing `shell:open-url`, `shell:open-path`, and `shell:show-in-folder`. `open_url` validates scheme (rejects `file://`, `javascript:`, `data:`, `shell:`, `cmd:`, `powershell:`) and verifies `network:fetch` or `shell:open-url` permission. `open_path` and `show_in_folder` enforce `shell:open-path` and `shell:show-in-folder` capability scopes.
+  7. `crates/ferrum-core/src/app_process.rs`: exposed `window.ferrum.shell.openUrl(url)`, `.openPath(path)`, and `.showInFolder(path)` in `INJECTED_SHIM` (and aliased under `window.ferrum.os.shell`).
+  8. Added 3 unit tests in `ferrum-core::tests` asserting file-scheme rejection, network/path capability enforcement, and default deny behavior.
 - **Commit**:
 ```
-git add . && git commit -m "feat: add capability-scoped shell openUrl/openPath/showInFolder OS handoff APIs"
+git add . && git commit -m 'feat: add capability-scoped shell openUrl/openPath/showInFolder OS handoff APIs'
 ```
 
 ---

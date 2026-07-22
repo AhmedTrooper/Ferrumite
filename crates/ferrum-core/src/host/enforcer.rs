@@ -285,16 +285,22 @@ fn match_wildcard(pattern: &str, target: &str) -> bool {
     current.is_empty() || pattern.ends_with('*')
 }
 
-/// Helper function to expand variables like "$APP_DATA" dynamically
+/// Helper function to expand variables like "$APP_DATA" or "$DOWNLOAD" dynamically
 fn expand_variables(path: &str) -> String {
-    if path.contains("$APP_DATA") {
+    let mut res = path.to_string();
+    if res.contains("$APP_DATA") {
         let app_data = std::env::var("HOME")
             .map(|h| format!("{}/.local/share/ferrumite", h))
             .unwrap_or_else(|_| "/tmp/ferrumite".to_string());
-        path.replace("$APP_DATA", &app_data)
-    } else {
-        path.to_string()
+        res = res.replace("$APP_DATA", &app_data);
     }
+    if res.contains("$DOWNLOAD") {
+        let download_dir = std::env::var("HOME")
+            .map(|h| format!("{}/Downloads", h))
+            .unwrap_or_else(|_| "/tmp/downloads".to_string());
+        res = res.replace("$DOWNLOAD", &download_dir);
+    }
+    res
 }
 
 impl Default for CentralizedCapabilityEnforcer {

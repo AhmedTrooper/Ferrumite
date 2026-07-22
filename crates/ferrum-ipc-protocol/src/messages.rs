@@ -972,6 +972,21 @@ pub struct DialogMessageRequest {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellOpenUrlRequest {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellOpenPathRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShellShowInFolderRequest {
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DialogMessageResponse {
     /// `Ok` / `Cancel` / `Custom(<label>)` from the user.
     pub choice: DialogMessageChoice,

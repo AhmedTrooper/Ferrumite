@@ -6,6 +6,7 @@ use crate::clipboard::ClipboardService;
 use crate::config::OsServiceConfig;
 use crate::dialogs::DialogService;
 use crate::notifications::NotificationService;
+use crate::shell::ShellService;
 
 /// Shared OS services. Construct once during
 /// [`FerrumEngineCore::bootstrap`](https://docs.rs/ferrum-core/) and
@@ -15,6 +16,7 @@ pub struct OsServices {
     pub notifications: Arc<NotificationService>,
     pub dialogs: Arc<DialogService>,
     pub clipboard: Arc<ClipboardService>,
+    pub shell: Arc<ShellService>,
     pub config: Arc<OsServiceConfig>,
 }
 
@@ -27,6 +29,7 @@ impl OsServices {
             notifications: NotificationService::new(Arc::clone(&config)),
             dialogs: Arc::new(DialogService::new(Arc::clone(&config))),
             clipboard: Arc::new(ClipboardService::new(Arc::clone(&config))),
+            shell: Arc::new(ShellService::new(Arc::clone(&config))),
             config,
         }
     }
