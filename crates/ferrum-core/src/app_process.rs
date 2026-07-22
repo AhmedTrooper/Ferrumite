@@ -1173,17 +1173,16 @@ impl AppProcess {
                 }
             }
             "center" => {
-                // winit 0.30 doesn't expose `set_window_center`. The
-                // proper implementation needs the `EventLoop` to query
-                // the primary monitor's working area, which AppProcess
-                // doesn't have a stable handle to here. We use a
-                // best-effort heuristic: request the window to be
-                // re-sized to its current size, which on some WMs
-                // causes re-center. Apps that need exact centering can
-                // implement their own `center` command and ship a
-                // custom build, or read `set_outer_position` from the
-                // host side.
-                let _ = win.request_inner_size(win.inner_size());
+                if let Some(monitor) = win.current_monitor().or_else(|| win.primary_monitor()) {
+                    let monitor_size = monitor.size();
+                    let window_size = win.outer_size();
+                    let position = monitor.position();
+                    
+                    let x = position.x + (monitor_size.width.saturating_sub(window_size.width)) as i32 / 2;
+                    let y = position.y + (monitor_size.height.saturating_sub(window_size.height)) as i32 / 2;
+                    
+                    win.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
+                }
             }
             "drag" => {
                 let _ = win.drag_window();

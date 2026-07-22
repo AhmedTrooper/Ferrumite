@@ -90,7 +90,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Shim + `@ferrumite/api` expose minimize, maximize, show, hide, focus, setTitle, setResizable, setDecorations, setFullscreen, resize, move, setMinSize, setMaxSize, center, drag, setVibrancy, isVisible/isMaximized/isMinimized, close/destroy/create — all wired to existing host commands.
 
 ### P-04 — Real `center` implementation
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar B)
 - **evidence:** `dispatch_window_command` `"center"` is a no-op heuristic (`request_inner_size` only) with comment admitting missing monitor math — despite create-path already reading monitors for state restore.
 - **Done when:** Center places window on current/primary monitor work area using real geometry; works on Linux/macOS/Windows code paths.
@@ -284,7 +284,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-01 | fixed | Reliable invoke channel |
 | P-02 | fixed | Window query Promise round-trip |
 | P-03 | fixed | Full window JS surface |
-| P-04 | unsolved | Real window center |
+| P-04 | fixed | Real window center |
 | P-05 | unsolved | alwaysOnTop / icon / geometry / theme |
 | P-06 | unsolved | Sandbox strict policy |
 | P-07 | unsolved | Glob matcher complete |
@@ -311,7 +311,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 2 / 29  
+**Fixed count:** 3 / 29  
 **Overall completeness (contract):** **~55%** now → **95–100%** when 29/29 fixed.
 
 ---
