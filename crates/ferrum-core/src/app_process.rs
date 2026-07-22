@@ -2470,6 +2470,25 @@ const INJECTED_SHIM: &str = r#"(function() {
             reload: function(label) {
                 return window.ferrum.invoke('window:reload', { label: label });
             },
+            minimize: function(label) { return window.ferrum.invoke('window:minimize', { label: label }); },
+            maximize: function(label) { return window.ferrum.invoke('window:maximize', { label: label }); },
+            show: function(label) { return window.ferrum.invoke('window:show', { label: label }); },
+            hide: function(label) { return window.ferrum.invoke('window:hide', { label: label }); },
+            focus: function(label) { return window.ferrum.invoke('window:focus', { label: label }); },
+            setTitle: function(title, label) { return window.ferrum.invoke('window:set_title', { title: String(title), label: label }); },
+            setResizable: function(resizable, label) { return window.ferrum.invoke('window:set_resizable', { resizable: !!resizable, label: label }); },
+            setDecorations: function(decorations, label) { return window.ferrum.invoke('window:set_decorations', { decorations: !!decorations, label: label }); },
+            setFullscreen: function(fullscreen, label) { return window.ferrum.invoke('window:set_fullscreen', { fullscreen: !!fullscreen, label: label }); },
+            resize: function(width, height, label) { return window.ferrum.invoke('window:resize', { width: width, height: height, label: label }); },
+            move: function(x, y, label) { return window.ferrum.invoke('window:move', { x: x, y: y, label: label }); },
+            setMinSize: function(width, height, label) { return window.ferrum.invoke('window:set_min_size', { width: width, height: height, label: label }); },
+            setMaxSize: function(width, height, label) { return window.ferrum.invoke('window:set_max_size', { width: width, height: height, label: label }); },
+            center: function(label) { return window.ferrum.invoke('window:center', { label: label }); },
+            drag: function(label) { return window.ferrum.invoke('window:drag', { label: label }); },
+            setVibrancy: function(material, label) { return window.ferrum.invoke('window:set_vibrancy', { material: String(material), label: label }); },
+            isVisible: function(label) { return window.ferrum.invoke('window:is_visible', { label: label }); },
+            isMaximized: function(label) { return window.ferrum.invoke('window:is_maximized', { label: label }); },
+            isMinimized: function(label) { return window.ferrum.invoke('window:is_minimized', { label: label }); },
             onEvent: function(name, cb) {
                 var key = String(name);
                 if (!window.__ferrum_window_listeners[key]) {
