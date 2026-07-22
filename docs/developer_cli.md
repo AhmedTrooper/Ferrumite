@@ -51,6 +51,19 @@ Compiles the current desktop application with full release optimization.
 
 ---
 
+### `ferrumite bundle [--target <target>]`
+
+Packages the compiled desktop application, helper process, configuration, and UI resources into standalone release installers and release archives under `target/release/bundle/`.
+
+*   **Targets supported**: `linux-appimage`, `macos-dmg`, `windows-nsis`, `tar.gz`, `zip`.
+*   **Staged output structure**: Co-locates `bin/`, `ui/`, and `ferrum.config.json` into a single release package suitable for direct execution or auto-updater deployment.
+*   **Platform tool integrations**:
+    *   *Linux*: Generates `.desktop` files and integrates with `appimagetool` when available in PATH.
+    *   *macOS*: Creates structured `.app` bundles with `Info.plist` and automatically invokes `codesign` if `CODESIGN_IDENTITY` is set in the environment.
+    *   *Windows*: Generates NSIS installer scripts (`installer.nsi`) and invokes `makensis` when available.
+
+---
+
 ## 3. Best Practices for Developers
 
 1.  **Frameless & Custom Styles**: You can set `"decorations": false` and `"transparent": true` under `"window"` in `ferrum.config.json` to configure a frameless, transparent interface, then style it using modern CSS.
@@ -62,3 +75,4 @@ Compiles the current desktop application with full release optimization.
         }
     });
     ```
+

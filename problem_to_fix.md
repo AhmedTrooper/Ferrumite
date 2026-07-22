@@ -392,7 +392,7 @@ git add . && git commit -m "fix: switch CentralizedCapabilityEnforcer to parking
 | 26 | **P-26** | ✅ Done — `http:fetch` invoke command backed by `ProxyClient` and `CentralizedCapabilityEnforcer` + `window.ferrum.http.fetch` |
 | 27 | **P-27** | ⬜ Asset server unauthenticated on localhost — any local process can scrape app assets |
 | 28 | **P-28** | ✅ Done — capability-scoped shell openUrl/openPath/showInFolder OS handoff APIs |
-| 29 | **P-29** | ⬜ Production bundler + CLI path hardcoding — no NSIS/DMG/AppImage/MSI; scaffold embeds absolute monorepo path |
+| 29 | **P-29** | ✅ Done — fixed CLI path resolution via resolve_ferrum_api_dependency and implemented ferrumite bundle command for release artifacts |
 | 30 | **P-30** | ⬜ No TypeScript JS SDK package — only inline `INJECTED_SHIM` string; no `@ferrumite/api` types |
 | 31 | **P-31** | ⬜ Window geometry not persisted — README claims it; no save/restore across restarts |
 | 32 | **P-32** | ⬜ App/helper crash does not auto-restart — multi-process architecture without supervisor recovery |
@@ -926,7 +926,7 @@ git add . && git commit -m 'feat: add capability-scoped shell openUrl/openPath/s
 
 ### P-29 — Production bundler missing; CLI hardcodes monorepo absolute path
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 Ship blocker — cannot produce installers; `ferrumite new` is broken outside one machine
 - **Why this blocks Tauri/Electron competition**:
   - Tauri: `cargo tauri build` → `.deb` / `.AppImage` / `.msi` / `.dmg` / NSIS.

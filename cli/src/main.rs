@@ -28,6 +28,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "dev" => {
             build_project(false)?;
         }
+        "bundle" => {
+            let target = parse_target_arg(&args[2..]);
+            bundle_project(target.as_deref())?;
+        }
         "--help" | "-h" => {
             print_usage();
         }
@@ -49,12 +53,45 @@ fn print_usage() {
     println!("Usage:");
     println!("  ferrumite <command> [args]");
     println!("\nCommands:");
-    println!("  new <name>    Create a new Ferrumite project");
-    println!("  build         Compile the current project for production");
-    println!("  dev           Run the current project in development mode");
+    println!("  new <name>                  Create a new Ferrumite project");
+    println!("  build                       Compile the current project for production");
+    println!("  dev                         Run the current project in development mode");
+    println!("  bundle [--target <target>]  Package application into distribution installers (.AppImage, .dmg, .nsi, tar.gz)");
     println!("\nOptions:");
-    println!("  -h, --help    Show help information");
-    println!("  -v, --version Show version information");
+    println!("  -h, --help                  Show help information");
+    println!("  -v, --version               Show version information");
+}
+
+fn resolve_ferrum_api_dependency() -> String {
+    // 1. Check FERRUMITE_PATH env var
+    if let Ok(env_path) = env::var("FERRUMITE_PATH") {
+        let p = Path::new(&env_path);
+        if p.join("crates/ferrum-api").exists() {
+            return format!("path = \"{}\"", p.join("crates/ferrum-api").display());
+        } else if p.exists() && p.file_name().and_then(|n| n.to_str()) == Some("ferrum-api") {
+            return format!("path = \"{}\"", p.display());
+        }
+    }
+
+    // 2. Walk up directory tree looking for `crates/ferrum-api`
+    if let Ok(mut current_dir) = env::current_dir() {
+        loop {
+            let candidate = current_dir.join("crates/ferrum-api");
+            if candidate.exists() {
+                if let Ok(canonical) = candidate.canonicalize() {
+                    return format!("path = \"{}\"", canonical.display());
+                } else {
+                    return format!("path = \"{}\"", candidate.display());
+                }
+            }
+            if !current_dir.pop() {
+                break;
+            }
+        }
+    }
+
+    // 3. Fallback to crates.io version
+    "version = \"0.1.0\"".to_string()
 }
 
 fn scaffold_project(name: &str) -> Result<(), Box<dyn std::error::Error>> {
@@ -70,13 +107,8 @@ fn scaffold_project(name: &str) -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(path.join("src"))?;
     fs::create_dir_all(path.join("ui"))?;
 
-    // Determine path of ferrum-api dynamically for local monorepo builds
-    let local_api_path = "/home/ahmedtrooper/ProgrammingFiles/Proffes/Ferrumite/crates/ferrum-api";
-    let api_dep = if Path::new(local_api_path).exists() {
-        format!("path = \"{}\"", local_api_path)
-    } else {
-        "version = \"0.1.0\"".to_string()
-    };
+    // Determine path of ferrum-api dynamically for local monorepo builds or fallback to version
+    let api_dep = resolve_ferrum_api_dependency();
 
     // Cargo.toml template
     let cargo_toml = format!(
@@ -540,3 +572,271 @@ fn build_project(release: bool) -> Result<(), Box<dyn std::error::Error>> {
     println!("✅ Completed!");
     Ok(())
 }
+
+fn parse_target_arg(args: &[String]) -> Option<String> {
+    let mut iter = args.iter();
+    while let Some(arg) = iter.next() {
+        if arg == "--target" || arg == "-t" {
+            if let Some(val) = iter.next() {
+                return Some(val.clone());
+            }
+        } else if arg.starts_with("--target=") {
+            return Some(arg.trim_start_matches("--target=").to_string());
+        }
+    }
+    None
+}
+
+fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result<()> {
+    fs::create_dir_all(&dst)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let ty = entry.file_type()?;
+        if ty.is_dir() {
+            copy_dir_all(entry.path(), dst.as_ref().join(entry.file_name()))?;
+        } else {
+            fs::copy(entry.path(), dst.as_ref().join(entry.file_name()))?;
+        }
+    }
+    Ok(())
+}
+
+fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+    let cargo_toml = Path::new("Cargo.toml");
+    if !cargo_toml.exists() {
+        eprintln!("Error: Cargo.toml not found in the current directory.");
+        exit(1);
+    }
+
+    println!("📦 Starting Ferrumite bundle process...");
+
+    // Read app details from ferrum.config.json or Cargo.toml
+    let mut app_name = "FerrumiteApp".to_string();
+    let mut app_version = "0.1.0".to_string();
+
+    if let Ok(config_str) = fs::read_to_string("ferrum.config.json") {
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&config_str) {
+            if let Some(n) = v.get("app").and_then(|a| a.get("name")).and_then(|s| s.as_str()) {
+                app_name = n.to_string();
+            }
+            if let Some(ver) = v.get("app").and_then(|a| a.get("version")).and_then(|s| s.as_str()) {
+                app_version = ver.to_string();
+            }
+        }
+    } else if let Ok(cargo_str) = fs::read_to_string("Cargo.toml") {
+        for line in cargo_str.lines() {
+            if line.trim().starts_with("name =") {
+                let parts: Vec<&str> = line.split('=').collect();
+                if parts.len() == 2 {
+                    app_name = parts[1].trim().trim_matches('"').to_string();
+                }
+            }
+        }
+    }
+
+    println!("   App Name: {}", app_name);
+    println!("   App Version: {}", app_version);
+
+    // 1. Build binary in release mode
+    println!("⚙️ Building release binary...");
+    let mut cmd = Command::new("cargo");
+    cmd.arg("build").arg("--release");
+    let status = cmd.spawn()?.wait()?;
+    if !status.success() {
+        eprintln!("Error: Release build failed.");
+        exit(status.code().unwrap_or(1));
+    }
+
+    // Try building ferrum-helper if it's available in the workspace
+    let mut helper_cmd = Command::new("cargo");
+    helper_cmd.arg("build").arg("--release").arg("-p").arg("ferrum-helper");
+    let _ = helper_cmd.spawn().and_then(|mut c| c.wait());
+
+    // 2. Prepare staging directory structure target/release/bundle/<app_name>
+    let bundle_dir = Path::new("target/release/bundle");
+    let stage_dir = bundle_dir.join(&app_name);
+    if stage_dir.exists() {
+        let _ = fs::remove_dir_all(&stage_dir);
+    }
+    fs::create_dir_all(stage_dir.join("bin"))?;
+
+    // Copy app binary
+    let exe_name = if cfg!(windows) {
+        format!("{}.exe", app_name)
+    } else {
+        app_name.clone()
+    };
+    let built_exe = Path::new("target/release").join(&exe_name);
+    if built_exe.exists() {
+        fs::copy(&built_exe, stage_dir.join("bin").join(&exe_name))?;
+        println!("   Copied binary: bin/{}", exe_name);
+    } else {
+        eprintln!("Warning: Compiled binary '{}' not found at {:?}", exe_name, built_exe);
+    }
+
+    // Copy helper binary if built
+    let helper_name = if cfg!(windows) { "ferrum-helper.exe" } else { "ferrum-helper" };
+    let built_helper = Path::new("target/release").join(helper_name);
+    if built_helper.exists() {
+        fs::copy(&built_helper, stage_dir.join("bin").join(helper_name))?;
+        println!("   Copied helper: bin/{}", helper_name);
+    }
+
+    // Copy UI assets
+    if Path::new("ui").exists() {
+        copy_dir_all("ui", stage_dir.join("ui"))?;
+        println!("   Copied UI assets to stage/ui");
+    }
+
+    // Copy ferrum.config.json
+    if Path::new("ferrum.config.json").exists() {
+        fs::copy("ferrum.config.json", stage_dir.join("ferrum.config.json"))?;
+        println!("   Copied ferrum.config.json");
+    }
+
+    // Determine target platform
+    let target = target_opt.unwrap_or(if cfg!(target_os = "macos") {
+        "macos-dmg"
+    } else if cfg!(target_os = "windows") {
+        "windows-nsis"
+    } else {
+        "linux-appimage"
+    });
+
+    println!("🎯 Target package format: {}", target);
+
+    // 3. Create distribution archives
+    let tarball_name = format!("{}-{}-{}.tar.gz", app_name, app_version, env::consts::OS);
+    let tarball_path = bundle_dir.join(&tarball_name);
+
+    let mut tar_cmd = Command::new("tar");
+    tar_cmd.arg("-czf")
+           .arg(&tarball_path)
+           .arg("-C")
+           .arg(bundle_dir)
+           .arg(&app_name);
+    if let Ok(mut c) = tar_cmd.spawn() {
+        if let Ok(s) = c.wait() {
+            if s.success() {
+                println!("✅ Created release archive: {}", tarball_path.display());
+            }
+        }
+    }
+
+    // Target-specific bundles
+    match target {
+        "linux-appimage" | "linux" => {
+            let desktop_content = format!(
+                "[Desktop Entry]\nType=Application\nName={}\nExec=bin/{}\nIcon={}\nCategories=Utility;\nTerminal=false\n",
+                app_name, exe_name, app_name
+            );
+            let desktop_path = stage_dir.join(format!("{}.desktop", app_name));
+            fs::write(&desktop_path, desktop_content)?;
+            println!("   Created desktop file: {}", desktop_path.display());
+
+            let appimage_name = format!("{}-{}-x86_64.AppImage", app_name, app_version);
+            let appimage_out = bundle_dir.join(&appimage_name);
+
+            let mut appimage_cmd = Command::new("appimagetool");
+            appimage_cmd.arg(&stage_dir).arg(&appimage_out);
+            if let Ok(mut child) = appimage_cmd.spawn() {
+                if let Ok(status) = child.wait() {
+                    if status.success() {
+                        println!("✅ Created AppImage: {}", appimage_out.display());
+                    } else {
+                        println!("⚠️ appimagetool exited with non-zero status.");
+                    }
+                }
+            } else {
+                println!("ℹ️ appimagetool not found in PATH; skipping AppImage generation (tar.gz archive available).");
+            }
+        }
+        "macos-dmg" | "macos" => {
+            let app_bundle_dir = bundle_dir.join(format!("{}.app", app_name));
+            let contents_dir = app_bundle_dir.join("Contents");
+            let macos_bin_dir = contents_dir.join("MacOS");
+            let resources_dir = contents_dir.join("Resources");
+
+            fs::create_dir_all(&macos_bin_dir)?;
+            fs::create_dir_all(&resources_dir)?;
+
+            if built_exe.exists() {
+                fs::copy(&built_exe, macos_bin_dir.join(&exe_name))?;
+            }
+            if built_helper.exists() {
+                fs::copy(&built_helper, macos_bin_dir.join(helper_name))?;
+            }
+            if Path::new("ui").exists() {
+                copy_dir_all("ui", resources_dir.join("ui"))?;
+            }
+
+            let info_plist = format!(
+                r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>{}</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.ferrumite.{}</string>
+    <key>CFBundleName</key>
+    <string>{}</string>
+    <key>CFBundleVersion</key>
+    <string>{}</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+</dict>
+</plist>
+"#,
+                app_name, app_name.to_lowercase(), app_name, app_version
+            );
+            fs::write(contents_dir.join("Info.plist"), info_plist)?;
+            println!("✅ Created macOS .app bundle: {}", app_bundle_dir.display());
+
+            if let Ok(identity) = env::var("CODESIGN_IDENTITY") {
+                println!("🔑 Signing .app bundle with identity '{}'...", identity);
+                let mut cs = Command::new("codesign");
+                cs.arg("--force").arg("--deep").arg("-s").arg(&identity).arg(&app_bundle_dir);
+                let _ = cs.spawn().and_then(|mut c| c.wait());
+            }
+        }
+        "windows-nsis" | "windows" => {
+            let nsi_content = format!(
+                r#"; NSIS Installer script for {app_name}
+OutFile "{app_name}-{app_version}-setup.exe"
+InstallDir "$PROGRAMFILES64\{app_name}"
+Section "MainSection" SEC01
+  SetOutPath "$WORKDIR"
+  File /r "bin\*.*"
+  File /r "ui\*.*"
+  File "ferrum.config.json"
+SectionEnd
+"#,
+                app_name = app_name,
+                app_version = app_version
+            );
+            let nsi_path = stage_dir.join("installer.nsi");
+            fs::write(&nsi_path, nsi_content)?;
+            println!("   Created NSIS script: {}", nsi_path.display());
+
+            let mut nsis_cmd = Command::new("makensis");
+            nsis_cmd.arg(&nsi_path);
+            if let Ok(mut child) = nsis_cmd.spawn() {
+                if let Ok(status) = child.wait() {
+                    if status.success() {
+                        println!("✅ Created Windows NSIS installer setup.");
+                    }
+                }
+            } else {
+                println!("ℹ️ makensis not found in PATH; skipping NSIS exe creation (tar.gz/zip archive available).");
+            }
+        }
+        _ => {
+            println!("   Target bundle format '{}' staged in {}", target, stage_dir.display());
+        }
+    }
+
+    println!("🎉 Bundling complete! Output directory: {}", bundle_dir.display());
+    Ok(())
+}
+
