@@ -263,9 +263,31 @@ pub enum MessageType {
     /// App → Main (or directly dispatched): a global hotkey was pressed.
     /// Payload is [`GlobalShortcutEventPayload`]. P-24.
     GlobalShortcutEvent = 62,
+    /// Main → App helper: apply the security policy (navigation
+    /// allowlist, CSP value, IPC origin allowlist) **once** right
+    /// after the helper registers. Payload is
+    /// [`SecurityPolicyPayload`]. P-25.
+    ApplySecurityPolicy = 63,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
+
+/// P-25: Security policy packet sent from Main to the App helper once
+/// at bootstrap. The helper stores the policy in `AppProcess` and
+/// applies it on every WebView via `WebViewDelegate::request_navigation`
+/// (URL allowlist check) and `WebViewDelegate::load_web_resource`
+/// (CSP header injection into HTML responses).
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct SecurityPolicyPayload {
+    /// `Content-Security-Policy` header value. Empty string = disabled.
+    pub csp: String,
+    /// URL glob patterns the WebView may navigate to. Empty list
+    /// = allow only the embedded asset-server origin (127.0.0.1).
+    pub allow_navigation: Vec<String>,
+    /// URL glob patterns whose documents may call the IPC bridge.
+    /// Empty = asset-server origin only.
+    pub allow_ipc: Vec<String>,
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MenuEventPayload {

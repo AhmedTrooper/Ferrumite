@@ -95,6 +95,56 @@ pub struct PluginInstanceConfig {
     pub permissions: Vec<String>,
 }
 
+/// P-25: Security policy applied to every WebView in the app.
+///
+/// `csp` is the `Content-Security-Policy` header value injected into
+/// every HTML response served by the embedded asset server and via the
+/// Servo `load_web_resource` hook. Defaults to `"default-src 'self'"`,
+/// which is the Tauri 2.x recommended baseline.
+///
+/// `allow_navigation` is a list of URL glob patterns that the
+/// WebView is permitted to navigate to. Patterns follow the same shell
+/// glob syntax as `ferrum-net` scopes (`*` matches within a path
+/// segment, `**` matches across segments). If the list is empty, only
+/// the embedded asset server's own origin (`http://127.0.0.1:*`) is
+/// allowed; all other navigations are blocked and a
+/// `ferrum-navigation-blocked` CustomEvent is fired in JS.
+///
+/// `allow_ipc` is a list of URL globs whose documents may send IPC
+/// messages to Main via the `__ferrum_invoke:` console-log bridge.
+/// Defaults to the asset server's origin only. Documents whose origin
+/// does not match any pattern have their `__ferrum_invoke:` log line
+/// intercepted and dropped before reaching Main.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityConfig {
+    /// `Content-Security-Policy` header / meta value. Default: `"default-src 'self'"`.  
+    /// Set to `""` (empty string) to disable CSP injection entirely.
+    #[serde(default = "default_csp")]
+    pub csp: String,
+    /// Navigation allowlist (URL glob patterns). Empty = asset-server
+    /// origin only (recommended default).
+    #[serde(default)]
+    pub allow_navigation: Vec<String>,
+    /// IPC bridge allowlist (URL glob patterns). Empty = asset-server
+    /// origin only.
+    #[serde(default)]
+    pub allow_ipc: Vec<String>,
+}
+
+fn default_csp() -> String {
+    "default-src 'self'".to_string()
+}
+
+impl Default for SecurityConfig {
+    fn default() -> Self {
+        Self {
+            csp: default_csp(),
+            allow_navigation: Vec::new(),
+            allow_ipc: Vec::new(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FerrumConfig {
     pub app: AppConfig,
@@ -108,6 +158,11 @@ pub struct FerrumConfig {
     pub shortcuts: HashMap<String, String>,
     #[serde(default)]
     pub permissions: PermissionsConfig,
+    /// P-25: Security policy — navigation allowlist, CSP, IPC origin
+    /// allowlist. Defaults to secure-by-default (self-only CSP, no
+    /// external navigation, asset-server-origin IPC only).
+    #[serde(default)]
+    pub security: SecurityConfig,
     /// Single-instance + deep-link configuration. When present, the
     /// framework enforces single-instance (using `bundle_id` as the
     /// lock namespace) and treats any argv token whose scheme is in
@@ -213,6 +268,7 @@ impl Default for FerrumConfig {
             windows: Vec::new(),
             shortcuts,
             permissions: PermissionsConfig::default(),
+            security: SecurityConfig::default(),
             deep_links: None,
             bundle_id: None,
             updater: None,

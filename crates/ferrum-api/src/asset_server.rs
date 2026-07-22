@@ -8,12 +8,15 @@
 /// created — load their HTML via `http://127.0.0.1:PORT/<html_path>` instead
 /// of the old `file://` scheme.
 ///
-/// This enables:
-/// - React / Solid / Svelte `dist/` output (relative JS chunks work over HTTP)
-/// - Offline-safe CDN: Vite vendors all deps into the bundle, no CDN needed
-/// - Dev mode HMR: point `dev_server` at Vite's localhost and get full HMR
-/// - Multiple simultaneous windows from one port (different URL paths)
-use axum::Router;
+/// P-25 addition: an axum `map_response` middleware injects the configured
+/// `Content-Security-Policy` header into every response so Servo sees the
+/// policy header on every asset it fetches from the embedded server.
+use axum::{
+    body::Body,
+    middleware,
+    response::Response,
+    Router,
+};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use tokio::net::TcpListener;
@@ -25,6 +28,17 @@ static FERRUM_ASSET_PORT: OnceLock<u16> = OnceLock::new();
 
 /// Global dev_server URL. Set if developer configured `build.dev_server`.
 static FERRUM_DEV_SERVER: OnceLock<Option<String>> = OnceLock::new();
+
+/// P-25: Active CSP header value. Empty string means "no CSP injection".
+static FERRUM_CSP_HEADER: OnceLock<String> = OnceLock::new();
+
+/// Returns the currently configured CSP value, or `None` if not set / empty.
+pub fn get_csp() -> Option<&'static str> {
+    FERRUM_CSP_HEADER
+        .get()
+        .map(|s| s.as_str())
+        .filter(|s| !s.is_empty())
+}
 
 /// Returns the HTTP base URL for the embedded asset server.
 /// e.g. "http://127.0.0.1:54821"
@@ -85,9 +99,28 @@ pub fn resolve_window_url(html_path: &str) -> Url {
 /// # Arguments
 /// * `serve_dir`  — the directory path to serve (from `config.build.serve_dir`)
 /// * `dev_server` — optional dev server URL (from `config.build.dev_server`)
-pub async fn start_asset_server(serve_dir: &str, dev_server: Option<String>) {
+/// Starts the embedded axum static file server on 127.0.0.1:0.
+///
+/// The OS assigns a free ephemeral port automatically (guaranteed available,
+/// no retry loops, no port conflicts). The bound port is stored in the global
+/// `FERRUM_ASSET_PORT` and the tokio task runs indefinitely in the background.
+///
+/// # Arguments
+/// * `serve_dir`  — the directory path to serve (from `config.build.serve_dir`)
+/// * `dev_server` — optional dev server URL (from `config.build.dev_server`)
+/// * `csp`        — P-25 `Content-Security-Policy` header value. Empty = off.
+pub async fn start_asset_server(
+    serve_dir: &str,
+    dev_server: Option<String>,
+    csp: Option<String>,
+) {
     // Store dev_server preference globally regardless
     FERRUM_DEV_SERVER.set(dev_server.clone()).ok();
+
+    // P-25: store the CSP value.
+    FERRUM_CSP_HEADER
+        .set(csp.unwrap_or_default())
+        .ok();
 
     if let Some(ref url) = dev_server {
         println!(
@@ -123,8 +156,31 @@ pub async fn start_asset_server(serve_dir: &str, dev_server: Option<String>) {
     );
 
     // Build axum router: serve the entire directory as static files.
-    // axum 0.8 / tower-http 0.6: use fallback_service (nest_service at "/" was removed)
-    let app = Router::new().fallback_service(ServeDir::new(&serve_path));
+    // P-25: wrap with a map_response middleware that injects the CSP
+    // header into every response. Only applied when a non-empty CSP is
+    // configured. `axum::http` re-exports `http` so no extra dep needed.
+    let base_router = Router::new().fallback_service(ServeDir::new(&serve_path));
+    let app: Router = if let Some(csp_value) = FERRUM_CSP_HEADER.get()
+        .filter(|s| !s.is_empty())
+        .and_then(|s| axum::http::HeaderValue::from_str(s).ok())
+    {
+        // Clone the header value into the closure (it is Send + Sync).
+        let csp_header = csp_value;
+        base_router.layer(middleware::map_response(
+            move |mut response: Response<Body>| {
+                let hv = csp_header.clone();
+                async move {
+                    response.headers_mut().insert(
+                        axum::http::header::CONTENT_SECURITY_POLICY,
+                        hv,
+                    );
+                    response
+                }
+            },
+        ))
+    } else {
+        base_router
+    };
 
     // Spawn into background — runs for the lifetime of the process
     tokio::spawn(async move {

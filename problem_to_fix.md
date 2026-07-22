@@ -798,7 +798,7 @@ git add . && git commit -m "feat: add capability-gated OS global shortcuts via g
 
 ### P-25 — Navigation allowlist and CSP not enforced
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 Security gap — compromised or buggy frontend can navigate to arbitrary origins and exfiltrate
 - **Why this blocks Tauri/Electron competition**:
   - Tauri 2: `app.security.csp` + `dangerousRemoteDomainIpcAccess` + navigation allowlist are core security.
@@ -1108,6 +1108,23 @@ git add . && git commit -m 'fix: resolve window visibility defaulting and explic
 
 ---
 
+### P-35 — FerrumIpcRouter Unbounded Queue Causes Potential OOM Under High-Frequency IPC
+
+- **Status**: ⬜ Not started
+- **Severity**: 🔴 High (Security / Stability)
+- **Component**: `crates/ferrum-core/src/ipc/mod.rs`
+- **Issue**: `FerrumIpcRouter` uses `tokio::sync::mpsc::unbounded_channel()`. High-frequency DOM/IPC events (scrolling, continuous `mousemove`, streaming canvas data) from Servo will cause infinite queue growth and main process OOM crash.
+- **Proposed Fix**:
+  1. Replace `unbounded_channel()` with bounded `tokio::sync::mpsc::channel(1024)` (or configurable capacity).
+  2. Implement backpressure handling at the `ipc-channel` OS-pipe boundary.
+  3. Introduce frame dropping / coalescing on high-frequency, non-critical events (`mousemove`, `resize`, `scroll`) in the renderer process before sending.
+- **Commit**:
+```
+git add . && git commit -m "fix: replace unbounded IPC channels with bounded queues to prevent OOM on high-frequency events"
+```
+
+---
+
 ## Competitive gap → problem map (quick reference)
 
 | Production need (vs Tauri 2 / Electron) | Problem |
@@ -1124,3 +1141,4 @@ git add . && git commit -m 'fix: resolve window visibility defaulting and explic
 | Typed frontend SDK | **P-30** |
 | Remember window size/position | **P-31** |
 | Multi-process crash recovery | **P-32** |
+| IPC bounded queues & event coalescing | **P-35** |

@@ -502,8 +502,10 @@ impl App {
     pub fn run(self) -> Result<()> {
         // ── Embedded Asset Server ────────────────────────────────────────
         let build_config = self.core.config().build.clone();
+        let security_csp = self.core.config().security.csp.clone();
         tokio::spawn(async move {
-            asset_server::start_asset_server(&build_config.serve_dir, build_config.dev_server)
+            let csp_opt = if security_csp.is_empty() { None } else { Some(security_csp) };
+            asset_server::start_asset_server(&build_config.serve_dir, build_config.dev_server, csp_opt)
                 .await;
         });
         // Wait for the asset server to bind its ephemeral port. We
@@ -730,6 +732,48 @@ impl App {
             .join()
             .map_err(|_| FerrumError::BootstrapError("register thread panicked".to_string()))?;
         eprintln!("[Main] helper registered as ProcessIdentity::App");
+
+        // ── P-25: Send security policy to the helper ────────────────────
+        // Dispatch the security policy right after registration so
+        // the helper's `SharedDelegateState::security_policy` is
+        // populated before any window is created and any navigation
+        // can occur.
+        let security = self.core.config().security.clone();
+        let policy_payload = ferrum_ipc_protocol::messages::SecurityPolicyPayload {
+            csp: security.csp.clone(),
+            allow_navigation: security.allow_navigation.clone(),
+            allow_ipc: security.allow_ipc.clone(),
+        };
+        if let Ok(payload_bytes) = serde_json::to_vec(&policy_payload) {
+            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                ferrum_ipc_protocol::messages::MessageType::ApplySecurityPolicy,
+                0,
+                0,
+                0,
+                payload_bytes.len() as u32,
+            );
+            let core_for_policy = Arc::clone(&self.core);
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("Failed to build local tokio runtime for security policy");
+                rt.block_on(async move {
+                    if let Err(e) = core_for_policy
+                        .router()
+                        .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                        .await
+                    {
+                        eprintln!("[Main] P-25 security policy dispatch error: {:?}", e);
+                    } else {
+                        eprintln!(
+                            "[Main] P-25 security policy sent: csp={:?} allow_nav={:?}",
+                            security.csp, security.allow_navigation
+                        );
+                    }
+                });
+            });
+        }
 
         // ── P-21: plugin mesh boot ─────────────────────────────────
         // If `ferrum.config.json` declares plugin instances, spawn

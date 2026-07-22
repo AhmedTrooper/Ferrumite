@@ -25,3 +25,4 @@ ferrum-single-instance = { version = "0.1.0", path = "../ferrum-single-instance"
 ferrum-updater = { version = "0.1.0", path = "../ferrum-updater" }
 uuid = "1.23.5"
 ferrum-plugin-api = { version = "0.1.0", path = "../ferrum-plugin-api" }
+http = "1.4.2"

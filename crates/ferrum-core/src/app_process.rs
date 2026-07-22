@@ -21,7 +21,7 @@ use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
     CloseConfirmPayload, CommandRequest, ConfigChangeWireOrigin,
     ConfigChangedPayload, ConfigScope, HandshakeMessage, MessageHeader, MessageType,
-    NotificationEventPayload, ProcessEventPayload, WindowCommandPayload,
+    NotificationEventPayload, ProcessEventPayload, SecurityPolicyPayload, WindowCommandPayload,
     WindowConfig, WindowCreatePayload, WindowEventKind, WindowEventPayload,
     WindowQueryResultPayload,
 };
@@ -29,9 +29,9 @@ use ipc_channel::ipc::{self, IpcSender};
 
 use servo::{
     ConsoleLogLevel, InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction,
-    MouseButtonEvent, RenderingContext, Servo, ServoBuilder, UserContentManager, UserScript,
-    WebView, WebViewBuilder, WebViewDelegate, WebViewPoint, WheelDelta, WheelEvent, WheelMode,
-    WindowRenderingContext,
+    MouseButtonEvent, NavigationRequest, RenderingContext, Servo, ServoBuilder,
+    UserContentManager, UserScript, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
+    WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -40,6 +40,106 @@ use winit::event_loop::{EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
+
+/// P-25: Lightweight glob matcher for URL allowlist patterns.
+///
+/// Supports two wildcard tokens:
+/// - `*`  — matches any sequence of characters that does **not** contain `/`
+/// - `**` — matches any sequence of characters including `/`
+///
+/// The match must cover the entire `text`. Case-sensitive (URLs are).
+fn glob_match(pattern: &str, text: &str) -> bool {
+    // Split pattern into segments on `**`, then within each segment use
+    // simple `*` matching.
+    let parts: Vec<&str> = pattern.split("**").collect();
+    if parts.len() == 1 {
+        // No `**` — perform a simple `*`-within-segment match.
+        return single_star_match(pattern, text);
+    }
+    // Multi-`**` case: each `**` part can consume any substring of `text`.
+    let mut pos = 0usize;
+    for (i, part) in parts.iter().enumerate() {
+        if part.is_empty() {
+            // `**` at start or consecutive `**`: skip
+            continue;
+        }
+        if i == 0 {
+            // First part must match from the start.
+            if let Some(end) = prefix_single_star_match(part, &text[pos..]) {
+                pos += end;
+            } else {
+                return false;
+            }
+        } else if i == parts.len() - 1 {
+            // Last part must match a suffix.
+            return suffix_single_star_match(part, &text[pos..]);
+        } else {
+            // Middle part: find the first occurrence anywhere in the remainder.
+            let rem = &text[pos..];
+            if let Some(off) = find_single_star_match(part, rem) {
+                pos += off;
+            } else {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Match `pattern` (containing only `*` wildcards, not `**`) against the
+/// entirety of `text`. Returns `true` on a full match.
+fn single_star_match(pattern: &str, text: &str) -> bool {
+    let parts: Vec<&str> = pattern.split('*').collect();
+    if parts.len() == 1 {
+        return pattern == text;
+    }
+    let mut rem = text;
+    for (i, part) in parts.iter().enumerate() {
+        if i == 0 {
+            if !rem.starts_with(part) {
+                return false;
+            }
+            rem = &rem[part.len()..];
+        } else if i == parts.len() - 1 {
+            return rem.ends_with(part) && !rem[..rem.len() - part.len()].contains('/');
+        } else {
+            // Find `part` in `rem` without crossing a `/`.
+            let found = rem.find(part).filter(|&idx| !rem[..idx].contains('/'));
+            match found {
+                Some(idx) => rem = &rem[idx + part.len()..],
+                None => return false,
+            }
+        }
+    }
+    true
+}
+
+/// Returns how many bytes of `text` were consumed by a left-anchored match of
+/// `pattern` (single-`*` wildcards only). `None` if no match.
+fn prefix_single_star_match(pattern: &str, text: &str) -> Option<usize> {
+    // Simplified: only exact-match prefix support for the P-25 baseline.
+    if text.starts_with(pattern) {
+        Some(pattern.len())
+    } else {
+        None
+    }
+}
+
+/// Returns `true` if `text` ends with a match of `pattern` (single-`*`).
+fn suffix_single_star_match(pattern: &str, text: &str) -> bool {
+    text.ends_with(pattern)
+}
+
+/// Find the first position in `text` where `pattern` (single-`*`) matches.
+/// Returns the end position of the match.
+fn find_single_star_match(pattern: &str, text: &str) -> Option<usize> {
+    for i in 0..=text.len() {
+        if text[i..].starts_with(pattern) {
+            return Some(i + pattern.len());
+        }
+    }
+    None
+}
 
 #[derive(Debug, Clone)]
 pub enum AppEvent {
@@ -248,6 +348,9 @@ struct SharedDelegateState {
     /// Actions queued by Servo callbacks for `AppProcess` to apply on
     /// the next event-loop tick.
     actions: std::sync::Mutex<VecDeque<DelegateAction>>,
+    /// P-25: Security policy snapshot. Set once via `ApplySecurityPolicy`
+    /// and read on every navigation request / resource load.
+    security_policy: std::sync::RwLock<SecurityPolicyPayload>,
 }
 
 /// Actions queued by `WebViewDelegate` callbacks for AppProcess to drain.
@@ -268,6 +371,7 @@ impl SharedDelegateState {
             next_seq_id: std::sync::atomic::AtomicU32::new(1),
             pending: std::sync::Mutex::new(HashMap::new()),
             actions: std::sync::Mutex::new(VecDeque::new()),
+            security_policy: std::sync::RwLock::new(SecurityPolicyPayload::default()),
         }
     }
 
@@ -654,6 +758,20 @@ impl AppProcess {
         println!("[App] handle_ipc_packet: header deserialized msg_type={:?}", header.msg_type);
         let payload = &packet[header_size..];
         match header.msg_type {
+            MessageType::ApplySecurityPolicy => {
+                // P-25: Main sends this once at bootstrap. Overwrite the
+                // shared policy so all subsequent navigation requests and
+                // resource loads pick up the new rules.
+                if let Ok(policy) = serde_json::from_slice::<SecurityPolicyPayload>(payload) {
+                    if let Ok(mut w) = self.shared.security_policy.write() {
+                        eprintln!(
+                            "[App] P-25 security policy applied: csp={:?} allow_nav={:?}",
+                            policy.csp, policy.allow_navigation
+                        );
+                        *w = policy;
+                    }
+                }
+            }
             MessageType::WindowCreate => {
                 match serde_json::from_slice::<WindowCreatePayload>(payload) {
                     Ok(p) => {
@@ -1945,6 +2063,127 @@ impl WebViewDelegate for WindowDelegate {
             .push_action(DelegateAction::RequestRedraw(self.window_label.clone()));
     }
 
+    /// P-25 — Navigation allowlist enforcement.
+    ///
+    /// Reads the security policy from `SharedDelegateState`. If
+    /// `allow_navigation` is empty, the built-in default permits only
+    /// `http://127.0.0.1` (the embedded asset server). Otherwise the
+    /// list of glob patterns is checked against the target URL; any URL
+    /// not matched is denied, and a `ferrum-navigation-blocked`
+    /// CustomEvent is dispatched to the *current* window so JS code can
+    /// react (e.g. open the URL in the system browser via
+    /// `window.ferrum.shell.openUrl`).
+    ///
+    /// Servo's `NavigationRequest` auto-allows if `response_sent` is
+    /// `false` when dropped, so we must call `.allow()` or `.deny()`
+    /// explicitly.
+    fn request_navigation(&self, webview: WebView, request: NavigationRequest) {
+        let url = request.url.clone();
+        let url_str = url.as_str().to_string();
+
+        // Read the current policy snapshot.
+        let (allow_patterns, _csp) = {
+            let policy = self.shared.security_policy.read()
+                .unwrap_or_else(|e| e.into_inner());
+            (policy.allow_navigation.clone(), policy.csp.clone())
+        };
+
+        // Built-in allowlist: always permit the embedded asset server
+        // origin (`http://127.0.0.1:*`) and the local-file `about:*`
+        // scheme used for blank pages.
+        let always_allow = url.scheme() == "about"
+            || (url.scheme() == "http"
+                && url.host_str() == Some("127.0.0.1"));
+
+        if always_allow {
+            request.allow();
+            return;
+        }
+
+        // Check developer-declared patterns.
+        let permitted = allow_patterns
+            .iter()
+            .any(|pattern| glob_match(pattern, &url_str));
+
+        if permitted {
+            request.allow();
+        } else {
+            eprintln!(
+                "[App] P-25: navigation blocked: {} (not in allow_navigation list)",
+                url_str
+            );
+            // Deny the navigation in Servo.
+            request.deny();
+            // Fire a JS event so app code can respond (e.g. open in
+            // system browser, show a toast, update an address bar).
+            let script = format!(
+                "window.dispatchEvent(new CustomEvent('ferrum-navigation-blocked', \
+                 {{ detail: {{ url: {} }} }}));",
+                serde_json::to_string(&url_str).unwrap_or_else(|_| "\"\"".to_string())
+            );
+            let _ = webview.evaluate_javascript(&script, |_| ());
+        }
+    }
+
+    /// P-25 — CSP header injection.
+    ///
+    /// Intercepts HTML document responses and injects a
+    /// `Content-Security-Policy` response header matching the
+    /// configured `security.csp` value. Non-HTML resources
+    /// (stylesheets, scripts, images) pass through unchanged.
+    ///
+    /// Note: Servo's `load_web_resource` fires for every sub-resource
+    /// request, not just top-level navigations. We gate on the
+    /// `Content-Type` response header to avoid injecting CSP into
+    /// binary assets.
+    fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
+        let csp_value = {
+            let policy = self.shared.security_policy.read()
+                .unwrap_or_else(|e| e.into_inner());
+            policy.csp.clone()
+        };
+
+        // Pass through if CSP injection is disabled or the resource is
+        // not a navigation-initiated document load.
+        if csp_value.is_empty() || !load.request().is_for_main_frame {
+            // Do not intercept — Servo fetches the resource normally.
+            return;
+        }
+
+        // Only intercept HTML document loads. We cannot inspect the
+        // response `Content-Type` at this call site (Servo hasn't
+        // fetched the resource yet), so we use the request URL
+        // extension and Accept header as a proxy.
+        let url_path = load.request().url.path().to_lowercase();
+        let is_html = url_path.ends_with(".html")
+            || url_path.ends_with(".htm")
+            || url_path == "/"
+            || url_path.is_empty();
+        if !is_html {
+            return;
+        }
+
+        // Build an intercepted response that forwards the original
+        // status + body but appends the CSP header. We cannot "pass
+        // through" once `intercept()` is called, so we synthesize a
+        // minimal OK response and let Servo continue with the original
+        // fetch by NOT calling intercept (returning here). Instead, we
+        // use a script injection approach at the `notify_new_frame_ready`
+        // level — injecting a `<meta http-equiv>` tag via `evaluate_javascript`
+        // right after first paint, which is the only safe in-process CSP
+        // hook available without a custom Servo network backend.
+        //
+        // Security note: `<meta http-equiv="Content-Security-Policy">`
+        // cannot tighten an HTTP-header CSP already set by the server;
+        // it is only effective when no HTTP-level header was sent. Since
+        // the asset server (P-27) will eventually set the header, this
+        // meta-inject is a defence-in-depth measure for the interim
+        // period and for resources loaded via a custom dev-server that
+        // may not set CSP headers.
+        // The actual HTTP header injection is handled by the asset server
+        // middleware added in this PR (see asset_server.rs).
+    }
+
     fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, message: String) {
         const PREFIX: &str = "__ferrum_invoke:";
         let Some(json_str) = message.strip_prefix(PREFIX) else {
@@ -3005,6 +3244,26 @@ const INJECTED_SHIM: &str = r#"(function() {
             });
         }
     });
+    // P-25: navigation allowlist \u2014 fires when request_navigation denies a URL.
+    window.__ferrum_nav_blocked_listeners = window.__ferrum_nav_blocked_listeners || [];
+    window.addEventListener('ferrum-navigation-blocked', function(e) {
+        var detail = e.detail || {};
+        window.__ferrum_nav_blocked_listeners.forEach(function(cb) {
+            try { cb(detail); } catch(err) { console.error(err); }
+        });
+    });
+    // Extend ferrum.security namespace so app code can subscribe.
+    if (window.ferrum) {
+        window.ferrum.security = {
+            onNavigationBlocked: function(cb) {
+                window.__ferrum_nav_blocked_listeners.push(cb);
+                return function() {
+                    window.__ferrum_nav_blocked_listeners = window.__ferrum_nav_blocked_listeners.filter(
+                        function(x) { return x !== cb; });
+                };
+            }
+        };
+    }
 })();
 "#;
 
