@@ -42,103 +42,8 @@ use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
 
 /// P-25: Lightweight glob matcher for URL allowlist patterns.
-///
-/// Supports two wildcard tokens:
-/// - `*`  — matches any sequence of characters that does **not** contain `/`
-/// - `**` — matches any sequence of characters including `/`
-///
-/// The match must cover the entire `text`. Case-sensitive (URLs are).
 fn glob_match(pattern: &str, text: &str) -> bool {
-    // Split pattern into segments on `**`, then within each segment use
-    // simple `*` matching.
-    let parts: Vec<&str> = pattern.split("**").collect();
-    if parts.len() == 1 {
-        // No `**` — perform a simple `*`-within-segment match.
-        return single_star_match(pattern, text);
-    }
-    // Multi-`**` case: each `**` part can consume any substring of `text`.
-    let mut pos = 0usize;
-    for (i, part) in parts.iter().enumerate() {
-        if part.is_empty() {
-            // `**` at start or consecutive `**`: skip
-            continue;
-        }
-        if i == 0 {
-            // First part must match from the start.
-            if let Some(end) = prefix_single_star_match(part, &text[pos..]) {
-                pos += end;
-            } else {
-                return false;
-            }
-        } else if i == parts.len() - 1 {
-            // Last part must match a suffix.
-            return suffix_single_star_match(part, &text[pos..]);
-        } else {
-            // Middle part: find the first occurrence anywhere in the remainder.
-            let rem = &text[pos..];
-            if let Some(off) = find_single_star_match(part, rem) {
-                pos += off;
-            } else {
-                return false;
-            }
-        }
-    }
-    true
-}
-
-/// Match `pattern` (containing only `*` wildcards, not `**`) against the
-/// entirety of `text`. Returns `true` on a full match.
-fn single_star_match(pattern: &str, text: &str) -> bool {
-    let parts: Vec<&str> = pattern.split('*').collect();
-    if parts.len() == 1 {
-        return pattern == text;
-    }
-    let mut rem = text;
-    for (i, part) in parts.iter().enumerate() {
-        if i == 0 {
-            if !rem.starts_with(part) {
-                return false;
-            }
-            rem = &rem[part.len()..];
-        } else if i == parts.len() - 1 {
-            return rem.ends_with(part) && !rem[..rem.len() - part.len()].contains('/');
-        } else {
-            // Find `part` in `rem` without crossing a `/`.
-            let found = rem.find(part).filter(|&idx| !rem[..idx].contains('/'));
-            match found {
-                Some(idx) => rem = &rem[idx + part.len()..],
-                None => return false,
-            }
-        }
-    }
-    true
-}
-
-/// Returns how many bytes of `text` were consumed by a left-anchored match of
-/// `pattern` (single-`*` wildcards only). `None` if no match.
-fn prefix_single_star_match(pattern: &str, text: &str) -> Option<usize> {
-    // Simplified: only exact-match prefix support for the P-25 baseline.
-    if text.starts_with(pattern) {
-        Some(pattern.len())
-    } else {
-        None
-    }
-}
-
-/// Returns `true` if `text` ends with a match of `pattern` (single-`*`).
-fn suffix_single_star_match(pattern: &str, text: &str) -> bool {
-    text.ends_with(pattern)
-}
-
-/// Find the first position in `text` where `pattern` (single-`*`) matches.
-/// Returns the end position of the match.
-fn find_single_star_match(pattern: &str, text: &str) -> Option<usize> {
-    for i in 0..=text.len() {
-        if text[i..].starts_with(pattern) {
-            return Some(i + pattern.len());
-        }
-    }
-    None
+    crate::glob::glob_match(pattern, text)
 }
 
 #[derive(Debug, Clone)]
@@ -1013,6 +918,68 @@ impl AppProcess {
                     };
                     if is_err {
                         eprintln!("[App] tray:set-tooltip: {}", err_msg);
+                    }
+                }
+                "tray:set-icon" => {
+                    let rgba_b64 = cmd.args.get("rgba").and_then(|v| v.as_str()).unwrap_or("");
+                    let size = cmd.args.get("size").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
+                    let (is_err, err_msg) = if let Some(tray) = self.tray.as_mut() {
+                        use base64::prelude::*;
+                        if let Ok(rgba) = BASE64_STANDARD.decode(rgba_b64) {
+                            if let Ok(icon) = tray_icon::Icon::from_rgba(rgba, size, size) {
+                                if let Err(e) = tray.set_icon(Some(icon)) {
+                                    (true, format!("set_icon error: {e:?}"))
+                                } else {
+                                    (false, String::new())
+                                }
+                            } else {
+                                (true, "invalid icon data".to_string())
+                            }
+                        } else {
+                            (true, "invalid base64".to_string())
+                        }
+                    } else {
+                        (true, "tray not initialised".to_string())
+                    };
+                    if is_err {
+                        eprintln!("[App] tray:set-icon: {}", err_msg);
+                    }
+                }
+                "tray:set-menu" => {
+                    if let Some(items_val) = cmd.args.get("items") {
+                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(items_val.clone()) {
+                            fn build_tray_menu(items: &[crate::menu::MenuItemConfig]) -> Result<tray_icon::menu::Menu, String> {
+                                let menu = tray_icon::menu::Menu::new();
+                                for item in items {
+                                    if let Some(sub) = build_tray_menu_item(item)? {
+                                        let _ = menu.append(&*sub);
+                                    }
+                                }
+                                Ok(menu)
+                            }
+                            fn build_tray_menu_item(item: &crate::menu::MenuItemConfig) -> Result<Option<Box<dyn tray_icon::menu::IsMenuItem>>, String> {
+                                if let Some(predef) = &item.predefined {
+                                    let text = item.label.as_deref();
+                                    let p_item: Box<dyn tray_icon::menu::IsMenuItem> = match predef.to_lowercase().as_str() {
+                                        "separator" => Box::new(tray_icon::menu::PredefinedMenuItem::separator()),
+                                        "quit" => Box::new(tray_icon::menu::PredefinedMenuItem::quit(text)),
+                                        _ => Box::new(tray_icon::menu::PredefinedMenuItem::separator()),
+                                    };
+                                    return Ok(Some(p_item));
+                                }
+                                let id = item.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                                let label = item.label.as_deref().unwrap_or("");
+                                let enabled = item.enabled.unwrap_or(true);
+                                let m_item = tray_icon::menu::MenuItem::with_id(id, label, enabled, None);
+                                Ok(Some(Box::new(m_item)))
+                            }
+                            
+                            if let Ok(menu) = build_tray_menu(&items) {
+                                if let Some(tray) = self.tray.as_mut() {
+                                    tray.set_menu(Some(Box::new(menu)));
+                                }
+                            }
+                        }
                     }
                 }
                 "menu:set" => {
@@ -2951,7 +2918,7 @@ const INJECTED_SHIM: &str = r#"(function() {
                     return window.ferrum.invoke('os:clipboard:write-text', { value: String(value == null ? '' : value) });
                 },
                 clearText: function() {
-                    return window.ferrum.invoke('os:clipboard:write-text', { value: '' });
+                    return window.ferrum.invoke('os:clipboard:clear-text', {});
                 },
                 readImage: function() {
                     return window.ferrum.invoke('os:clipboard:read-image', {});
@@ -3055,6 +3022,12 @@ const INJECTED_SHIM: &str = r#"(function() {
             },
             setTooltip: function(tooltip) {
                 return window.ferrum.invoke('tray:set-tooltip', { tooltip: String(tooltip) });
+            },
+            setIcon: function(rgbaBase64, size) {
+                return window.ferrum.invoke('tray:set-icon', { rgba: rgbaBase64, size: size || 32 });
+            },
+            setMenu: function(items) {
+                return window.ferrum.invoke('tray:set-menu', { items: items });
             }
         },
         menu: {

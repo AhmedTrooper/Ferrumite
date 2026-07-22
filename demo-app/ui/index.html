@@ -3,568 +3,440 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Welcome to Ferrumite</title>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;600;800&display=swap" rel="stylesheet">
+    <title>Ferrumite Dashboard</title>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
     <style>
         :root {
-            --primary: hsl(225, 85%, 62%);
-            --primary-glow: hsla(225, 85%, 62%, 0.35);
-            --accent: hsl(195, 90%, 65%);
-            --accent-glow: hsla(195, 90%, 65%, 0.3);
-            --bg-dark: hsl(230, 25%, 6%);
-            --card-bg: hsla(230, 20%, 10%, 0.7);
-            --border: hsla(255, 255%, 255%, 0.08);
-            --text-main: hsl(220, 15%, 80%);
-            --text-bright: hsl(0, 0%, 100%);
+            --primary: #6366f1;
+            --primary-glow: rgba(99, 102, 241, 0.5);
+            --secondary: #ec4899;
+            --bg-dark: #0f172a;
+            --surface: rgba(30, 41, 59, 0.7);
+            --border: rgba(255, 255, 255, 0.1);
+            --text: #f8fafc;
+            --text-muted: #94a3b8;
+            --success: #10b981;
+            --error: #ef4444;
+            --font-main: 'Inter', system-ui, sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
         }
+
+        * { box-sizing: border-box; }
 
         body {
             margin: 0;
             padding: 0;
             background-color: var(--bg-dark);
-            color: var(--text-main);
-            font-family: 'Outfit', system-ui, -apple-system, sans-serif;
+            color: var(--text);
+            font-family: var(--font-main);
             min-height: 100vh;
             display: flex;
-            align-items: center;
-            justify-content: center;
+            flex-direction: column;
             overflow-x: hidden;
             background-image: 
-                radial-gradient(at 10% 20%, hsla(225, 80%, 40%, 0.15) 0px, transparent 50%),
-                radial-gradient(at 90% 80%, hsla(280, 80%, 45%, 0.12) 0px, transparent 50%);
-            padding-top: 32px;
-            box-sizing: border-box;
+                radial-gradient(circle at 15% 50%, rgba(99, 102, 241, 0.15) 0%, transparent 50%),
+                radial-gradient(circle at 85% 30%, rgba(236, 72, 153, 0.15) 0%, transparent 50%);
+            padding-top: 32px; /* For custom titlebar */
         }
 
-        .container {
-            max-width: 760px;
-            width: 90%;
-            perspective: 1000px;
-        }
-
-        .card {
-            background: var(--card-bg);
-            backdrop-filter: blur(20px);
-            border: 1px solid var(--border);
-            border-radius: 24px;
-            padding: 48px;
-            box-shadow: 
-                0 30px 60px rgba(0, 0, 0, 0.4),
-                0 0 100px rgba(67, 97, 238, 0.05);
-            text-align: center;
-            transform: translateY(0);
-            transition: all 0.5s cubic-bezier(0.165, 0.84, 0.44, 1);
-            animation: slideIn 0.8s cubic-bezier(0.16, 1, 0.3, 1) forwards;
-        }
-
-        @keyframes slideIn {
-            from {
-                opacity: 0;
-                transform: translateY(40px) scale(0.95);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0) scale(1);
-            }
-        }
-
-        .logo-container {
-            margin-bottom: 24px;
-            display: inline-flex;
-            justify-content: center;
+        /* Custom Titlebar */
+        #custom-titlebar {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 32px;
+            background: rgba(15, 23, 42, 0.85);
+            backdrop-filter: blur(12px);
+            display: flex;
+            justify-content: space-between;
             align-items: center;
+            border-bottom: 1px solid var(--border);
+            z-index: 9999;
+            user-select: none;
+            -webkit-app-region: drag;
         }
 
-        .logo-icon {
+        .tb-title { font-size: 0.8rem; font-weight: 500; color: var(--text-muted); padding-left: 16px; letter-spacing: 0.5px; }
+        .tb-controls { display: flex; gap: 8px; padding-right: 16px; -webkit-app-region: no-drag; }
+        .tb-btn { width: 12px; height: 12px; border-radius: 50%; border: none; cursor: pointer; transition: transform 0.2s; }
+        .tb-btn:hover { transform: scale(1.2); }
+        #tb-min { background: #fbbf24; }
+        #tb-max { background: #34d399; }
+        #tb-close { background: #f87171; }
+
+        /* Main Container */
+        .container {
+            max-width: 1200px;
+            width: 90%;
+            margin: 40px auto;
+            flex: 1;
+        }
+
+        /* Hero Section */
+        .hero {
+            text-align: center;
+            margin-bottom: 40px;
+            animation: fadeInDown 0.8s ease-out;
+        }
+
+        .hero h1 {
             font-size: 3rem;
-            filter: drop-shadow(0 0 15px var(--primary-glow));
-            animation: float 4s ease-in-out infinite;
-        }
-
-        @keyframes float {
-            0%, 100% { transform: translateY(0); }
-            50% { transform: translateY(-10px); }
-        }
-
-        h1 {
-            font-size: 2.5rem;
             font-weight: 800;
-            margin: 0 0 12px 0;
-            color: var(--text-bright);
-            letter-spacing: -0.5px;
-            background: linear-gradient(135deg, var(--text-bright) 30%, var(--accent));
+            margin: 0 0 16px 0;
+            background: linear-gradient(135deg, #fff, #94a3b8);
             -webkit-background-clip: text;
             -webkit-text-fill-color: transparent;
+            letter-spacing: -1px;
         }
 
-        p.subtitle {
+        .hero p {
             font-size: 1.1rem;
-            color: var(--text-main);
-            margin: 0 0 32px 0;
+            color: var(--text-muted);
+            max-width: 600px;
+            margin: 0 auto;
             line-height: 1.6;
         }
 
-        .interactive-section {
-            background: rgba(255, 255, 255, 0.02);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            padding: 24px;
-            margin-bottom: 24px;
+        @keyframes fadeInDown {
+            from { opacity: 0; transform: translateY(-20px); }
+            to { opacity: 1; transform: translateY(0); }
         }
 
-        .input-group {
+        /* Grid Layout */
+        .grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+            gap: 24px;
+        }
+
+        /* Glassmorphic Panel */
+        .panel {
+            background: var(--surface);
+            backdrop-filter: blur(16px);
+            border: 1px solid var(--border);
+            border-radius: 20px;
+            padding: 24px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.2);
+            transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.3s ease;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .panel:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 24px 48px rgba(0,0,0,0.3), 0 0 20px var(--primary-glow);
+            border-color: rgba(99, 102, 241, 0.3);
+        }
+
+        .panel h2 {
+            font-size: 1.25rem;
+            font-weight: 600;
+            margin: 0 0 8px 0;
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .panel p.hint {
+            font-size: 0.85rem;
+            color: var(--text-muted);
+            margin: 0 0 20px 0;
+            line-height: 1.5;
+        }
+
+        /* Controls */
+        .controls {
             display: flex;
             gap: 12px;
+            flex-wrap: wrap;
             margin-bottom: 16px;
         }
 
-        input[type="text"] {
-            flex: 1;
-            background: rgba(0, 0, 0, 0.3);
+        .input-text {
+            background: rgba(15, 23, 42, 0.6);
             border: 1px solid var(--border);
-            border-radius: 12px;
-            padding: 14px 20px;
-            color: var(--text-bright);
-            font-size: 1rem;
-            font-family: inherit;
-            transition: all 0.3s ease;
+            border-radius: 8px;
+            padding: 10px 14px;
+            color: var(--text);
+            font-family: var(--font-main);
+            font-size: 0.9rem;
+            flex: 1;
+            min-width: 140px;
+            transition: all 0.2s;
         }
 
-        input[type="text"]:focus {
+        .input-text:focus {
             outline: none;
             border-color: var(--primary);
-            box-shadow: 0 0 15px var(--primary-glow);
+            box-shadow: 0 0 0 2px var(--primary-glow);
         }
 
-        button {
-            background: linear-gradient(135deg, var(--primary), hsl(225, 75%, 52%));
+        .btn {
+            background: linear-gradient(135deg, var(--primary), #4f46e5);
             border: none;
-            border-radius: 12px;
-            padding: 14px 24px;
-            color: var(--text-bright);
-            font-size: 1rem;
-            font-weight: 600;
-            font-family: inherit;
-            cursor: pointer;
-            box-shadow: 0 4px 15px var(--primary-glow);
-            transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-        }
-
-        button:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 8px 25px var(--primary-glow);
-        }
-
-        button:active {
-            transform: translateY(0);
-        }
-
-        .response-box {
-            min-height: 24px;
-            font-size: 0.95rem;
-            color: var(--accent);
-            font-weight: 600;
-            opacity: 0;
-            transition: opacity 0.3s ease;
-        }
-
-        .response-box.show {
-            opacity: 1;
-        }
-
-        .framework-status {
-            display: flex;
-            justify-content: center;
-            gap: 20px;
-            font-size: 0.85rem;
-            opacity: 0.6;
-        }
-
-        .status-item {
-            display: flex;
-            align-items: center;
-            gap: 6px;
-        }
-
-        .indicator {
-            width: 8px;
-            height: 8px;
-            background-color: #2ec4b6;
-            border-radius: 50%;
-            box-shadow: 0 0 8px #2ec4b6;
-            animation: pulse 1.5s infinite;
-        }
-
-        @keyframes pulse {
-            0%, 100% { opacity: 0.5; }
-            50% { opacity: 1; }
-        }
-
-        /* ── Milestone 7 panels (SHM, raw stream chunks, fs plugin) ── */
-        .panel-stack {
-            display: flex;
-            flex-direction: column;
-            gap: 20px;
-            margin-top: 28px;
-        }
-        .panel {
-            background: rgba(255, 255, 255, 0.02);
-            border: 1px solid var(--border);
-            border-radius: 16px;
-            padding: 20px;
-            text-align: left;
-        }
-        .panel h2 {
-            margin: 0 0 12px 0;
-            font-size: 1.1rem;
-            font-weight: 600;
-            color: var(--text-bright);
-            letter-spacing: 0.2px;
-        }
-        .panel p.hint {
-            margin: 0 0 12px 0;
-            font-size: 0.85rem;
-            opacity: 0.6;
-        }
-        .panel button.compact {
-            padding: 8px 14px;
-            font-size: 0.85rem;
-        }
-        .log {
-            margin-top: 12px;
-            padding: 10px;
-            background: rgba(0, 0, 0, 0.35);
             border-radius: 8px;
-            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            padding: 10px 16px;
+            color: white;
+            font-family: var(--font-main);
+            font-weight: 500;
+            font-size: 0.9rem;
+            cursor: pointer;
+            transition: all 0.2s;
+            box-shadow: 0 4px 12px rgba(99, 102, 241, 0.3);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 6px 16px rgba(99, 102, 241, 0.5);
+        }
+        
+        .btn:active { transform: translateY(0); }
+
+        .btn.secondary {
+            background: rgba(255, 255, 255, 0.05);
+            border: 1px solid var(--border);
+            box-shadow: none;
+        }
+
+        .btn.secondary:hover { background: rgba(255, 255, 255, 0.1); }
+
+        /* Terminal/Log Box */
+        .terminal {
+            background: #020617;
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 12px;
+            font-family: var(--font-mono);
             font-size: 0.8rem;
-            color: var(--text-main);
-            max-height: 160px;
+            color: #a5b4fc;
+            flex: 1;
             overflow-y: auto;
+            max-height: 200px;
+            min-height: 100px;
             white-space: pre-wrap;
             word-break: break-all;
         }
-        .log .ok  { color: var(--ok); }
-        .log .err { color: var(--err); }
-        .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
-        .row > input[type="text"] { padding: 8px 12px; font-size: 0.85rem; flex: 1; min-width: 180px; }
-        .stat-line {
-            font-size: 0.82rem;
-            opacity: 0.75;
-            margin-top: 8px;
-        }
-        .stat-line strong { color: var(--text-bright); }
+        
+        .terminal::-webkit-scrollbar { width: 6px; }
+        .terminal::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.2); border-radius: 4px; }
+        .terminal .ok { color: var(--success); }
+        .terminal .err { color: var(--error); }
+        .terminal .system { color: #cbd5e1; }
 
-        /* Responsive Design */
-        @media (max-width: 600px) {
-            .container {
-                width: 100%;
-                padding: 10px;
-                margin-top: 40px;
-            }
-            .card {
-                padding: 24px 16px;
-                border-radius: 16px;
-            }
-            h1 {
-                font-size: 1.8rem;
-            }
-            p.subtitle {
-                font-size: 0.95rem;
-            }
-            .panel-stack {
-                gap: 12px;
-            }
-            .row {
-                flex-direction: column;
-                align-items: stretch;
-            }
-            .row > button, .row > input[type="text"] {
-                width: 100%;
-                box-sizing: border-box;
-            }
+        /* Status Line */
+        .status-line { font-size: 0.8rem; color: var(--text-muted); margin-top: 12px; display: flex; align-items: center; gap: 6px; }
+        .status-line.success { color: var(--success); }
+        .status-line.error { color: var(--error); }
+        
+        /* Responsive */
+        @media (max-width: 768px) {
+            .hero h1 { font-size: 2.2rem; }
+            .grid { grid-template-columns: 1fr; }
+            .controls { flex-direction: column; }
+            .btn { width: 100%; }
+            .input-text { width: 100%; }
         }
     </style>
 </head>
 <body>
-    <!-- Sleek Custom Glassmorphic Titlebar -->
-    <div id="custom-titlebar" style="position: absolute; top: 0; left: 0; width: 100vw; height: 32px; background: rgba(15, 23, 42, 0.4); backdrop-filter: blur(10px); display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid rgba(255, 255, 255, 0.05); z-index: 9999; user-select: none;">
-        <div style="font-size: 0.85rem; font-weight: 600; color: rgba(255, 255, 255, 0.65); padding-left: 16px; font-family: 'Outfit', sans-serif;">{name} App</div>
-        <div style="display: flex; gap: 8px; padding-right: 16px;">
-            <button id="tb-min" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ffbd44; cursor: pointer; padding: 0; outline: none;" title="Minimize"></button>
-            <button id="tb-max" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #00ca56; cursor: pointer; padding: 0; outline: none;" title="Maximize"></button>
-            <button id="tb-close" style="width: 14px; height: 14px; border-radius: 50%; border: none; background: #ff605c; cursor: pointer; padding: 0; outline: none;" title="Close"></button>
+    <div id="custom-titlebar">
+        <div class="tb-title">Ferrumite Engine</div>
+        <div class="tb-controls">
+            <button id="tb-min" class="tb-btn" title="Minimize"></button>
+            <button id="tb-max" class="tb-btn" title="Maximize"></button>
+            <button id="tb-close" class="tb-btn" title="Close"></button>
         </div>
     </div>
 
     <div class="container">
-        <div class="card">
-            <div class="logo-container">
-                <span class="logo-icon">🚀</span>
-            </div>
-            <h1>Ferrumite Framework</h1>
-            <p class="subtitle">Your Rust-native, high-performance desktop framework powered by Servo is fully configured and ready.</p>
+        <div class="hero">
+            <h1>Ferrumite Dashboard</h1>
+            <p>Explore native capabilities bridging web standards and Rust performance. Responsive, secure, and blazingly fast.</p>
+        </div>
 
-            <div class="interactive-section">
-                <div class="input-group">
-                    <input type="text" id="name-input" placeholder="Enter your name..." value="Developer">
-                    <button id="greet-btn">Greet Backend</button>
+        <div class="grid">
+            <!-- Tray & OS Panel -->
+            <div class="panel">
+                <h2>🖥️ System & Tray API</h2>
+                <p class="hint">Interact with the OS clipboard and system tray. (P-09, P-12)</p>
+                <div class="controls">
+                    <button id="btn-tray-init" class="btn">Init Tray</button>
+                    <button id="btn-tray-icon" class="btn secondary">Set Icon</button>
+                    <button id="btn-tray-menu" class="btn secondary">Set Menu</button>
+                    <button id="btn-clip-clear" class="btn secondary" style="border-color: var(--secondary);">Clear Clipboard</button>
                 </div>
-                <div id="response-el" class="response-box">Click the button to test two-way IPC!</div>
-            </div>
-
-            <div class="panel-stack">
-                <div class="panel" id="panel-shm">
-                    <h2>SHM bulk transfer</h2>
-                    <p class="hint">Allocates a 256 KiB segment, writes a UTF-8 payload in two chunks, then reads it back through <code>ferrum.shm</code>. Cross-process attach by OS id is exercised by passing the handle through <code>shm:share</code>.</p>
-                    <div class="row">
-                        <button id="shm-run" class="compact">Run SHM round-trip</button>
-                        <span id="shm-status" class="stat-line"></span>
-                    </div>
-                    <div id="shm-log" class="log"></div>
-                </div>
-
-                <div class="panel" id="panel-stream">
-                    <h2>Raw stdout / stderr chunks</h2>
-                    <p class="hint">Spawns <code>bash -c 'for i in $(seq 1 5); do echo chunk-$i; done'</code> with <code>stdout_mode: "chunk"</code>, counts chunks via <code>onStdoutChunk</code>, and decodes one chunk through <code>getTrimmed()</code>.</p>
-                    <div class="row">
-                        <button id="stream-run" class="compact">Spawn + collect chunks</button>
-                        <span id="stream-status" class="stat-line"></span>
-                    </div>
-                    <div id="stream-log" class="log"></div>
-                </div>
-
-                <div class="panel" id="panel-fs">
-                    <h2>File system plugin</h2>
-                    <p class="hint">Drives <code>ferrum-plugin-fs</code> through <code>fs:list-dir</code> / <code>fs:read-text</code>. The plugin's <code>on_load</code> prints into the host log on app start.</p>
-                    <div class="row">
-                        <input type="text" id="fs-path" placeholder="Relative path (e.g. demo-app)" value="demo-app">
-                        <button id="fs-list" class="compact">List</button>
-                        <button id="fs-read" class="compact">Read text</button>
-                        <button id="fs-stat" class="compact">Stat</button>
-                    </div>
-                    <div id="fs-log" class="log"></div>
-                </div>
+                <div id="sys-log" class="terminal"></div>
             </div>
 
-            <div class="framework-status">
-                <div class="status-item">
-                    <span class="indicator"></span>
-                    <span>Engine: Servo Active</span>
+            <!-- FS API Panel -->
+            <div class="panel">
+                <h2>📁 File System API</h2>
+                <p class="hint">Native host-gated FS operations using configured permissions. (P-10)</p>
+                <div class="controls">
+                    <input type="text" id="fs-path" class="input-text" placeholder="Path (e.g. $APP_DATA/)" value="$APP_DATA/">
                 </div>
-                <div class="status-item">
-                    <span>OS: Native Window</span>
+                <div class="controls">
+                    <button id="fs-list" class="btn">List Dir</button>
+                    <button id="fs-read" class="btn secondary">Read Text</button>
+                    <button id="fs-stat" class="btn secondary">Stat</button>
                 </div>
+                <div id="fs-log" class="terminal"></div>
+            </div>
+
+            <!-- SHM Panel -->
+            <div class="panel">
+                <h2>⚡ Shared Memory (SHM)</h2>
+                <p class="hint">High-performance zero-copy buffer transfers across process boundaries.</p>
+                <div class="controls">
+                    <button id="shm-run" class="btn">Run SHM Round-Trip</button>
+                </div>
+                <div id="shm-log" class="terminal"></div>
+            </div>
+
+            <!-- Streams Panel -->
+            <div class="panel">
+                <h2>🌊 Process Streams</h2>
+                <p class="hint">Spawn native processes and capture stdout in real-time.</p>
+                <div class="controls">
+                    <button id="stream-run" class="btn">Spawn & Collect</button>
+                </div>
+                <div id="stream-log" class="terminal"></div>
             </div>
         </div>
     </div>
 
     <script>
-        document.getElementById('greet-btn').addEventListener('click', async () => {
-            const name = document.getElementById('name-input').value.trim();
-            const responseEl = document.getElementById('response-el');
-            
-            if (!name) return;
-
-            try {
-                responseEl.classList.remove('show');
-                // Standard Ferrumite backend invoke routing
-                if (window.__ferrum_invoke) {
-                    const res = await window.__ferrum_invoke('greet', { name });
-                    responseEl.innerText = res.message;
-                } else {
-                    responseEl.innerText = "Error: window.__ferrum_invoke not found. Are we running in the desktop context?";
-                }
-            } catch (err) {
-                console.error(err);
-                responseEl.innerText = "IPC error: " + (err.message || JSON.stringify(err));
-            } finally {
-                responseEl.classList.add('show');
-            }
-        });
-
-        // Listen for global custom events
-        window.addEventListener('ferrum-event', (e) => {
-            const { event, data } = e.detail;
-            console.log(`Global event intercepted: ${event}`, data);
-        });
-        // Custom Glassmorphic Titlebar Drag and Actions IPC Hooks
-        document.getElementById('custom-titlebar').addEventListener('mousedown', (e) => {
-            if (e.target.tagName !== 'BUTTON' && window.ferrum) {
-                window.ferrum.invoke('window:drag');
-            }
-        });
-
-        document.getElementById('tb-min').addEventListener('click', () => {
-            if (window.ferrum) window.ferrum.invoke('window:minimize');
-        });
-
-        document.getElementById('tb-max').addEventListener('click', () => {
-            if (window.ferrum) {
-                window.ferrum.invoke('window:maximize');
-            }
-        });
-
-        document.getElementById('tb-close').addEventListener('click', () => {
-            if (window.ferrum) window.ferrum.invoke('window:close');
-        });
-
-        // ── Milestone 7 panels ───────────────────────────────────────
-        // Each panel is guarded so a missing shim (older runtime) does
-        // not blow up the page — instead it logs a clear error.
-        function panelLog(elId, msg, kind) {
-            var el = document.getElementById(elId);
+        // --- Utilities ---
+        function appendLog(id, msg, type = 'system') {
+            const el = document.getElementById(id);
             if (!el) return;
-            var span = document.createElement('span');
-            if (kind === 'ok')  span.className = 'ok';
-            if (kind === 'err') span.className = 'err';
+            const span = document.createElement('span');
+            span.className = type;
             span.textContent = msg + '\n';
             el.appendChild(span);
             el.scrollTop = el.scrollHeight;
         }
-        function setStatus(elId, msg, kind) {
-            var el = document.getElementById(elId);
-            if (!el) return;
-            el.innerHTML = '';
-            var span = document.createElement('span');
-            if (kind === 'ok')  span.style.color = 'var(--ok)';
-            if (kind === 'err') span.style.color = 'var(--err)';
-            span.textContent = msg;
-            el.appendChild(span);
-        }
 
-        // ── SHM panel ──
-        document.getElementById('shm-run').addEventListener('click', async () => {
-            var log = 'shm-log';
-            panelLog(log, '[shm] allocating 256 KiB segment…');
-            if (!window.ferrum || !window.ferrum.shm) {
-                panelLog(log, 'ferrum.shm shim missing — runtime too old', 'err');
-                setStatus('shm-status', 'shim missing', 'err');
-                return;
-            }
+        // --- Window Controls ---
+        document.getElementById('custom-titlebar').addEventListener('mousedown', (e) => {
+            if (e.target.tagName !== 'BUTTON' && window.ferrum) window.ferrum.invoke('window:drag');
+        });
+        document.getElementById('tb-min').addEventListener('click', () => window.ferrum?.invoke('window:minimize'));
+        document.getElementById('tb-max').addEventListener('click', () => window.ferrum?.invoke('window:maximize'));
+        document.getElementById('tb-close').addEventListener('click', () => window.ferrum?.invoke('window:close'));
+
+        // --- System & Tray API (P-09, P-12) ---
+        const sysLog = 'sys-log';
+        document.getElementById('btn-tray-init').addEventListener('click', async () => {
+            appendLog(sysLog, '> tray:init');
+            try { await window.ferrum.tray.init(); appendLog(sysLog, 'Tray initialized.', 'ok'); } 
+            catch(e) { appendLog(sysLog, `Error: ${e}`, 'err'); }
+        });
+        document.getElementById('btn-tray-icon').addEventListener('click', async () => {
+            appendLog(sysLog, '> tray:set-icon (1x1 transparent pixel)');
             try {
-                var alloc = await window.ferrum.shm.alloc(256 * 1024);
-                panelLog(log, '[shm] allocated id=' + alloc.id + ' byte_len=' + alloc.byte_len, 'ok');
-
-                var hello = new TextEncoder().encode('Hello from JS, ').buffer;
-                var world = new TextEncoder().encode('Ferrumite!').buffer;
-                await window.ferrum.shm.write(alloc.id, 0, new Uint8Array(hello));
-                panelLog(log, '[shm] wrote 17 bytes at offset 0', 'ok');
-                await window.ferrum.shm.write(alloc.id, 17, new Uint8Array(world));
-                panelLog(log, '[shm] wrote 10 bytes at offset 17', 'ok');
-
-                var share = await window.ferrum.shm.share(alloc.id);
-                panelLog(log, '[shm] shared: id=' + share.id + ' v=' + share.version, 'ok');
-
-                var back = await window.ferrum.shm.read(alloc.id, 0, 27);
-                if (!back) throw new Error('shm:read returned null');
-                var text = new TextDecoder('utf-8').decode(back);
-                panelLog(log, '[shm] readback: "' + text + '" (' + back.length + ' bytes)', 'ok');
-
-                // Re-attach by OS id (proves the round-trip is by string)
-                var attach = await window.ferrum.shm.attach(share.id);
-                var cross = await window.ferrum.shm.read(attach.id, 0, 27);
-                var crossText = new TextDecoder('utf-8').decode(cross);
-                panelLog(log, '[shm] re-attached by id, bytes match: ' + (crossText === text), 'ok');
-
-                await window.ferrum.shm.free(alloc.id);
-                panelLog(log, '[shm] freed', 'ok');
-                setStatus('shm-status', 'round-trip ok · 27 bytes round-tripped', 'ok');
-            } catch (err) {
-                panelLog(log, '[shm] error: ' + (err && err.message ? err.message : err), 'err');
-                setStatus('shm-status', 'failed', 'err');
-            }
+                // A valid 1x1 base64 transparent pixel or simply a small mock buffer
+                // Actually, let's make a tiny red pixel.
+                // Size must match the actual RGBA buffer length. (1x1 = 4 bytes)
+                // rgba = 255, 0, 0, 255
+                const b64 = btoa(String.fromCharCode(255,0,0,255));
+                await window.ferrum.tray.setIcon(b64, 1);
+                appendLog(sysLog, 'Icon updated.', 'ok');
+            } catch(e) { appendLog(sysLog, `Error: ${e}`, 'err'); }
+        });
+        document.getElementById('btn-tray-menu').addEventListener('click', async () => {
+            appendLog(sysLog, '> tray:set-menu');
+            try {
+                const items = [
+                    { id: "item1", label: "Dynamic Item 1" },
+                    { predefined: "separator" },
+                    { id: "quit", predefined: "quit", label: "Exit Ferrumite" }
+                ];
+                await window.ferrum.tray.setMenu(items);
+                appendLog(sysLog, 'Menu updated dynamically.', 'ok');
+            } catch(e) { appendLog(sysLog, `Error: ${e}`, 'err'); }
+        });
+        document.getElementById('btn-clip-clear').addEventListener('click', async () => {
+            appendLog(sysLog, '> os:clipboard:clear-text');
+            try {
+                await window.ferrum.os.clipboard.clearText();
+                appendLog(sysLog, 'Clipboard cleared!', 'ok');
+            } catch(e) { appendLog(sysLog, `Error: ${e}`, 'err'); }
         });
 
-        // ── Stream chunks panel ──
-        document.getElementById('stream-run').addEventListener('click', async () => {
-            var log = 'stream-log';
-            panelLog(log, '[stream] spawning bash loop with stdout_mode=chunk…');
-            if (!window.ferrum || !window.ferrum.process || !window.ferrum.process.onStdoutChunk) {
-                panelLog(log, 'onStdoutChunk shim missing — runtime too old', 'err');
-                setStatus('stream-status', 'shim missing', 'err');
-                return;
-            }
+        // --- File System API ---
+        const fsLog = 'fs-log';
+        async function runFs(action) {
+            const path = document.getElementById('fs-path').value || '.';
+            appendLog(fsLog, `> fs:${action} "${path}"`);
             try {
-                var chunks = 0;
-                var totalBytes = 0;
-                var firstTrimmed = null;
-                var unsub = window.ferrum.process.onStdoutChunk(function(p) {
-                    chunks += 1;
-                    totalBytes += p.bytes.length;
-                    if (firstTrimmed === null) firstTrimmed = p.getTrimmed();
-                    if (chunks <= 3) {
-                        var preview = new TextDecoder('utf-8').decode(p.bytes);
-                        panelLog(log, '[chunk #' + p.seq + ' off=' + p.offsetInStream + ' bytes=' + p.bytes.length + '] "' + preview + '"');
-                    }
-                });
-
-                var spawn = await window.ferrum.process.spawn({
-                    program: '/bin/bash',
-                    args: ['-c', 'for i in $(seq 1 5); do echo "chunk-$i"; sleep 0.05; done'],
-                    stdout_mode: 'chunk',
-                    label: 'stream-demo'
-                });
-                if (!spawn || !spawn.ok) throw new Error('spawn failed: ' + JSON.stringify(spawn));
-                panelLog(log, '[stream] spawn ok id=' + spawn.id);
-
-                await new Promise(function (resolve) {
-                    var elapsed = 0;
-                    var iv = setInterval(function () {
-                        elapsed += 50;
-                        window.ferrum.process.get(spawn.id).then(function (info) {
-                            if (info && info.ok && info.entry && info.entry.status && /^exited|^killed|^failed/.test(info.entry.status.kind || '')) {
-                                clearInterval(iv);
-                                resolve();
-                            }
-                            if (elapsed >= 5000) { clearInterval(iv); resolve(); }
-                        });
-                    }, 50);
-                });
-
-                setTimeout(function () { try { unsub && unsub(); } catch (e) {} }, 200);
-
-                panelLog(log, '[stream] total chunks=' + chunks + ' total bytes=' + totalBytes, 'ok');
-                panelLog(log, '[stream] first chunk trimmed: "' + firstTrimmed + '"', 'ok');
-                setStatus('stream-status', 'chunks=' + chunks + ' bytes=' + totalBytes, 'ok');
-            } catch (err) {
-                panelLog(log, '[stream] error: ' + (err && err.message ? err.message : err), 'err');
-                setStatus('stream-status', 'failed', 'err');
-            }
-        });
-
-        // ── FS plugin panel ──
-        function fsPanelHandler(action) {
-            return async function () {
-                var log = 'fs-log';
-                var path = (document.getElementById('fs-path').value || '').trim() || '.';
-                panelLog(log, '[fs] ' + action + ' path="' + path + '"');
-                try {
-                    var resp = await window.ferrum.invoke('fs:' + action, { path: path });
-                    if (!resp || !resp.ok) {
-                        panelLog(log, '[fs] ' + action + ' failed: ' + JSON.stringify(resp), 'err');
-                        return;
-                    }
+                const resp = await window.ferrum.invoke(`fs:${action}`, { path });
+                if (resp && resp.ok) {
                     if (action === 'list-dir') {
-                        var entries = resp.entries || [];
-                        panelLog(log, '[fs] list-dir ok (' + entries.length + ' entries)');
-                        var preview = entries.slice(0, 8).map(function (e) {
-                            return (e.is_dir ? 'd' : 'f') + ' ' + String(e.size).padStart(8) + ' ' + e.name;
-                        }).join('\n');
-                        panelLog(log, preview);
+                        const count = resp.entries ? resp.entries.length : 0;
+                        appendLog(fsLog, `Found ${count} entries.`, 'ok');
+                        resp.entries?.slice(0, 5).forEach(e => appendLog(fsLog, `  ${e.is_dir?'[DIR]':'[FILE]'} ${e.name}`));
                     } else if (action === 'read-text') {
-                        panelLog(log, '[fs] read-text ok (' + resp.body.length + ' bytes)', 'ok');
-                        panelLog(log, resp.body.slice(0, 240));
+                        appendLog(fsLog, `Read ${resp.body.length} chars.`, 'ok');
+                        appendLog(fsLog, resp.body.slice(0, 100) + (resp.body.length > 100 ? '...' : ''));
                     } else if (action === 'stat') {
-                        panelLog(log, '[fs] stat ok size=' + resp.stat.size + ' is_file=' + resp.stat.is_file, 'ok');
+                        appendLog(fsLog, `Size: ${resp.stat.size} bytes`, 'ok');
                     }
-                } catch (err) {
-                    panelLog(log, '[fs] error: ' + (err && err.message ? err.message : err), 'err');
-                }
-            };
+                } else { appendLog(fsLog, `Failed: ${JSON.stringify(resp)}`, 'err'); }
+            } catch(e) { appendLog(fsLog, `Exception: ${e}`, 'err'); }
         }
-        document.getElementById('fs-list').addEventListener('click', fsPanelHandler('list-dir'));
-        document.getElementById('fs-read').addEventListener('click', fsPanelHandler('read-text'));
-        document.getElementById('fs-stat').addEventListener('click', fsPanelHandler('stat'));
+        document.getElementById('fs-list').addEventListener('click', () => runFs('list-dir'));
+        document.getElementById('fs-read').addEventListener('click', () => runFs('read-text'));
+        document.getElementById('fs-stat').addEventListener('click', () => runFs('stat'));
+
+        // --- SHM API ---
+        document.getElementById('shm-run').addEventListener('click', async () => {
+            const log = 'shm-log';
+            appendLog(log, '> Allocating 256KB...');
+            try {
+                const alloc = await window.ferrum.shm.alloc(256 * 1024);
+                appendLog(log, `Allocated ID: ${alloc.id}`, 'ok');
+                
+                const data = new TextEncoder().encode('Hello Zero-Copy!').buffer;
+                await window.ferrum.shm.write(alloc.id, 0, new Uint8Array(data));
+                appendLog(log, 'Written to SHM.', 'ok');
+                
+                const back = await window.ferrum.shm.read(alloc.id, 0, 16);
+                const text = new TextDecoder().decode(back);
+                appendLog(log, `Read back: "${text}"`, 'ok');
+                
+                await window.ferrum.shm.free(alloc.id);
+                appendLog(log, 'Freed memory.', 'ok');
+            } catch(e) { appendLog(log, `Error: ${e}`, 'err'); }
+        });
+
+        // --- Stream API ---
+        document.getElementById('stream-run').addEventListener('click', async () => {
+            const log = 'stream-log';
+            appendLog(log, '> Spawning bash process...');
+            try {
+                let chunks = 0;
+                const unsub = window.ferrum.process.onStdoutChunk(p => {
+                    chunks++;
+                    appendLog(log, `[Chunk ${chunks}] ${new TextDecoder().decode(p.bytes).trim()}`);
+                });
+
+                const spawn = await window.ferrum.process.spawn({
+                    program: '/bin/bash',
+                    args: ['-c', 'for i in 1 2 3; do echo "tick-$i"; sleep 0.1; done'],
+                    stdout_mode: 'chunk'
+                });
+                
+                if(spawn && spawn.ok) {
+                    appendLog(log, `Process ID: ${spawn.id}`, 'ok');
+                    setTimeout(() => { unsub(); appendLog(log, 'Done reading.', 'system'); }, 1000);
+                }
+            } catch(e) { appendLog(log, `Error: ${e}`, 'err'); }
+        });
     </script>
 </body>
 </html>

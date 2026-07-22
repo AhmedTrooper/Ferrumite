@@ -48,6 +48,7 @@ global-hotkey = "0.8.0"
 reqwest = "0.13.4"
 urlencoding = "2.1.3"
 image = "0.25.10"
+regex = "1.13.1"
 
 [dev-dependencies]
 wat = "1.253.0"

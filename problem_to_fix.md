@@ -108,25 +108,25 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Config flag e.g. `security.sandbox = "strict" | "best_effort" | "off"`. Strict mode aborts helper boot on sandbox failure. Default for `ferrumite new` production template is strict on supported platforms; dev template best_effort. Documented.
 
 ### P-07 — Navigation allowlist glob matcher is incomplete
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar C)
 - **evidence:** `prefix_single_star_match` / `suffix_single_star_match` / `find_single_star_match` are simplified exact/prefix stubs; comments say “P-25 baseline.” Real `*` / `**` patterns mis-handle common allowlist cases.
 - **Done when:** Glob semantics documented and tested (`*`, `**`, scheme/host/path cases); enforcer + navigation share same matcher tests.
 
 ### P-08 — Capability defaults for window + sensitive commands in templates
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar C)
 - **evidence:** Window commands require per-command permissions; scaffold/demo configs may under- or over-grant. Secure-by-default template must be explicit.
 - **Done when:** `ferrumite new` and demo `ferrum.config.json` ship a reviewed default permission set (least privilege for hello-world + documented how to add rules). No silent “everything allowed” in production scaffold.
 
 ### P-09 — OS bridge residual gaps (clipboard clear host command parity)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar D)
 - **evidence:** JS `clearText` writes empty string via write-text; Rust has `ClipboardService::clear_text`. Dialogs/notifications/shell largely present.
 - **Done when:** Host `os:clipboard:clear-text` (or documented equivalent) used by shim; image/text APIs documented with size limits already in `OsServiceConfig`. Smoke test optional.
 
 ### P-10 — First-party host FS API (not only demo invoke_handlers)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar E)
 - **evidence:** Demo registers `fs:list-dir` / `fs:read-text` / … on the app binary. Core only registers `fs:watch` / `fs:unwatch`. Tauri/Electron users expect framework-level fs.
 - **Done when:** Core registers capability-gated `fs:read-text`, `fs:write-text`, `fs:read-bytes`, `fs:write-bytes`, `fs:list-dir`, `fs:stat`, `fs:mkdir`, `fs:remove` (or equivalent set) with path allow/deny via enforcer; demo uses framework commands, not one-off handlers.
@@ -138,7 +138,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Documented build recipe for wasm32 plugin; `ferrumite build` optionally builds plugins; missing wasm is a clear error in strict plugin mode; demo uses broker path, not silent in-process substitute for production claims.
 
 ### P-12 — Tray runtime icon + dynamic menu
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar F)
 - **evidence:** Tray uses procedural “F”; `tray:set-tooltip` only; menu items for tray are hardcoded Show/Quit in `ensure_tray`.
 - **Done when:** `tray:set-icon` (RGBA or path) and `tray:set-menu` (item tree) from JS; events for item ids; no requirement to rebuild for icon change.

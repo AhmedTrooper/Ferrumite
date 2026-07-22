@@ -258,35 +258,11 @@ impl CentralizedCapabilityEnforcer {
 
 /// Helper function to expand wildcards like "/tmp/ferrumite/*" or "*.github.com"
 fn match_wildcard(pattern: &str, target: &str) -> bool {
-    let parts: Vec<&str> = pattern.split('*').collect();
-    if parts.len() == 1 {
-        return pattern == target;
-    }
-
-    let mut current = target;
-    for (i, part) in parts.iter().enumerate() {
-        if part.is_empty() {
-            if i == 0 {
-                continue;
-            } else if i == parts.len() - 1 {
-                return true;
-            }
-        }
-
-        if let Some(pos) = current.find(part) {
-            if i == 0 && pos != 0 {
-                return false;
-            }
-            current = &current[pos + part.len()..];
-        } else {
-            return false;
-        }
-    }
-    current.is_empty() || pattern.ends_with('*')
+    crate::glob::glob_match(pattern, target)
 }
 
 /// Helper function to expand variables like "$APP_DATA" or "$DOWNLOAD" dynamically
-fn expand_variables(path: &str) -> String {
+pub fn expand_variables(path: &str) -> String {
     let mut res = path.to_string();
     if res.contains("$APP_DATA") {
         let app_data = std::env::var("HOME")
@@ -358,7 +334,7 @@ mod tests {
         let rules = vec![PermissionRule {
             identifier: "fs:read".to_string(),
             allow: vec![
-                PermissionScope::Simple("$APP_DATA/*".to_string()),
+                PermissionScope::Simple("$APP_DATA/**".to_string()),
                 PermissionScope::Simple("/tmp/ferrumite/*".to_string()),
             ],
             deny: vec![PermissionScope::Simple("$APP_DATA/secret.key".to_string())],

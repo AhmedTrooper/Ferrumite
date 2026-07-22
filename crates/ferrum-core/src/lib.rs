@@ -8,6 +8,7 @@ pub mod menu;
 pub mod plugin_host;
 pub mod plugin_worker;
 pub mod window_state;
+pub mod glob;
 
 pub use ferrum_macro::ferrum_command as command;
 
@@ -183,7 +184,7 @@ impl FerrumEngineCore {
         // wire the registry onto the engine core so the watcher
         // threads can call back into the router to dispatch
         // `ferrum-fs-change` events.
-        register_fs_commands(&router, &fs_watchers);
+        register_fs_commands(&router, &fs_watchers, &enforcer);
 
         let plugin_workers = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
         register_plugin_commands(&router, Arc::clone(&plugin_workers));
@@ -1512,14 +1513,19 @@ fn register_config_commands(
 fn register_fs_commands(
     router: &Arc<FerrumIpcRouter>,
     fs_watchers: &Arc<fs_watcher::FsWatcherRegistry>,
+    enforcer: &Arc<crate::host::enforcer::CentralizedCapabilityEnforcer>,
 ) {
     let r = Arc::clone(router);
     let w = Arc::clone(fs_watchers);
+    let e = Arc::clone(enforcer);
     router.register_command("fs:watch".to_string(), move |args: serde_json::Value| {
         let path_str = args
             .get("path")
             .and_then(|v| v.as_str())
             .ok_or_else(|| serde_json::json!({ "err": "missing string field 'path'" }))?;
+        if !e.verify_path_permission("fs:watch", path_str) && !e.verify_path_permission("fs:read", path_str) {
+            return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path_str) }));
+        }
         let recursive = args
             .get("recursive")
             .and_then(|v| v.as_bool())
@@ -1540,6 +1546,133 @@ fn register_fs_commands(
         match w.unwatch(id) {
             Ok(()) => Ok(serde_json::json!({ "ok": true })),
             Err(e) => Err(serde_json::json!({ "err": e })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:read-text".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:read", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        match std::fs::read_to_string(&expanded) {
+            Ok(body) => Ok(serde_json::json!({ "ok": true, "body": body })),
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:read-bytes".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:read", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        match std::fs::read(&expanded) {
+            Ok(bytes) => {
+                use base64::prelude::*;
+                Ok(serde_json::json!({ "ok": true, "bytes": BASE64_STANDARD.encode(&bytes) }))
+            },
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:write-text".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        let content = args.get("content").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing content" }))?;
+        if !e.verify_path_permission("fs:write", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        if let Some(parent) = std::path::Path::new(&expanded).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&expanded, content.as_bytes()) {
+            Ok(_) => Ok(serde_json::json!({ "ok": true })),
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:write-bytes".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        let bytes_b64 = args.get("bytes").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing bytes" }))?;
+        if !e.verify_path_permission("fs:write", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        use base64::prelude::*;
+        let bytes = BASE64_STANDARD.decode(bytes_b64).map_err(|e| serde_json::json!({ "err": format!("invalid base64: {}", e) }))?;
+        let expanded = crate::host::enforcer::expand_variables(path);
+        if let Some(parent) = std::path::Path::new(&expanded).parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        match std::fs::write(&expanded, bytes) {
+            Ok(_) => Ok(serde_json::json!({ "ok": true })),
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:list-dir".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:read", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        match std::fs::read_dir(&expanded) {
+            Ok(rd) => {
+                let mut out = Vec::new();
+                for ent in rd.filter_map(|e| e.ok()) {
+                    let meta = ent.metadata().ok();
+                    out.push(serde_json::json!({
+                        "name": ent.file_name().to_string_lossy().into_owned(),
+                        "path": ent.path().to_string_lossy().into_owned(),
+                        "is_dir": meta.as_ref().map(|m| m.is_dir()).unwrap_or(false),
+                        "is_file": meta.as_ref().map(|m| m.is_file()).unwrap_or(false),
+                        "size": meta.as_ref().map(|m| m.len()).unwrap_or(0),
+                    }));
+                }
+                out.sort_by(|a, b| a["name"].as_str().unwrap().cmp(b["name"].as_str().unwrap()));
+                Ok(serde_json::json!({ "ok": true, "entries": out }))
+            },
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:stat".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:read", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        match std::fs::metadata(&expanded) {
+            Ok(meta) => {
+                Ok(serde_json::json!({
+                    "ok": true,
+                    "stat": {
+                        "path": path,
+                        "is_dir": meta.is_dir(),
+                        "is_file": meta.is_file(),
+                        "size": meta.len(),
+                    }
+                }))
+            },
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:mkdir".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:write", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        match std::fs::create_dir_all(&expanded) {
+            Ok(_) => Ok(serde_json::json!({ "ok": true })),
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+        }
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:remove".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:write", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        let path_obj = std::path::Path::new(&expanded);
+        let res = if path_obj.is_dir() { std::fs::remove_dir_all(path_obj) } else { std::fs::remove_file(path_obj) };
+        match res {
+            Ok(_) => Ok(serde_json::json!({ "ok": true })),
+            Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
         }
     });
 }
@@ -1842,6 +1975,14 @@ fn register_os_commands(
         }
     };
 
+    let clear_text_handler = {
+        let clipboard = Arc::clone(&clipboard);
+        move |_args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
+            clipboard.clear_text().map_err(path_err)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    };
+
     let read_image_handler = {
         let clipboard = Arc::clone(&clipboard);
         move |_args: serde_json::Value| -> Result<serde_json::Value, serde_json::Value> {
@@ -1887,6 +2028,7 @@ fn register_os_commands(
         router_for_register.register_command("os:dialog:message".into(), message_handler);
         router_for_register.register_command("os:clipboard:read-text".into(), read_text_handler);
         router_for_register.register_command("os:clipboard:write-text".into(), write_text_handler);
+        router_for_register.register_command("os:clipboard:clear-text".into(), clear_text_handler);
         router_for_register.register_command("os:clipboard:read-image".into(), read_image_handler);
         router_for_register.register_command("os:clipboard:write-image".into(), write_image_handler);
 }
@@ -3064,6 +3206,98 @@ fn register_tray_bridge_commands(router: &Arc<FerrumIpcRouter>) {
                 .map_err(|e| serde_json::json!({ "err": format!("{e:?}") }))?;
             Ok(serde_json::json!({ "ok": true }))
         },
+    );
+
+    let r_icon = Arc::clone(router);
+    router.register_command(
+        "tray:set-icon".to_string(),
+        move |args: serde_json::Value| {
+            let rgba = args
+                .get("rgba")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| serde_json::json!({ "err": "missing string 'rgba'" }))?
+                .to_string();
+            let size = args.get("size").and_then(|v| v.as_u64()).unwrap_or(32);
+            let payload = ferrum_ipc_protocol::messages::WindowCommandPayload {
+                window_label: "*".to_string(),
+                command: "tray:set-icon".to_string(),
+                args: serde_json::json!({ "rgba": rgba, "size": size }),
+            };
+            let payload_bytes = serde_json::to_vec(&payload).map_err(|e| {
+                serde_json::json!({ "err": format!("serialisation: {e}") })
+            })?;
+            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                ferrum_ipc_protocol::messages::MessageType::WindowCommand,
+                0,
+                0,
+                0,
+                payload_bytes.len() as u32,
+            );
+            let r_clone = Arc::clone(&r_icon);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let result = rt.block_on(async move {
+                    use crate::ipc::ProcessIdentity;
+                    r_clone
+                        .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                        .await
+                });
+                let _ = tx.send(result);
+            });
+            rx.recv()
+                .map_err(|_| serde_json::json!({ "err": "tray:set-icon thread died" }))?
+                .map_err(|e| serde_json::json!({ "err": format!("{e:?}") }))?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+    );
+
+    let r_menu = Arc::clone(router);
+    router.register_command(
+        "tray:set-menu".to_string(),
+        move |args: serde_json::Value| {
+            let items = args
+                .get("items")
+                .ok_or_else(|| serde_json::json!({ "err": "missing 'items'" }))?
+                .clone();
+            let payload = ferrum_ipc_protocol::messages::WindowCommandPayload {
+                window_label: "*".to_string(),
+                command: "tray:set-menu".to_string(),
+                args: serde_json::json!({ "items": items }),
+            };
+            let payload_bytes = serde_json::to_vec(&payload).map_err(|e| {
+                serde_json::json!({ "err": format!("serialisation: {e}") })
+            })?;
+            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                ferrum_ipc_protocol::messages::MessageType::WindowCommand,
+                0,
+                0,
+                0,
+                payload_bytes.len() as u32,
+            );
+            let r_clone = Arc::clone(&r_menu);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let result = rt.block_on(async move {
+                    use crate::ipc::ProcessIdentity;
+                    r_clone
+                        .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                        .await
+                });
+                let _ = tx.send(result);
+            });
+            rx.recv()
+                .map_err(|_| serde_json::json!({ "err": "tray:set-menu thread died" }))?
+                .map_err(|e| serde_json::json!({ "err": format!("{e:?}") }))?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
     );
 }
 
