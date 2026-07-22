@@ -881,32 +881,24 @@ git add . && git commit -m "feat: add capability-scoped http:fetch invoke comman
 
 ### P-27 — Embedded asset server is unauthenticated localhost HTTP
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🔴 Security gap — any process on the machine can read the app's frontend assets and discover structure
-- **Why this blocks Tauri/Electron competition**:
-  - Electron custom `app://` / `file://` protocols are process-bound.
-  - Tauri custom protocol (`asset:` / `ipc:`) does not expose a world-readable TCP port.
-  - Ferrumite binds `127.0.0.1:0` and prints the port; **any local malware / other user process** can `curl http://127.0.0.1:$PORT/index.html` and read the entire SPA, source maps, config leftovers in `dist/`.
-- **Root cause**:
-  - `asset_server.rs` uses plain `ServeDir` with no token, no cookie, no `Sec-Fetch` check, no loopback peer credential check.
-  - Port is discoverable via `/proc/net/tcp` or log files.
-- **Files**:
-  - `crates/ferrum-api/src/asset_server.rs`
-  - `crates/ferrum-core/src/app_process.rs` (pass token into WebView URL or header)
-  - `crates/ferrum-core/src/host/config.rs` (optional harden flags)
-- **Approach**:
-  1. At boot generate a 256-bit random `ASSET_TOKEN`.
-  2. Serve only requests that present `Authorization: Bearer <token>` **or** query `?ferrum_token=` (Servo may not set custom headers on navigation — prefer embedding token in the URL path prefix: `http://127.0.0.1:PORT/t/<token>/index.html`).
-  3. Middleware rejects missing/wrong token with 404 (no confirmation leak).
-  4. Disable directory listings; do not serve dotfiles; reject `..`.
-  5. Longer-term (can be P-33 follow-up): replace HTTP with custom `ferrum://` protocol (see related gaps) — tokenised HTTP is the minimal production fix that unblocks shipping.
-- **Acceptance**:
-  - `curl http://127.0.0.1:$PORT/index.html` without token → 404.
-  - WebView with tokenised URL loads the app normally.
-  - Token not written to world-readable logs (redact in println).
+- **Original root cause**: `asset_server.rs` used plain `ServeDir` with no token, no cookie, no `Sec-Fetch` check, no loopback peer credential check. Port was discoverable via `/proc/net/tcp` or log files.
+- **Resolution**:
+  1. `crates/ferrum-api/src/asset_server.rs` — generates a 256-bit (64 hex character) random `ASSET_TOKEN` via `uuid::Uuid::new_v4` at boot time, stored in global `FERRUM_ASSET_TOKEN`.
+  2. `resolve_window_url` embeds the token into the window path prefix: `http://127.0.0.1:PORT/t/<token>/index.html`.
+  3. `auth_and_sanitize_middleware` validates the token on every request against:
+     - URL path prefix `/t/<token>/...`
+     - Query parameter `?ferrum_token=<token>`
+     - Header `Authorization: Bearer <token>`
+  4. If token is invalid or missing, the middleware returns `404 Not Found` immediately (preventing confirmation leaks of file existence).
+  5. The middleware rewrites valid path-prefixed requests back to clean relative paths before forwarding to `ServeDir`.
+  6. Added dotfile and path-traversal guards: any request with path segments starting with `.` (e.g., `.env`, `.git`) returns `404 Not Found`.
+  7. Redacted token in startup `println!` output (`http://127.0.0.1:PORT/t/[REDACTED]/`).
+  8. Added unit test `test_asset_server_binds_serves_and_authenticates` covering token generation, path prefix resolution, 200 OK authenticated response, 404 unauthenticated response, 404 wrong token response, and 404 dotfile protection.
 - **Commit**:
 ```
-git add . && git commit -m "fix: gate embedded asset server on per-boot bearer token to stop local asset scraping"
+git add . && git commit -m 'fix: gate embedded asset server on per-boot bearer token to stop local asset scraping'
 ```
 
 ---
