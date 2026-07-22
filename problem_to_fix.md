@@ -71,7 +71,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 ## Problems (closed list P-01 … P-29)
 
 ### P-01 — Reliable JS↔Rust invoke channel (not console-log only)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar A)
 - **evidence:** `WebViewDelegate::show_console_message` + `console.log('__ferrum_invoke:'…)` in `INJECTED_SHIM` (`app_process.rs`). Brittle vs real webview IPC; breaks if console is patched/filtered; mixes with app logs.
 - **Done when:** Invoke uses a dedicated, documented channel (e.g. Servo-supported script message / dedicated protocol hook) with request id, resolve/reject, and no dependency on `console.log` string scraping. Unit or integration test for 100 round-trips.
@@ -281,7 +281,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 
 | ID | Status | Title |
 |---|---|---|
-| P-01 | unsolved | Reliable invoke channel |
+| P-01 | fixed | Reliable invoke channel |
 | P-02 | unsolved | Window query Promise round-trip |
 | P-03 | unsolved | Full window JS surface |
 | P-04 | unsolved | Real window center |
@@ -311,7 +311,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 0 / 29  
+**Fixed count:** 1 / 29  
 **Overall completeness (contract):** **~55%** now → **95–100%** when 29/29 fixed.
 
 ---

@@ -28,7 +28,7 @@ use ferrum_ipc_protocol::messages::{
 use ipc_channel::ipc::{self, IpcSender};
 
 use servo::{
-    ConsoleLogLevel, InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction,
+    InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction,
     MouseButtonEvent, NavigationRequest, RenderingContext, Servo, ServoBuilder,
     UserContentManager, UserScript, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
     WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
@@ -1410,6 +1410,7 @@ impl AppProcess {
         servo.setup_logging();
         let user_content_manager = Rc::new(UserContentManager::new(&servo));
         user_content_manager.add_script(Rc::new(UserScript::from(INJECTED_SHIM.to_string())));
+
         self.servo = Some(Rc::new(servo));
         self.user_content_manager = Some(user_content_manager);
 
@@ -2202,6 +2203,47 @@ struct WindowDelegate {
     close_in_flight: Arc<AtomicBool>,
 }
 
+impl WindowDelegate {
+    fn handle_invoke_message(&self, json_str: &str) {
+        #[derive(serde::Deserialize)]
+        struct InvokeBody {
+            id: String,
+            cmd: String,
+            #[serde(default)]
+            args: serde_json::Value,
+        }
+        let Ok(body) = serde_json::from_str::<InvokeBody>(json_str) else {
+            return;
+        };
+        
+        // Intercept local AppProcess commands
+        if body.cmd == "tray:set-tooltip" {
+            let tooltip = body.args.get("tooltip").and_then(|v| v.as_str()).unwrap_or("").to_string();
+            self.shared.push_action(DelegateAction::TraySetTooltip(self.window_label.clone(), body.id.clone(), tooltip));
+            return;
+        }
+
+        let seq = self.shared.alloc_seq();
+        self.shared.register_pending(seq, body.id.clone());
+        let req = CommandRequest {
+            name: body.cmd,
+            args: body.args,
+        };
+        let payload = match serde_json::to_vec(&req) {
+            Ok(p) => p,
+            Err(_) => {
+                self.shared.take_pending(seq);
+                return;
+            }
+        };
+        let header =
+            MessageHeader::new(MessageType::InvokeCommand, seq, 0, 0, payload.len() as u32);
+        let mut pkt = serialize_header(&header).to_vec();
+        pkt.extend_from_slice(&payload);
+        let _ = self.shared.main_sender.send(pkt);
+    }
+}
+
 impl WebViewDelegate for WindowDelegate {
     fn notify_new_frame_ready(&self, _webview: WebView) {
         // First-Frame Auto-Reveal
@@ -2287,6 +2329,24 @@ impl WebViewDelegate for WindowDelegate {
     /// `Content-Type` response header to avoid injecting CSP into
     /// binary assets.
     fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
+        let url = load.request().url.clone();
+
+        // P-01: Dedicated protocol hook for IPC
+        if url.scheme() == "http" && url.host_str() == Some("ferrum.invoke") {
+            if let Some(query) = url.query() {
+                if let Some(payload_str) = query.strip_prefix("payload=") {
+                    if let Ok(decoded) = urlencoding::decode(payload_str) {
+                        self.handle_invoke_message(&decoded);
+                    }
+                }
+            }
+            
+            // Intercept to prevent actual network fetch. Dropping `intercepted` finishes it.
+            let response = servo::WebResourceResponse::new(url.clone());
+            let _intercepted = load.intercept(response);
+            return;
+        }
+
         let csp_value = {
             let policy = self.shared.security_policy.read()
                 .unwrap_or_else(|e| e.into_inner());
@@ -2333,54 +2393,10 @@ impl WebViewDelegate for WindowDelegate {
         // The actual HTTP header injection is handled by the asset server
         // middleware added in this PR (see asset_server.rs).
     }
-
-    fn show_console_message(&self, _webview: WebView, _level: ConsoleLogLevel, message: String) {
-        const PREFIX: &str = "__ferrum_invoke:";
-        let Some(json_str) = message.strip_prefix(PREFIX) else {
-            return;
-        };
-        #[derive(serde::Deserialize)]
-        struct InvokeBody {
-            id: String,
-            cmd: String,
-            #[serde(default)]
-            args: serde_json::Value,
-        }
-        let Ok(body) = serde_json::from_str::<InvokeBody>(json_str) else {
-            return;
-        };
-        
-        // Intercept local AppProcess commands
-        if body.cmd == "tray:set-tooltip" {
-            let tooltip = body.args.get("tooltip").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            self.shared.push_action(DelegateAction::TraySetTooltip(self.window_label.clone(), body.id.clone(), tooltip));
-            return;
-        }
-
-        let seq = self.shared.alloc_seq();
-        self.shared.register_pending(seq, body.id.clone());
-        let req = CommandRequest {
-            name: body.cmd,
-            args: body.args,
-        };
-        let payload = match serde_json::to_vec(&req) {
-            Ok(p) => p,
-            Err(_) => {
-                self.shared.take_pending(seq);
-                return;
-            }
-        };
-        let header =
-            MessageHeader::new(MessageType::InvokeCommand, seq, 0, 0, payload.len() as u32);
-        let mut pkt = serialize_header(&header).to_vec();
-        pkt.extend_from_slice(&payload);
-        let _ = self.shared.main_sender.send(pkt);
-    }
 }
 
 /// `window.ferrum` shim injected as a `UserScript` at WebView build
-/// time. Provides the JS ⇄ Rust bridge surface consumed by the
-/// `WebViewDelegate::show_console_message` hook above.
+/// time. Provides the JS ⇄ Rust bridge surface.
 const INJECTED_SHIM: &str = r#"(function() {
     window.__ferrum_callbacks = window.__ferrum_callbacks || {};
     window.__ferrum_listeners = window.__ferrum_listeners || {};
@@ -2395,9 +2411,11 @@ const INJECTED_SHIM: &str = r#"(function() {
             return new Promise(function(resolve, reject) {
                 var id = 'cb_' + Math.random().toString(36).substring(2, 11);
                 window.__ferrum_callbacks[id] = { resolve: resolve, reject: reject };
-                console.log('__ferrum_invoke:' + JSON.stringify({
+                var payload = encodeURIComponent(JSON.stringify({
                     id: id, cmd: cmd, args: args || {}
                 }));
+                fetch('http://ferrum.invoke/?payload=' + payload, { method: 'POST' })
+                    .catch(function(e) { console.error('Invoke fetch failed:', e); });
             });
         },
         listen: function(event, callback) {
@@ -3489,4 +3507,50 @@ mod tests {
         let _ = attrs_from_config(&cfg);
     }
 
+    #[test]
+    fn test_ipc_invoke_100_round_trips() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+        
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        
+        let event_loop = builder.build().unwrap();
+
+        let proxy = event_loop.create_proxy();
+        let (tx, rx) = ipc::channel().unwrap();
+        
+        let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState {
+            main_sender: tx,
+            proxy,
+            next_seq_id: std::sync::atomic::AtomicU32::new(1),
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            actions: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            security_policy: std::sync::RwLock::new(crate::app_process::SecurityPolicyPayload {
+                csp: "".to_string(),
+                allow_navigation: vec![],
+                allow_ipc: vec![],
+            }),
+        });
+        
+        let delegate = crate::app_process::WindowDelegate {
+            shared: shared.clone(),
+            window_label: "test".to_string(),
+            first_frame_seen: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            close_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        
+        for i in 0..100 {
+            let json = format!(r#"{{"id":"cb_{}","cmd":"test:cmd","args":{{"index":{}}}}}"#, i, i);
+            delegate.handle_invoke_message(&json);
+            
+            let msg = rx.recv().unwrap();
+            assert!(!msg.is_empty(), "IPC message should not be empty");
+        }
+        
+        assert_eq!(shared.pending.lock().unwrap().len(), 100, "Should have 100 pending callbacks");
+    }
 }

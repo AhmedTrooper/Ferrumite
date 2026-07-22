@@ -1,4 +1,5 @@
-use servo::WebView;
+use servo::ServoBuilder;
 fn main() {
-    // Just to see compilation errors for methods
+    let builder: ServoBuilder = panic!();
+    builder.register_protocol_handler();
 }
