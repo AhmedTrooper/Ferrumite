@@ -1186,6 +1186,15 @@ impl AppProcess {
             "drag" => {
                 let _ = win.drag_window();
             }
+            "go_back" => {
+                let _ = entry.webview.evaluate_javascript("window.history.back();", |_| ());
+            }
+            "go_forward" => {
+                let _ = entry.webview.evaluate_javascript("window.history.forward();", |_| ());
+            }
+            "reload" => {
+                let _ = entry.webview.evaluate_javascript("window.location.reload();", |_| ());
+            }
             "is_visible" => {
                 let v = win.is_visible().unwrap_or(false);
                 self.send_query_result(&cmd.window_label, "is_visible", v);
@@ -2424,6 +2433,15 @@ const INJECTED_SHIM: &str = r#"(function() {
             },
             destroy: function(label) {
                 return window.ferrum.invoke('window:destroy', { label: label });
+            },
+            goBack: function(label) {
+                return window.ferrum.invoke('window:go-back', { label: label });
+            },
+            goForward: function(label) {
+                return window.ferrum.invoke('window:go-forward', { label: label });
+            },
+            reload: function(label) {
+                return window.ferrum.invoke('window:reload', { label: label });
             },
             onEvent: function(name, cb) {
                 var key = String(name);

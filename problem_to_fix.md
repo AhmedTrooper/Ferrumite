@@ -1103,7 +1103,7 @@ git add . && git commit -m "fix: replace unbounded IPC channels with bounded que
 
 ### P-36 — Native WebView Navigation Controls (Forward, Backward, Refresh)
 
-- **Status**: ⬜ Not started
+- **Status**: ✅ Completed
 - **Severity**: 🟠 Feature gap — users converting websites into desktop apps need native navigation controls
 - **Why this blocks Tauri/Electron competition**:
   - Desktop wrappers for websites require basic browser controls. Exposing these through a native dialog or context menu makes it extremely easy to package web apps as desktop apps.

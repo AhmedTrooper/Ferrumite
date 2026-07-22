@@ -315,6 +315,9 @@ impl AppBuilder {
             ("window:is_maximized", "is_maximized"),
             ("window:is_minimized", "is_minimized"),
             ("window:close", "close"),
+            ("window:go-back", "go_back"),
+            ("window:go-forward", "go_forward"),
+            ("window:reload", "reload"),
         ];
 
         for (invoke_name, internal_cmd) in window_commands {
