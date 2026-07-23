@@ -988,6 +988,16 @@ impl AppProcess {
                             if let Ok(menu) = crate::menu::build_muda_menu(&items) {
                                 #[cfg(target_os = "macos")]
                                 let _ = menu.init_for_nsapp();
+
+                                #[cfg(not(target_os = "macos"))]
+                                {
+                                    for label in self.registry.labels() {
+                                        if let Some(entry) = self.registry.get(label) {
+                                            let _ = crate::menu::attach_menu_to_window(&menu, entry.window.as_ref());
+                                        }
+                                    }
+                                }
+
                                 self.app_menu = Some(menu);
                             }
                         }
