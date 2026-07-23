@@ -287,12 +287,12 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-04 | fixed | Real window center |
 | P-05 | fixed | alwaysOnTop / icon / geometry / theme |
 | P-06 | fixed | Sandbox strict policy |
-| P-07 | unsolved | Glob matcher complete |
-| P-08 | unsolved | Secure permission templates |
-| P-09 | unsolved | Clipboard clear host parity |
-| P-10 | unsolved | First-party host FS API |
+| P-07 | fixed | Glob matcher complete |
+| P-08 | fixed | Secure permission templates |
+| P-09 | fixed | Clipboard clear host parity |
+| P-10 | fixed | First-party host FS API |
 | P-11 | unsolved | WASM FS plugin product path |
-| P-12 | unsolved | Tray icon + dynamic menu |
+| P-12 | fixed | Tray icon + dynamic menu |
 | P-13 | unsolved | App menu productized |
 | P-14 | unsolved | net.fetch vs http:fetch honesty |
 | P-15 | unsolved | Process spawn capabilities |
@@ -311,7 +311,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 5 / 29  
+**Fixed count:** 10 / 29  
 **Overall completeness (contract):** **~57%** now → **95–100%** when 29/29 fixed.
 
 ---
