@@ -227,7 +227,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** CI builds workspace on three OSes; at least Linux runs headless-or-xvfb smoke (boot helper handshake or unit equivalent). macOS/Windows compile + unit tests required.
 
 ### P-26 — `@ferrumite/api` is a real typed SDK
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar L)
 - **evidence:** ~134 LOC of `any`-heavy one-liners; real API is the Rust string shim.
 - **Done when:** Types for all public namespaces; no bare `any` on public exports without eslint exception; versioned changelog; package builds with `tsc --strict`.
@@ -307,12 +307,12 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-23 | fixed | Helper path in install layout |
 | P-24 | fixed | Windows SHM lifecycle |
 | P-25 | fixed | 3-OS CI smoke |
-| P-26 | unsolved | Typed @ferrumite/api |
+| P-26 | fixed | Typed @ferrumite/api |
 | P-27 | unsolved | Shim/package single source |
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 25 / 29  
+**Fixed count:** 26 / 29  
 **Overall completeness (contract):** **~62%** now → **95–100%** when 29/29 fixed.
 
 ---
