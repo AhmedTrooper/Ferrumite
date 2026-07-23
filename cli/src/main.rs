@@ -204,6 +204,21 @@ Use `ferrumite dev` to start development.
     let main_rs = format!(
         r#"use ferrum_api::app::App;
 use ferrum_api::window::WindowBuilder;
+use ferrum_api::command;
+
+#[derive(serde::Serialize)]
+struct GreetResponse {{
+    message: String,
+}}
+
+#[command]
+fn greet(name: Option<String>) -> Result<GreetResponse, String> {{
+    let n = name.unwrap_or_else(|| "World".to_string());
+    println!("[Rust Command] greet invoked with: {{}}", n);
+    Ok(GreetResponse {{
+        message: format!("Hello, {{}}! Welcome to your new Ferrumite application.", n)
+    }})
+}}
 
 #[tokio::main]
 async fn main() -> ferrum_api::error::Result<()> {{
@@ -217,15 +232,7 @@ async fn main() -> ferrum_api::error::Result<()> {{
     let app = App::builder()
         .with_window(window)
         .html_path("ui/index.html")
-        .invoke_handler("greet", |args| {{
-            println!("[Rust Command] greet invoked with: {{:?}}", args);
-            let name = args.get("name")
-                .and_then(|v| v.as_str())
-                .unwrap_or("World");
-            serde_json::json!({{
-                "message": format!("Hello, {{}}! Welcome to your new Ferrumite application.", name)
-            }})
-        }})
+        .invoke_handler("greet", greet)
         .build()
         .await?;
 

@@ -193,7 +193,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Script or integration test: fake manifest → download → stage → mark bad boot → rollback triggers (or dry-run mode proving state machine). Linux sufficient for 95%.
 
 ### P-21 — CLI scaffold matches real public API
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar J)
 - **evidence:** Historical scaffold patterns risk wrong `App::builder` usage; real API is async `build().await` + `WindowBuilder` + named `invoke_handler`.
 - **Done when:** `ferrumite new` generates compiling project against workspace path; uses current API; includes minimal `ui/` + `ferrum.config.json` with secure defaults (P-08).
@@ -302,7 +302,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-18 | fixed | E2E WASM plugin demo path |
 | P-19 | fixed | Updater dual-binary apply |
 | P-20 | fixed | Updater/rollback smoke |
-| P-21 | unsolved | CLI scaffold = real API |
+| P-21 | fixed | CLI scaffold = real API |
 | P-22 | unsolved | Real multi-OS installers |
 | P-23 | unsolved | Helper path in install layout |
 | P-24 | unsolved | Windows SHM lifecycle |
@@ -312,8 +312,8 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 20 / 29  
-**Overall completeness (contract):** **~58%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 21 / 29  
+**Overall completeness (contract):** **~60%** now → **95–100%** when 29/29 fixed.
 
 ---
 
