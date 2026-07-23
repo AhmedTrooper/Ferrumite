@@ -2671,34 +2671,13 @@ const INJECTED_SHIM: &str = r#"(function() {
             fetch: function(url, options) {
                 options = options || {};
                 var proxyOpts = options.proxy || null;
-                var headerOverrides = options.headers || {};
-                var method = (options.method || 'GET').toUpperCase();
                 var scope = proxyOpts ? 'call' : null;
                 var promise = null;
                 if (scope) {
                     promise = window.ferrum.net.setCallProxy(proxyOpts);
                 }
                 var doFetch = function() {
-                    return new Promise(function(resolve, reject) {
-                        try {
-                            var r = window.fetch(url, {
-                                method: method,
-                                headers: headerOverrides,
-                                body: options.body == null ? null : options.body,
-                                credentials: options.credentials || 'omit'
-                            });
-                            r.then(function(resp) {
-                                resp.text().then(function(body) {
-                                    resolve({
-                                        status: resp.status,
-                                        ok: resp.ok,
-                                        headers: Object.fromEntries(resp.headers.entries()),
-                                        body: body
-                                    });
-                                }, reject);
-                            }, reject);
-                        } catch(err) { reject(err); }
-                    });
+                    return window.ferrum.http.fetch(url, options);
                 };
                 return promise ? promise.then(doFetch, doFetch) : doFetch();
             },
