@@ -163,16 +163,16 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** `process:spawn` / kill / kill-tree require enforcer permissions; defaults deny in secure template; tests for deny path.
 
 ### P-16 — Plugin invoke lifecycle: ready, timeout, kill, errors to JS
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar H)
 - **evidence:** Broker spawn + `plugin.invoke` path exists; failures often log-and-continue; JS needs deterministic errors (plugin missing, crash, timeout).
 - **Done when:** `plugin.invoke` returns structured err; `plugin:kill` / reload API; wait-for-ready before first invoke; crash surfaces as event + invoke failure.
 
 ### P-17 — Dead / placeholder `ferrum-runtime` cleaned up
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar H)
 - **evidence:** `WasmBindings` is an empty placeholder; real runtime is `plugin_worker` + wasmtime. Dead crates confuse completeness.
-- **Done when:** Either implement real shared bindings used by worker, or remove/merge crate into plugin path and drop workspace dead weight. No empty “placeholder” modules in published surface.
+- **Done when:** Either implement real shared bindings used by worker, or remove/merge crate into plugin path and drop workspace dead weight. No empty "placeholder" modules in published surface.
 
 ### P-18 — At least one end-to-end WASM plugin demo that is the default path
 - **status:** `unsolved`
@@ -298,7 +298,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-14 | fixed | net.fetch vs http:fetch honesty |
 | P-15 | fixed | Process spawn capabilities |
 | P-16 | fixed | Plugin lifecycle errors |
-| P-17 | unsolved | ferrum-runtime placeholder cleanup |
+| P-17 | fixed | ferrum-runtime placeholder cleanup |
 | P-18 | unsolved | E2E WASM plugin demo path |
 | P-19 | unsolved | Updater dual-binary apply |
 | P-20 | unsolved | Updater/rollback smoke |

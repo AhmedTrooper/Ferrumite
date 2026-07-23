@@ -2831,13 +2831,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "ferrum-runtime"
-version = "0.1.0"
-dependencies = [
- "servo",
-]
-
-[[package]]
 name = "ferrum-sandbox"
 version = "0.1.0"
 dependencies = [

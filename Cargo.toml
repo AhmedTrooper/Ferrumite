@@ -8,7 +8,6 @@ members = [
     "crates/ferrum-config",
     "crates/ferrum-ipc-protocol",
     "crates/ferrum-process-registry",
-    "crates/ferrum-runtime",
     "crates/ferrum-sandbox",
     "crates/ferrum-macro",
     "crates/ferrum-helper",
