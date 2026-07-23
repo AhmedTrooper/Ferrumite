@@ -1633,6 +1633,13 @@ impl AppProcess {
             window.set_fullscreen(Some(Fullscreen::Borderless(None)));
         }
 
+        #[cfg(not(target_os = "macos"))]
+        {
+            if let Some(menu) = self.app_menu.as_ref() {
+                let _ = crate::menu::attach_menu_to_window(menu, &window);
+            }
+        }
+
         let wid = window.id();
         let window_arc = Arc::new(window);
         self.registry.insert(

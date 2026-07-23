@@ -145,7 +145,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** `tray:set-icon` (RGBA or path) and `tray:set-menu` (item tree) from JS; events for item ids; no requirement to rebuild for icon change.
 
 ### P-13 — App menu event → JS fully productized on all OS
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar F)
 - **evidence:** `menu:set` + `ferrum-menu-event` path exists; macOS `init_for_nsapp` special-cased. Need verified Linux/Windows menu bar or documented tray-only policy.
 - **Done when:** Docs + behavior: native menu bar where platform supports it; otherwise documented fallback; `menu.onClick` receives item id reliably in smoke test on Linux at minimum.
@@ -294,7 +294,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-10 | fixed | First-party host FS API |
 | P-11 | fixed | WASM FS plugin product path |
 | P-12 | fixed | Tray icon + dynamic menu |
-| P-13 | unsolved | App menu productized |
+| P-13 | fixed | App menu productized |
 | P-14 | unsolved | net.fetch vs http:fetch honesty |
 | P-15 | fixed | Process spawn capabilities |
 | P-16 | fixed | Plugin lifecycle errors |

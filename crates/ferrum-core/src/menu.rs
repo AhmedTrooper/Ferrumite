@@ -111,16 +111,16 @@ pub fn build_default_macos_edit_menu() -> Vec<MenuItemConfig> {
 }
 
 /// Attach a [`muda::Menu`] to a winit window or the macOS application menu bar.
-pub fn attach_menu_to_window(_menu: &Menu, _window: &winit::window::Window) -> Result<(), String> {
+pub fn attach_menu_to_window(menu: &Menu, window: &winit::window::Window) -> Result<(), String> {
     #[cfg(target_os = "macos")]
     {
         let _ = menu.init_for_nsapp();
     }
     #[cfg(target_os = "windows")]
     {
-        use raw_window_handle::HasWindowHandle;
-        if let Ok(handle) = _window.window_handle() {
-            if let raw_window_handle::RawWindowHandle::Win32(win32_handle) = handle.as_raw() {
+        use winit::raw_window_handle::HasWindowHandle;
+        if let Ok(handle) = window.window_handle() {
+            if let winit::raw_window_handle::RawWindowHandle::Win32(win32_handle) = handle.as_raw() {
                 let hwnd = win32_handle.hwnd.get();
                 let _ = menu.init_for_hwnd(hwnd as _);
             }
