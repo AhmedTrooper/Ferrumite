@@ -4,6 +4,9 @@ version.workspace = true
 edition.workspace = true
 description = "File system helpers exposed as a Ferrum plugin-shaped surface"
 
+[lib]
+crate-type = ["cdylib", "rlib"]
+
 [dependencies]
 ferrum-plugin-api = { path = "../../crates/ferrum-plugin-api" }
 serde.workspace = true

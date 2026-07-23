@@ -116,6 +116,9 @@ pub struct PermissionsConfig {
 pub struct PluginsConfig {
     #[serde(default)]
     pub instances: Vec<PluginInstanceConfig>,
+    /// Whether to treat missing plugin WASM files as fatal errors during boot.
+    #[serde(default = "default_true")]
+    pub strict: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

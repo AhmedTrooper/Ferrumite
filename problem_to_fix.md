@@ -132,7 +132,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Core registers capability-gated `fs:read-text`, `fs:write-text`, `fs:read-bytes`, `fs:write-bytes`, `fs:list-dir`, `fs:stat`, `fs:mkdir`, `fs:remove` (or equivalent set) with path allow/deny via enforcer; demo uses framework commands, not one-off handlers.
 
 ### P-11 — WASM FS plugin product path
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar E)
 - **why:** Currently points to `target/wasm32-wasip1/release/ferrum_plugin_fs.wasm` but that build step isn't documented or automated for apps using the framework.
 - **evidence:** Config points at `plugins/.../ferrum_plugin_fs.wasm`; Main skips if missing. Demo also mounts plugin **in-process** for lifecycle demo — dual story confuses production.
@@ -292,7 +292,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-08 | fixed | Secure permission templates |
 | P-09 | fixed | Clipboard clear host parity |
 | P-10 | fixed | First-party host FS API |
-| P-11 | unsolved | WASM FS plugin product path |
+| P-11 | fixed | WASM FS plugin product path |
 | P-12 | fixed | Tray icon + dynamic menu |
 | P-13 | unsolved | App menu productized |
 | P-14 | unsolved | net.fetch vs http:fetch honesty |

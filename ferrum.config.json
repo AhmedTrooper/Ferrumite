@@ -100,7 +100,7 @@
     "instances": [
       {
         "id": "ferrum-plugin-fs",
-        "path": "plugins/ferrum-plugin-fs/target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
+        "path": "target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
         "permissions": ["fs:read", "event:emit"]
       }
     ]
