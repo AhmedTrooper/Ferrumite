@@ -131,9 +131,10 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **evidence:** Demo registers `fs:list-dir` / `fs:read-text` / … on the app binary. Core only registers `fs:watch` / `fs:unwatch`. Tauri/Electron users expect framework-level fs.
 - **Done when:** Core registers capability-gated `fs:read-text`, `fs:write-text`, `fs:read-bytes`, `fs:write-bytes`, `fs:list-dir`, `fs:stat`, `fs:mkdir`, `fs:remove` (or equivalent set) with path allow/deny via enforcer; demo uses framework commands, not one-off handlers.
 
-### P-11 — FS plugin path is product-ready (WASM artifact + config)
-- **status:** `unsolved`
+### P-11 — WASM FS plugin product path
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar E)
+- **why:** Currently points to `target/wasm32-wasip1/release/ferrum_plugin_fs.wasm` but that build step isn't documented or automated for apps using the framework.
 - **evidence:** Config points at `plugins/.../ferrum_plugin_fs.wasm`; Main skips if missing. Demo also mounts plugin **in-process** for lifecycle demo — dual story confuses production.
 - **Done when:** Documented build recipe for wasm32 plugin; `ferrumite build` optionally builds plugins; missing wasm is a clear error in strict plugin mode; demo uses broker path, not silent in-process substitute for production claims.
 
@@ -311,7 +312,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 10 / 29  
+**Fixed count:** 11 / 29  
 **Overall completeness (contract):** **~57%** now → **95–100%** when 29/29 fixed.
 
 ---

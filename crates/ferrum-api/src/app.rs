@@ -1521,6 +1521,13 @@ fn spawn_plugin_broker_and_instances_with_attempts(
     for inst in instances {
         let path = std::path::PathBuf::from(&inst.path);
         if !path.exists() {
+            if core.config().security.sandbox == ferrum_core::host::config::SandboxPolicy::Strict {
+                return Err(FerrumError::BootstrapError(format!(
+                    "plugin '{}' wasm path '{}' does not exist (required by strict policy)",
+                    inst.id,
+                    path.display()
+                )));
+            }
             eprintln!(
                 "[Main] plugin '{}': wasm path '{}' does not exist; skipping",
                 inst.id,

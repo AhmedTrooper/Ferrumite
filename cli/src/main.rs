@@ -23,10 +23,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             scaffold_project(project_name)?;
         }
         "build" => {
-            build_project(true)?;
+            let with_plugins = args.iter().any(|a| a == "--with-plugins");
+            build_project(true, with_plugins)?;
         }
         "dev" => {
-            build_project(false)?;
+            build_project(false, false)?;
         }
         "bundle" => {
             let target = parse_target_arg(&args[2..]);
@@ -556,11 +557,38 @@ async fn main() -> ferrum_api::error::Result<()> {{
     Ok(())
 }
 
-fn build_project(release: bool) -> Result<(), Box<dyn std::error::Error>> {
+fn build_project(release: bool, with_plugins: bool) -> Result<(), Box<dyn std::error::Error>> {
     let cargo_toml = Path::new("Cargo.toml");
     if !cargo_toml.exists() {
         eprintln!("Error: Cargo.toml not found in the current directory.");
         exit(1);
+    }
+
+    if with_plugins {
+        println!("⚙️ Building WASM plugins...");
+        if let Ok(config_str) = fs::read_to_string("ferrum.config.json") {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&config_str) {
+                if let Some(plugins) = v.get("plugins").and_then(|p| p.get("instances")).and_then(|i| i.as_array()) {
+                    for plugin in plugins {
+                        if let Some(id) = plugin.get("id").and_then(|id| id.as_str()) {
+                            println!("   Compiling plugin '{}' to wasm32-wasip1...", id);
+                            let plugin_dir = Path::new("plugins").join(id);
+                            if plugin_dir.exists() {
+                                let mut cmd = Command::new("cargo");
+                                cmd.arg("build").arg("--target").arg("wasm32-wasip1").arg("--release").current_dir(&plugin_dir);
+                                let status = cmd.spawn()?.wait()?;
+                                if !status.success() {
+                                    eprintln!("Error: Plugin build failed for {}", id);
+                                    exit(status.code().unwrap_or(1));
+                                }
+                            } else {
+                                println!("   Warning: Plugin directory {:?} not found, skipping build.", plugin_dir);
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     let mode = if release { "production" } else { "development" };
