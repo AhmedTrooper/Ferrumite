@@ -105,8 +105,12 @@ impl FerrumShm {
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             // Windows uses CreateFileMapping handles, not POSIX names.
-            // The shared_memory crate does not currently expose an unlink
-            // primitive on Windows; this is a no-op stub.
+            // Ownership model: On Windows, shared memory mappings are reference-counted 
+            // by the OS kernel. The mapping is automatically destroyed when the last 
+            // handle (i.e., the last `Shmem` instance) is closed (dropped).
+            // No explicit unlink operation is required or supported by the OS.
+            // As long as all instances are properly dropped, no leaks will occur,
+            // and the `os_handle_id` will be immediately available for reuse.
             let _ = os_handle_id;
             Ok(())
         }
@@ -158,6 +162,9 @@ mod tests {
         let unique_shm_id = "ferrum_test_shm_segment";
         let allocation_size = 1024;
 
+        // Cleanup before test in case it failed previously
+        let _ = FerrumShm::unlink_os_id(unique_shm_id);
+
         // 1. Initialize the master segment layout
         let master_shm = FerrumShm::create(unique_shm_id, allocation_size).unwrap();
         master_shm.set_state(ShmState::Idle);
@@ -182,5 +189,43 @@ mod tests {
         let master_buffer = master_shm.as_slice();
         assert_eq!(master_buffer[0], 0xAA);
         assert_eq!(master_buffer[1023], 0xFF);
+        
+        // Cleanup after test
+        drop(client_shm);
+        drop(master_shm);
+        let _ = FerrumShm::unlink_os_id(unique_shm_id);
+    }
+
+    #[test]
+    fn test_shm_lifecycle_reuse() {
+        // This test proves that once all instances of a shared memory segment are dropped,
+        // the OS handle is correctly released, and the same name can be safely reused.
+        // On Windows, this relies on kernel reference counting. On Unix, it relies on unlink.
+        let unique_shm_id = "ferrum_test_shm_reuse";
+        let allocation_size = 512;
+
+        // Cleanup before test
+        let _ = FerrumShm::unlink_os_id(unique_shm_id);
+
+        // First creation
+        let shm1 = FerrumShm::create(unique_shm_id, allocation_size).unwrap();
+        shm1.set_state(ShmState::ReadyToRead);
+        assert_eq!(shm1.get_state(), 2);
+
+        // Drop the segment to release all handles
+        drop(shm1);
+
+        // Attempt explicit unlink (a no-op on Windows, but required on Unix to remove namespace entry)
+        let _ = FerrumShm::unlink_os_id(unique_shm_id);
+
+        // Second creation with the identical identifier
+        // If handles were leaked or not released properly, this might fail or map to old data.
+        let shm2 = FerrumShm::create(unique_shm_id, allocation_size).unwrap();
+        
+        // Since it's a new allocation, the state should default to 0 (Idle)
+        assert_eq!(shm2.get_state(), 0);
+
+        drop(shm2);
+        let _ = FerrumShm::unlink_os_id(unique_shm_id);
     }
 }

@@ -215,7 +215,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Documented install layout; `locate_helper_binary` resolves next to exe, `bin/`, and config override; bundle test asserts resolution.
 
 ### P-24 — Windows SHM unlink / lifecycle correctness
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar K)
 - **evidence:** `ferrum-shm` `unlink_os_id` is no-op stub on non-Unix.
 - **Done when:** Windows path correctly releases/reuses mappings without leaking; tests or documented ownership model that works on Windows CI.
@@ -305,14 +305,14 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-21 | fixed | CLI scaffold = real API |
 | P-22 | fixed | Real multi-OS installers |
 | P-23 | fixed | Helper path in install layout |
-| P-24 | unsolved | Windows SHM lifecycle |
+| P-24 | fixed | Windows SHM lifecycle |
 | P-25 | unsolved | 3-OS CI smoke |
 | P-26 | unsolved | Typed @ferrumite/api |
 | P-27 | unsolved | Shim/package single source |
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 23 / 29  
+**Fixed count:** 24 / 29  
 **Overall completeness (contract):** **~62%** now → **95–100%** when 29/29 fixed.
 
 ---
