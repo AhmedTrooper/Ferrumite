@@ -116,8 +116,8 @@ impl FerrumEngineCore {
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
-        // processes.
-        register_process_commands(&router, &process_registry);
+        // process.
+        register_process_commands(&router, &process_registry, &enforcer);
 
         // Register `proxy:config` invoke command so JS (or Rust) can
         // install/clear proxy configs at any of the four scopes.
@@ -239,7 +239,7 @@ impl FerrumEngineCore {
         let updater = Arc::new(ferrum_updater::UpdaterRuntime::new(app_dir));
         let updater_for_handlers = Arc::clone(&updater);
         let updater_config_for_handlers = config.updater.clone();
-        register_process_commands(&router, &process_registry);
+        register_process_commands(&router, &process_registry, &enforcer);
         register_proxy_commands(&router, &proxy_registry);
         register_config_commands(&router, &config_store, &secret_store);
         register_os_commands(&router, &os_services);
@@ -891,6 +891,7 @@ fn config_file_dir() -> std::path::PathBuf {
 fn register_process_commands(
     router: &Arc<FerrumIpcRouter>,
     registry: &Arc<ferrum_process_registry::ProcessRegistry>,
+    enforcer: &Arc<crate::host::enforcer::CentralizedCapabilityEnforcer>,
 ) {
     use std::collections::HashMap;
     use std::str::FromStr;
@@ -900,11 +901,15 @@ fn register_process_commands(
     // process:spawn — args is a `SpawnSpec`-shaped JSON object.
     let r_spawn = Arc::clone(&r);
     let router_spawn = Arc::clone(router);
+    let e_spawn = Arc::clone(enforcer);
     tokio::spawn(async move {
         router_spawn
             .register_command(
                 "process:spawn".to_string(),
                 move |args: serde_json::Value| {
+                    if !e_spawn.verify_generic_permission("process:spawn") {
+                        return Err(serde_json::json!({ "err": "Permission denied for process:spawn" }));
+                    }
                     let spec: ferrum_process_registry::SpawnSpec =
                         serde_json::from_value(args).map_err(|e| {
                             serde_json::json!({ "err": format!("invalid spec: {e}") })
@@ -979,9 +984,13 @@ fn register_process_commands(
     // process:kill
     let r_kill = Arc::clone(&r);
     let router_kill = Arc::clone(router);
+    let e_kill = Arc::clone(enforcer);
     tokio::spawn(async move {
         router_kill
             .register_command("process:kill".to_string(), move |args: serde_json::Value| {
+                if !e_kill.verify_generic_permission("process:kill") {
+                    return Err(serde_json::json!({ "err": "Permission denied for process:kill" }));
+                }
                 let (id, signal) = parse_kill_args(args)?;
                 let registry = Arc::clone(&r_kill);
                 let (tx, rx) = std::sync::mpsc::channel();
@@ -999,11 +1008,15 @@ fn register_process_commands(
     // process:kill-tree
     let r_kt = Arc::clone(&r);
     let router_kt = Arc::clone(router);
+    let e_kt = Arc::clone(enforcer);
     tokio::spawn(async move {
         router_kt
             .register_command(
                 "process:kill-tree".to_string(),
                 move |args: serde_json::Value| {
+                    if !e_kt.verify_generic_permission("process:kill-tree") {
+                        return Err(serde_json::json!({ "err": "Permission denied for process:kill-tree" }));
+                    }
                     let (id, grace_ms) = parse_kill_tree_args(args)?;
                     let registry = Arc::clone(&r_kt);
                     let (tx, rx) = std::sync::mpsc::channel();
@@ -1023,11 +1036,15 @@ fn register_process_commands(
     // process:shutdown-all
     let r_sa = Arc::clone(&r);
     let router_sa = Arc::clone(router);
+    let e_sa = Arc::clone(enforcer);
     tokio::spawn(async move {
         router_sa
             .register_command(
                 "process:shutdown-all".to_string(),
                 move |args: serde_json::Value| {
+                    if !e_sa.verify_generic_permission("process:shutdown-all") {
+                        return Err(serde_json::json!({ "err": "Permission denied for process:shutdown-all" }));
+                    }
                     let grace_ms = args
                         .get("grace_ms")
                         .and_then(|v| v.as_u64())
@@ -3653,6 +3670,27 @@ mod tests {
         assert_eq!(
             err,
             serde_json::json!({ "err": "Permission denied: shell:open-path" })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_process_spawn_permission_denied() {
+        let config = FerrumConfig::default();
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let args = serde_json::json!({
+            "command": "ls",
+            "args": ["-la"]
+        });
+
+        let res = core.router().invoke_command("process:spawn", args);
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        assert_eq!(
+            err,
+            serde_json::json!({ "err": "Permission denied for process:spawn" })
         );
     }
 }

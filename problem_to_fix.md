@@ -157,7 +157,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Single documented policy: either `net.fetch` delegates to `http:fetch`, or is renamed/removed and docs only expose gated host fetch for privileged network. Browser fetch remains for same-origin asset server only if intentional.
 
 ### P-15 — Process spawn capability gating
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar G)
 - **evidence:** Process registry commands are powerful; must be permission-gated like fs/http for production.
 - **Done when:** `process:spawn` / kill / kill-tree require enforcer permissions; defaults deny in secure template; tests for deny path.
@@ -296,7 +296,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-12 | fixed | Tray icon + dynamic menu |
 | P-13 | unsolved | App menu productized |
 | P-14 | unsolved | net.fetch vs http:fetch honesty |
-| P-15 | unsolved | Process spawn capabilities |
+| P-15 | fixed | Process spawn capabilities |
 | P-16 | unsolved | Plugin lifecycle errors |
 | P-17 | unsolved | ferrum-runtime placeholder cleanup |
 | P-18 | unsolved | E2E WASM plugin demo path |
@@ -312,8 +312,8 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 13 / 29  
-**Overall completeness (contract):** **~57%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 14 / 29  
+**Overall completeness (contract):** **~58%** now → **95–100%** when 29/29 fixed.
 
 ---
 
