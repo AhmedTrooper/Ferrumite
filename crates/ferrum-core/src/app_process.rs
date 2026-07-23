@@ -3250,6 +3250,9 @@ const INJECTED_SHIM: &str = r#"(function() {
             },
             list: function() {
                 return window.ferrum.invoke('plugin:list', {});
+            },
+            kill: function(plugin_id) {
+                return window.ferrum.invoke('plugin:kill', { plugin_id: plugin_id });
             }
         }
     };

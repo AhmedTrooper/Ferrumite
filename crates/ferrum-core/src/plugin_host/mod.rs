@@ -59,7 +59,7 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
     // 2. Worker registry. The Mutex serialises inserts / removes so the
     //    receive-loop can run on a single thread (which is what the
     //    existing event loop assumes).
-    let workers: Mutex<HashMap<String, WorkerRecord>> = Mutex::new(HashMap::new());
+    let workers: std::sync::Arc<Mutex<HashMap<String, WorkerRecord>>> = std::sync::Arc::new(Mutex::new(HashMap::new()));
 
     // The helper binary path is `current_exe()` — the broker itself
     // was launched from the same binary, so spawning a sibling is
@@ -121,31 +121,47 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
             MessageType::PluginWorkerExec => {
                 match bincode::deserialize::<PluginWorkerExecPayload>(payload) {
                     Ok(exec) => {
-                        // Look up by string plugin_id directly. We
-                        // deliberately do NOT consult `header.plugin_id`
-                        // because that field is a numeric `u64`
-                        // (`MessageHeader::plugin_id`) and was the
-                        // source of the pre-P-21 routing mismatch.
+                        let mut err_msg = None;
                         if let Ok(guard) = workers.lock() {
                             if let Some(rec) = guard.get(&exec.plugin_id) {
                                 if let Err(e) = rec.sender.send(packet.clone()) {
-                                    eprintln!(
-                                        "[Plugin Broker] route to worker '{}': {e}",
-                                        exec.plugin_id
-                                    );
+                                    let msg = format!("route to worker '{}': {e}", exec.plugin_id);
+                                    eprintln!("[Plugin Broker] {msg}");
+                                    err_msg = Some(msg);
                                 }
                             } else {
-                                eprintln!(
-                                    "[Plugin Broker] PluginWorkerExec for unknown plugin_id '{}'",
-                                    exec.plugin_id
+                                let msg = format!("PluginWorkerExec for unknown plugin_id '{}'", exec.plugin_id);
+                                eprintln!("[Plugin Broker] {msg}");
+                                err_msg = Some(msg);
+                            }
+                        } else {
+                            err_msg = Some("workers mutex poisoned".to_string());
+                        }
+
+                        if let Some(e) = err_msg {
+                            let response = PluginResponsePayload {
+                                plugin_id: exec.plugin_id,
+                                request_id: exec.request_id,
+                                payload: serde_json::to_vec(&serde_json::json!({ "err": e })).unwrap_or_default(),
+                            };
+                            if let Ok(response_bytes) = serde_json::to_vec(&response) {
+                                let response_header = MessageHeader::new(
+                                    MessageType::PluginResponse,
+                                    header.sequence_id,
+                                    header.plugin_id,
+                                    0,
+                                    response_bytes.len() as u32,
                                 );
+                                let mut resp_packet = Vec::with_capacity(std::mem::size_of::<MessageHeader>() + response_bytes.len());
+                                resp_packet.extend_from_slice(&serialize_header(&response_header));
+                                resp_packet.extend_from_slice(&response_bytes);
+                                let _ = main_sender.send(resp_packet);
                             }
                         }
                     }
                     Err(e) => {
-                        eprintln!(
-                            "[Plugin Broker] PluginWorkerExec: bad bincode payload: {e}"
-                        );
+                        eprintln!("[Plugin Broker] PluginWorkerExec: bad bincode payload: {e}");
+                        // Cannot reply since we don't know the request_id or plugin_id.
                     }
                 }
             }
@@ -269,7 +285,7 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
 /// Spawn a single plugin worker and register it.
 fn handle_plugin_spawn(
     helper_binary: &std::path::Path,
-    workers: &Mutex<HashMap<String, WorkerRecord>>,
+    workers: &std::sync::Arc<Mutex<HashMap<String, WorkerRecord>>>,
     main_sender: &IpcSender<Vec<u8>>,
     payload: &[u8],
     header: MessageHeader,
@@ -344,7 +360,32 @@ fn handle_plugin_spawn(
         );
     }
 
-    // 5. Spawn a background thread that reads the worker's
+    // 5. Wait for PluginWorkerReady before we consider it fully spawned.
+    // The worker sends this after Wasm instantiation completes.
+    // Blocking the broker thread here is acceptable for initial load.
+    let first_packet = us_to_worker_rx.recv().map_err(|e| {
+        let _ = child.kill();
+        format!("worker failed before ready: {e}")
+    })?;
+    let header_size = std::mem::size_of::<MessageHeader>();
+    if first_packet.len() < header_size {
+        let _ = child.kill();
+        return Err("worker sent invalid packet".to_string());
+    }
+    let first_header = deserialize_header(&first_packet[..header_size])
+        .map_err(|_| {
+            let _ = child.kill();
+            "worker sent invalid header".to_string()
+        })?;
+    if first_header.msg_type != MessageType::PluginWorkerReady {
+        let _ = child.kill();
+        return Err(format!("expected PluginWorkerReady, got {:?}", first_header.msg_type));
+    }
+
+    // Forward the ready packet up to Main (optional, but keeps state clean)
+    let _ = main_sender.send(first_packet);
+
+    // 6. Spawn a background thread that reads the rest of the worker's
     //    `us_to_worker_rx` and forwards worker-originated packets up
     //    to Main. Workers don't talk to Main directly; everything flows
     //    through the broker so the broker stays the supervisor.
@@ -362,7 +403,7 @@ fn handle_plugin_spawn(
 
     // 6. Reply to Main with `PluginSpawned { plugin_id, pid }`.
     let reply = PluginSpawnedPayload {
-        plugin_id: spawn.plugin_id,
+        plugin_id: spawn.plugin_id.clone(),
         pid,
     };
     let reply_bytes = serde_json::to_vec(&reply).map_err(|e| format!("serialise reply: {e}"))?;
@@ -381,16 +422,36 @@ fn handle_plugin_spawn(
 
     // 7. Reap the child's exit status in a background thread (no
     //    blocking wait on the broker thread).
+    let workers_clone = std::sync::Arc::clone(workers);
+    let main_sender_clone = main_sender.clone();
+    let crashed_plugin_id = spawn.plugin_id.clone();
     std::thread::spawn(move || {
         let _ = child.wait();
+        
+        // Remove from registry
+        if let Ok(mut guard) = workers_clone.lock() {
+            guard.remove(&crashed_plugin_id);
+        }
+
+        // Notify Main that the plugin crashed
+        let crash_payload = PluginSpawnedPayload {
+            plugin_id: crashed_plugin_id,
+            pid,
+        };
+        if let Ok(crash_bytes) = serde_json::to_vec(&crash_payload) {
+            let crash_header = MessageHeader::new(
+                MessageType::PluginCrashed,
+                header.sequence_id,
+                header.plugin_id,
+                0,
+                crash_bytes.len() as u32,
+            );
+            let mut crash_packet = serialize_header(&crash_header).to_vec();
+            crash_packet.extend_from_slice(&crash_bytes);
+            let _ = main_sender_clone.send(crash_packet);
+        }
     });
 
-    let _ = PluginWorkerResultPayload {
-        plugin_id: String::new(),
-        request_id: 0,
-        success: true,
-        payload: Vec::new(),
-    };
     Ok(())
 }
 

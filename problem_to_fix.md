@@ -132,7 +132,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Core registers capability-gated `fs:read-text`, `fs:write-text`, `fs:read-bytes`, `fs:write-bytes`, `fs:list-dir`, `fs:stat`, `fs:mkdir`, `fs:remove` (or equivalent set) with path allow/deny via enforcer; demo uses framework commands, not one-off handlers.
 
 ### P-11 — WASM FS plugin product path
-- **status:** `fixed`
+- **status:** `unsolved`
 - **gap contribution:** +2 (Pillar E)
 - **why:** Currently points to `target/wasm32-wasip1/release/ferrum_plugin_fs.wasm` but that build step isn't documented or automated for apps using the framework.
 - **evidence:** Config points at `plugins/.../ferrum_plugin_fs.wasm`; Main skips if missing. Demo also mounts plugin **in-process** for lifecycle demo — dual story confuses production.
@@ -145,13 +145,13 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** `tray:set-icon` (RGBA or path) and `tray:set-menu` (item tree) from JS; events for item ids; no requirement to rebuild for icon change.
 
 ### P-13 — App menu event → JS fully productized on all OS
-- **status:** `fixed`
+- **status:** `unsolved`
 - **gap contribution:** +1 (Pillar F)
 - **evidence:** `menu:set` + `ferrum-menu-event` path exists; macOS `init_for_nsapp` special-cased. Need verified Linux/Windows menu bar or documented tray-only policy.
 - **Done when:** Docs + behavior: native menu bar where platform supports it; otherwise documented fallback; `menu.onClick` receives item id reliably in smoke test on Linux at minimum.
 
-### P-14 — `net.fetch` must not bypass capability-gated host HTTP
-- **status:** `fixed`
+### P-14 — net.fetch vs http:fetch capability honesty
+- **status:** `unsolved`
 - **gap contribution:** +1 (Pillar G)
 - **evidence:** Shim `ferrum.net.fetch` uses browser `window.fetch`, while `ferrum.http.fetch` invokes `http:fetch` (enforcer + ProxyClient). Two stories; security hole if apps use `net.fetch` thinking it is gated.
 - **Done when:** Single documented policy: either `net.fetch` delegates to `http:fetch`, or is renamed/removed and docs only expose gated host fetch for privileged network. Browser fetch remains for same-origin asset server only if intentional.
@@ -297,7 +297,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-13 | unsolved | App menu productized |
 | P-14 | unsolved | net.fetch vs http:fetch honesty |
 | P-15 | fixed | Process spawn capabilities |
-| P-16 | unsolved | Plugin lifecycle errors |
+| P-16 | fixed | Plugin lifecycle errors |
 | P-17 | unsolved | ferrum-runtime placeholder cleanup |
 | P-18 | unsolved | E2E WASM plugin demo path |
 | P-19 | unsolved | Updater dual-binary apply |
