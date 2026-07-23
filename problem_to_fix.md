@@ -209,7 +209,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
   - Always: stage includes main binary, helper, ui, config; runtime finds helper.
 
 ### P-23 — Helper discovery + install layout path resolution
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar J)
 - **evidence:** `locate_helper_binary` has dev/production heuristics; packaged apps fail if layout wrong.
 - **Done when:** Documented install layout; `locate_helper_binary` resolves next to exe, `bin/`, and config override; bundle test asserts resolution.
@@ -304,7 +304,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-20 | fixed | Updater/rollback smoke |
 | P-21 | fixed | CLI scaffold = real API |
 | P-22 | fixed | Real multi-OS installers |
-| P-23 | unsolved | Helper path in install layout |
+| P-23 | fixed | Helper path in install layout |
 | P-24 | unsolved | Windows SHM lifecycle |
 | P-25 | unsolved | 3-OS CI smoke |
 | P-26 | unsolved | Typed @ferrumite/api |
@@ -312,8 +312,8 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 22 / 29  
-**Overall completeness (contract):** **~60%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 23 / 29  
+**Overall completeness (contract):** **~62%** now → **95–100%** when 29/29 fixed.
 
 ---
 

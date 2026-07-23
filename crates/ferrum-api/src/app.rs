@@ -1077,81 +1077,92 @@ impl App {
     /// has already finished its own build and released the build-directory
     /// file lock — so the nested Cargo invocation never deadlocks.
     fn locate_helper_binary(&self) -> PathBuf {
-        match self.helper_binary_path.clone() {
-            Some(p) => p,
-            None => {
-                // ── Production layout: helper sits next to the main exe ──
-                let mut path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-                path.pop();
-                path.push("ferrum-helper");
-                if path.exists() {
-                    return path;
-                }
-
-                // ── Dev layout: look in target/debug/ ────────────────────
-                // CARGO_MANIFEST_DIR is only set when launched via `cargo run`.
-                if let Ok(cargo_dir) = std::env::var("CARGO_MANIFEST_DIR") {
-                    // cargo_dir = .../crates/ferrum-api  →  pop twice → workspace root
-                    let mut workspace = PathBuf::from(&cargo_dir);
-                    workspace.pop();
-                    workspace.pop();
-
-                    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
-                    let dev_path = workspace.join("target").join(profile).join("ferrum-helper");
-
-                    if !dev_path.exists() {
-                        // Binary not built yet — compile it now.
-                        // This is safe: by the time App::run() is called,
-                        // `cargo run` has finished compiling and has released
-                        // the target/.cargo-lock, so this nested invocation
-                        // will not deadlock.
-                        tracing::info!(
-                            "ferrum-helper not found at {:?}; building it now (first-run setup)…",
-                            dev_path
-                        );
-
-                        let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
-                        let mut cmd = std::process::Command::new(&cargo);
-                        cmd.args(["build", "-p", "ferrum-helper"]);
-                        if profile == "release" {
-                            cmd.arg("--release");
-                        }
-                        // Run from the workspace root so Cargo finds the members.
-                        cmd.current_dir(&workspace);
-
-                        match cmd.status() {
-                            Ok(s) if s.success() => {
-                                tracing::info!("ferrum-helper built successfully.");
-                            }
-                            Ok(s) => {
-                                tracing::warn!(
-                                    "cargo build -p ferrum-helper exited with {:?}; \
-                                     spawn will likely fail",
-                                    s.code()
-                                );
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    "could not invoke cargo to build ferrum-helper: {e}; \
-                                     spawn will likely fail"
-                                );
-                            }
-                        }
-                    }
-
-                    if dev_path.exists() {
-                        return dev_path;
-                    }
-
-                    // Fallback: maybe it was already in a different target dir
-                    // that cargo chose; just return the computed path and let
-                    // the spawn error surface a clear OS message.
-                    path = dev_path;
-                }
-
-                path
-            }
+        if let Some(p) = self.helper_binary_path.clone() {
+            return p;
         }
+
+        let exe_path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
+        let exe_dir = exe_path.parent().unwrap_or_else(|| std::path::Path::new("."));
+
+        let helper_name = if cfg!(windows) {
+            "ferrum-helper.exe"
+        } else {
+            "ferrum-helper"
+        };
+
+        // 1. Production layout: helper sits next to the main exe
+        let next_to_exe = exe_dir.join(helper_name);
+        if next_to_exe.exists() {
+            return next_to_exe;
+        }
+
+        // 2. Linux/macOS bin/ layout
+        let in_bin = exe_dir.join("bin").join(helper_name);
+        if in_bin.exists() {
+            return in_bin;
+        }
+
+        // 3. macOS Frameworks layout (../Frameworks/)
+        let in_macos_frameworks = exe_dir.join("../Frameworks").join(helper_name);
+        if in_macos_frameworks.exists() {
+            return in_macos_frameworks;
+        }
+
+        // 4. Dev layout: look in target/debug/ or target/release/
+        // CARGO_MANIFEST_DIR is only set when launched via `cargo run`.
+        if let Ok(cargo_dir) = std::env::var("CARGO_MANIFEST_DIR") {
+            // cargo_dir = .../crates/ferrum-api  →  pop twice → workspace root
+            let mut workspace = PathBuf::from(&cargo_dir);
+            workspace.pop();
+            workspace.pop();
+
+            let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+            let dev_path = workspace.join("target").join(profile).join(helper_name);
+
+            if !dev_path.exists() {
+                // Binary not built yet — compile it now.
+                tracing::info!(
+                    "ferrum-helper not found at {:?}; building it now (first-run setup)…",
+                    dev_path
+                );
+
+                let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".to_string());
+                let mut cmd = std::process::Command::new(&cargo);
+                cmd.args(["build", "-p", "ferrum-helper"]);
+                if profile == "release" {
+                    cmd.arg("--release");
+                }
+                cmd.current_dir(&workspace);
+
+                match cmd.status() {
+                    Ok(s) if s.success() => {
+                        tracing::info!("ferrum-helper built successfully.");
+                    }
+                    Ok(s) => {
+                        tracing::warn!(
+                            "cargo build -p ferrum-helper exited with {:?}; \
+                             spawn will likely fail",
+                            s.code()
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            "could not invoke cargo to build ferrum-helper: {e}; \
+                             spawn will likely fail"
+                        );
+                    }
+                }
+            }
+
+            if dev_path.exists() {
+                return dev_path;
+            }
+
+            return dev_path;
+        }
+
+        // Fallback to next to exe if all fails (it will error later on spawn)
+        next_to_exe
     }
 }
 
@@ -1691,5 +1702,20 @@ mod tests {
             body.contains("label || 'splash'"),
             "splashscreen.close should default the label to 'splash'"
         );
+    }
+
+    #[test]
+    fn test_locate_helper_override() {
+        let core = std::sync::Arc::new(FerrumEngineCore::bootstrap_for_test(FerrumConfig::default()));
+        let app = App {
+            core,
+            window_builder: crate::window::WindowBuilder::new(),
+            html_path: None,
+            preloaded_css: vec![],
+            shortcut_manager: crate::shortcut::ShortcutManager::new(),
+            registry: crate::process::ProcessRegistry::new(),
+            helper_binary_path: Some(std::path::PathBuf::from("/fake/path/ferrum-helper")),
+        };
+        assert_eq!(app.locate_helper_binary(), std::path::PathBuf::from("/fake/path/ferrum-helper"));
     }
 }
