@@ -151,7 +151,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Docs + behavior: native menu bar where platform supports it; otherwise documented fallback; `menu.onClick` receives item id reliably in smoke test on Linux at minimum.
 
 ### P-14 — net.fetch vs http:fetch capability honesty
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar G)
 - **evidence:** Shim `ferrum.net.fetch` uses browser `window.fetch`, while `ferrum.http.fetch` invokes `http:fetch` (enforcer + ProxyClient). Two stories; security hole if apps use `net.fetch` thinking it is gated.
 - **Done when:** Single documented policy: either `net.fetch` delegates to `http:fetch`, or is renamed/removed and docs only expose gated host fetch for privileged network. Browser fetch remains for same-origin asset server only if intentional.
@@ -295,7 +295,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-11 | fixed | WASM FS plugin product path |
 | P-12 | fixed | Tray icon + dynamic menu |
 | P-13 | fixed | App menu productized |
-| P-14 | unsolved | net.fetch vs http:fetch honesty |
+| P-14 | fixed | net.fetch vs http:fetch honesty |
 | P-15 | fixed | Process spawn capabilities |
 | P-16 | fixed | Plugin lifecycle errors |
 | P-17 | unsolved | ferrum-runtime placeholder cleanup |

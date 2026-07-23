@@ -2672,22 +2672,6 @@ const INJECTED_SHIM: &str = r#"(function() {
             setCallProxy: function(options) {
                 return window.ferrum.net.config('call', options || {});
             },
-            // Convenience wrapper: configure + dispatch a fetch through
-            // the proxy layer. Returns a Promise that resolves with the
-            // response body string (or rejects on transport error).
-            fetch: function(url, options) {
-                options = options || {};
-                var proxyOpts = options.proxy || null;
-                var scope = proxyOpts ? 'call' : null;
-                var promise = null;
-                if (scope) {
-                    promise = window.ferrum.net.setCallProxy(proxyOpts);
-                }
-                var doFetch = function() {
-                    return window.ferrum.http.fetch(url, options);
-                };
-                return promise ? promise.then(doFetch, doFetch) : doFetch();
-            },
             onEvent: function(name, cb) {
                 var key = String(name);
                 if (!window.__ferrum_proxy_listeners[key]) {
