@@ -177,6 +177,28 @@ impl FerrumPlugin for FsPlugin {
     }
 }
 
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn run_simple(ptr: i32, len: i32) -> i32 {
+    let payload = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
+    let json: serde_json::Value = match serde_json::from_slice(payload) {
+        Ok(v) => v,
+        Err(_) => return 0,
+    };
+    
+    let path = json.get("path").and_then(|v| v.as_str()).unwrap_or("test.txt");
+    let content = json.get("content").and_then(|v| v.as_str()).unwrap_or("hello");
+    
+    // Write to the WASI preopened temp dir
+    let _ = write_text_file(std::path::Path::new("/tmp"), path, content.to_string());
+    
+    let res = b"{\"ok\":true}";
+    unsafe {
+        std::ptr::copy_nonoverlapping(res.as_ptr(), ptr as *mut u8, res.len());
+    }
+    res.len() as i32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

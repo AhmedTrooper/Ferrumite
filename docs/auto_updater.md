@@ -42,7 +42,16 @@ documents the exact byte layout.
 The updater natively supports three payload formats, specified in the manifest (or its platform entries):
 - **`tar.gz`**: Extracted into the staging directory with zip-slip path traversal rejection and Unix executable bit preservation.
 - **`zip`**: Extracted into the staging directory with zip-slip path traversal rejection and Unix executable bit preservation.
-- **`raw`**: Staged directly without extraction.
+- **`raw`**: Staged directly without extraction (only suitable for single-binary CLI tools, **not** recommended for Ferrumite GUI apps).
+
+## Dual-Binary Install Layout (App + Helper)
+
+Ferrumite apps ship as a **dual-binary layout** (the main app executable + `ferrum-helper`). 
+To ensure both binaries remain perfectly synchronized and avoid "mismatched helper" crashes:
+
+1. **Bundle both**: Your `tar.gz` or `zip` update bundle **must** contain both the main executable and `ferrum-helper` (along with `ui/`, `ferrum.config.json`, etc.).
+2. **Atomic Swap**: When the update is applied, the framework performs an atomic directory swap. The entire `current/` directory is moved to `.previous-build/`, and the new extracted bundle takes its place. This guarantees that `main` and `ferrum-helper` are replaced in exactly the same transaction.
+3. **Rollback**: If the new build crashes, the rollback mechanism swaps `.previous-build/` back to `current/`, restoring both the old main app and its exactly matching `ferrum-helper`.
 
 ## Configuring the framework
 

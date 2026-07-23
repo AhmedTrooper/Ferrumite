@@ -32,7 +32,9 @@ use ferrum_ipc_protocol::messages::{
 };
 use ipc_channel::ipc::{self, IpcSender};
 use wasmtime::{Config, Engine, Linker, Module, Store};
-
+use wasmtime_wasi::WasiCtxBuilder;
+use wasmtime_wasi::preview1::WasiP1Ctx;
+use wasmtime_wasi::{DirPerms, FilePerms};
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use host_calls::{FerrumHostCallBinder, WasmPluginStoreData};
 
@@ -94,8 +96,9 @@ pub fn run_plugin_worker(
     // 5. Build the linker and register host imports. The linker is
     //    reused across instantiations of this same module — but
     //    since we instantiate once and reuse the instance, we
-    //    actually only build it once here.
-    let mut linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
+    //    will map these exact imports.
+    let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+    wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi)?;
     FerrumHostCallBinder::bind_host_abi_primitives(&mut linker)?;
 
     // 6. Instantiate the module into a long-lived store. The store
@@ -113,8 +116,16 @@ pub fn run_plugin_worker(
         enforcer: Arc::new(CentralizedCapabilityEnforcer::new(
             crate::host::config::PermissionsConfig::default(),
         )),
+        broker_sender: broker_sender.clone(),
     };
-    let mut store = Store::new(&engine, store_data.clone());
+    
+    // We add WASI so the WASM plugin can use std::fs
+    let mut builder = WasiCtxBuilder::new();
+    builder.inherit_stdio().inherit_env();
+    let _ = builder.preopened_dir(std::env::temp_dir(), "/tmp", DirPerms::all(), FilePerms::all());
+    let wasi_ctx = builder.build_p1();
+
+    let mut store = Store::new(&engine, (store_data, wasi_ctx));
     store.set_fuel(u64::MAX / 2)?;
     let instance = match linker.instantiate(&mut store, &module) {
         Ok(i) => i,
@@ -252,7 +263,7 @@ pub fn run_plugin_worker(
 /// Anything else returns `success = false` with an error message in
 /// the payload so the JS caller can surface a useful diagnostic.
 fn invoke_export(
-    store: &mut Store<WasmPluginStoreData>,
+    store: &mut Store<(WasmPluginStoreData, WasiP1Ctx)>,
     instance: &wasmtime::Instance,
     command: &str,
     payload: &[u8],
@@ -275,7 +286,7 @@ fn invoke_export(
     };
 
     // Try the `run` ABI first.
-    if let Ok(typed) = func.typed::<(i32, i32, i32, i32), i32>(&store) {
+    if let Ok(typed) = func.typed::<(i32, i32, i32, i32), i32>(&*store) {
         let in_ptr: i32 = 0;
         let out_ptr: i32 = payload.len() as i32 + 16; // 16-byte alignment gap
         let out_cap: i32 = 64 * 1024;
@@ -292,7 +303,7 @@ fn invoke_export(
             Ok(written) => {
                 let written = (written as usize).min(out_cap as usize);
                 let mut buf = vec![0u8; written];
-                if let Err(e) = memory.read(&store, out_ptr as usize, &mut buf) {
+                if let Err(e) = memory.read(&*store, out_ptr as usize, &mut buf) {
                     return (
                         false,
                         format!("memory read failed: {e:?}").into_bytes(),
@@ -311,7 +322,7 @@ fn invoke_export(
 
     // Fall back to `run_simple`: guest mutates `memory[in_ptr..]` and
     // returns the byte count it wrote.
-    if let Ok(typed) = func.typed::<(i32, i32), i32>(&store) {
+    if let Ok(typed) = func.typed::<(i32, i32), i32>(&*store) {
         let in_ptr: i32 = 0;
         if let Err(e) = memory.write(&mut *store, in_ptr as usize, payload) {
             return (
@@ -323,7 +334,7 @@ fn invoke_export(
             Ok(written) => {
                 let written = (written as usize).min(payload.len());
                 let buf = memory
-                    .data(&store)
+                    .data(&*store)
                     .get(in_ptr as usize..in_ptr as usize + written)
                     .map(<[u8]>::to_vec)
                     .unwrap_or_default();
@@ -365,7 +376,8 @@ fn stable_hash(s: &str) -> u64 {
 mod tests {
     use super::*;
     use wasmtime::{Config, Engine, Linker, Module, Store};
-
+    use wasmtime_wasi::WasiCtxBuilder;
+    use wasmtime_wasi::preview1::WasiP1Ctx;
     /// Build a `wasmtime::Engine` configured the same way as
     /// `run_plugin_worker` does at runtime. Tests deliberately leave
     /// `epoch_interruption` **off** because there's no epoch ticker
@@ -384,6 +396,7 @@ mod tests {
             enforcer: Arc::new(CentralizedCapabilityEnforcer::new(
                 crate::host::config::PermissionsConfig::default(),
             )),
+            broker_sender: ipc_channel::ipc::channel().unwrap().0,
         }
     }
 
@@ -430,8 +443,10 @@ mod tests {
     fn run_simple_echoes_input() {
         let engine = test_engine();
         let module = compile(&engine, ECHO_RUN_SIMPLE_WAT);
-        let linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
-        let mut store = Store::new(&engine, store_data());
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
+        let mut store = Store::new(&engine, (store_data(), wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
         let instance = linker.instantiate(&mut store, &module).expect("instantiate");
 
@@ -461,8 +476,10 @@ mod tests {
     fn run_reverse_plugin() {
         let engine = test_engine();
         let module = compile(&engine, REVERSE_RUN_WAT);
-        let linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
-        let mut store = Store::new(&engine, store_data());
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
+        let mut store = Store::new(&engine, (store_data(), wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
         let instance = linker.instantiate(&mut store, &module).expect("instantiate");
 
@@ -476,8 +493,10 @@ mod tests {
     fn unknown_export_returns_error_payload() {
         let engine = test_engine();
         let module = compile(&engine, ECHO_RUN_SIMPLE_WAT);
-        let linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
-        let mut store = Store::new(&engine, store_data());
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
+        let mut store = Store::new(&engine, (store_data(), wasi_ctx));
         let instance = linker.instantiate(&mut store, &module).expect("instantiate");
 
         let (success, returned) = invoke_export(&mut store, &instance, "no_such_func", b"x");
@@ -501,8 +520,10 @@ mod tests {
                 (func (export "stranger") (result i32) (i32.const 42)))
         "#;
         let module = compile(&engine, wat);
-        let linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
-        let mut store = Store::new(&engine, store_data());
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
+        let mut store = Store::new(&engine, (store_data(), wasi_ctx));
         let instance = linker.instantiate(&mut store, &module).expect("instantiate");
 
         let (success, returned) = invoke_export(&mut store, &instance, "stranger", b"x");
@@ -539,7 +560,8 @@ mod tests {
                     (i32.const 8)))
         "#;
         let module = compile(&engine, wat);
-        let mut linker: Linker<WasmPluginStoreData> = Linker::new(&engine);
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
         FerrumHostCallBinder::bind_host_abi_primitives(&mut linker).unwrap();
 
         // 1. Setup config with an allow rule for "/allowed/*" and default deny for everything else.
@@ -557,18 +579,22 @@ mod tests {
         // Grant the token the `1 << 0` bit (default check flag)
         enforcer.register_plugin_token(token, 1 << 0);
 
+        // Create an IPC channel just for the test
+        let (dummy_tx, _) = ipc_channel::ipc::channel().unwrap();
         let data = WasmPluginStoreData {
             current_plugin_id: plugin_id,
             validation_token: token,
             enforcer,
+            broker_sender: dummy_tx,
         };
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
 
-        let mut store = Store::new(&engine, data);
+        let mut store = Store::new(&engine, (data, wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
         let instance = linker.instantiate(&mut store, &module).expect("instantiate");
 
         // Helper to invoke run_simple with a specific fs:read path
-        let test_path = |store: &mut Store<WasmPluginStoreData>, path: &str| -> u64 {
+        let test_path = |store: &mut Store<(WasmPluginStoreData, WasiP1Ctx)>, path: &str| -> u64 {
             let req = CommandRequest {
                 name: "fs:read".to_string(),
                 args: serde_json::json!({ "path": path }),
@@ -602,5 +628,12 @@ mod tests {
         assert_eq!(a, b);
         let c = stable_hash("plugin-beta");
         assert_ne!(a, c, "different inputs must hash differently");
+    }
+}
+// Test WASI syntax at the bottom
+#[cfg(test)]
+mod wasi_syntax_test {
+    fn test_it() {
+        let _ctx = WasiCtxBuilder::new().build();
     }
 }

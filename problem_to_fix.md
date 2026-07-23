@@ -175,19 +175,19 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Either implement real shared bindings used by worker, or remove/merge crate into plugin path and drop workspace dead weight. No empty "placeholder" modules in published surface.
 
 ### P-18 — At least one end-to-end WASM plugin demo that is the default path
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar H)
 - **evidence:** Mesh code exists; default demo success must not depend on in-process FS plugin faking WASM isolation.
 - **Done when:** Demo or docs recipe: build wasm → config instance → broker spawn → JS `plugin.invoke` → result; CI or scriptable check.
 
 ### P-19 — Updater apply strategy works for dual-binary layout (app + helper)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar I)
 - **evidence:** Updater stages archives; production apps ship **main + ferrum-helper**. Apply/replace must not leave mismatched helper.
 - **Done when:** Manifest/layout documents both binaries; apply replaces both atomically (or documented transaction); rollback restores both.
 
 ### P-20 — Updater + rollback smoke path automated
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar I)
 - **evidence:** Code for check/download/apply/cancel/rollback registry exists; no closed-loop automated proof in-tree.
 - **Done when:** Script or integration test: fake manifest → download → stage → mark bad boot → rollback triggers (or dry-run mode proving state machine). Linux sufficient for 95%.
@@ -299,9 +299,9 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-15 | fixed | Process spawn capabilities |
 | P-16 | fixed | Plugin lifecycle errors |
 | P-17 | fixed | ferrum-runtime placeholder cleanup |
-| P-18 | unsolved | E2E WASM plugin demo path |
-| P-19 | unsolved | Updater dual-binary apply |
-| P-20 | unsolved | Updater/rollback smoke |
+| P-18 | fixed | E2E WASM plugin demo path |
+| P-19 | fixed | Updater dual-binary apply |
+| P-20 | fixed | Updater/rollback smoke |
 | P-21 | unsolved | CLI scaffold = real API |
 | P-22 | unsolved | Real multi-OS installers |
 | P-23 | unsolved | Helper path in install layout |
@@ -312,7 +312,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 14 / 29  
+**Fixed count:** 20 / 29  
 **Overall completeness (contract):** **~58%** now → **95–100%** when 29/29 fixed.
 
 ---

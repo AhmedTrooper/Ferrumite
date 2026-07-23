@@ -3,6 +3,7 @@
 use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use std::sync::Arc;
 use wasmtime::{Caller, Linker};
+use wasmtime_wasi::preview1::WasiP1Ctx;
 
 /// Data wrapper tracking thread-safe capabilities context state records inside our active Wasm store engine.
 #[derive(Clone)]
@@ -10,6 +11,7 @@ pub struct WasmPluginStoreData {
     pub current_plugin_id: u64,
     pub validation_token: u64,
     pub enforcer: Arc<CentralizedCapabilityEnforcer>,
+    pub broker_sender: ipc_channel::ipc::IpcSender<Vec<u8>>,
 }
 
 pub struct FerrumHostCallBinder;
@@ -17,13 +19,13 @@ pub struct FerrumHostCallBinder;
 impl FerrumHostCallBinder {
     /// Safe layout registration loop tying raw Wasm runtime calls to our host zero-copy capability enforcer matrix.
     pub fn bind_host_abi_primitives(
-        linker: &mut Linker<WasmPluginStoreData>,
+        linker: &mut Linker<(WasmPluginStoreData, WasiP1Ctx)>,
     ) -> Result<(), wasmtime::Error> {
         // Expose a fast zero-copy invoke primitive to the Wasm engine: __ferrum_abi_invoke(ptr, len) -> u64
         linker.func_wrap(
             "ferrum",
             "__ferrum_abi_invoke",
-            |mut caller: Caller<'_, WasmPluginStoreData>, ptr: u32, len: u32| -> u64 {
+            |mut caller: Caller<'_, (WasmPluginStoreData, WasiP1Ctx)>, ptr: u32, len: u32| -> u64 {
                 // 1. Instantly verify and extract Wasm memory layer states
                 let memory = match caller.get_export("memory") {
                     Some(wasmtime::Extern::Memory(m)) => m,
@@ -50,7 +52,7 @@ impl FerrumHostCallBinder {
                 };
 
                 // 4. Force strict identity containment validations to avoid cross-module token hijacking attacks
-                let data = caller.data();
+                let (data, _) = caller.data();
                 if header.plugin_id != data.current_plugin_id || header.token != data.validation_token {
                     return 0;
                 }
@@ -96,6 +98,9 @@ impl FerrumHostCallBinder {
                 if !is_token_authorized {
                     return 0; // Capability violation detected -> Instant silent abort
                 }
+
+                // Route the valid packet to the main process broker for actual execution
+                let _ = data.broker_sender.send(packet_bytes.to_vec());
 
                 // Pack a mock success pointer token response back to the guest instance registers (upper 32 bits = ptr, lower = len)
                 let success_response_ptr = ptr as u64;

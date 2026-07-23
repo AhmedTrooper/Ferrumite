@@ -283,6 +283,7 @@
                     <button id="fs-list" class="btn">List Dir</button>
                     <button id="fs-read" class="btn secondary">Read Text</button>
                     <button id="fs-stat" class="btn secondary">Stat</button>
+                    <button id="run-plugin-fs" class="btn secondary" style="border-color: var(--primary);">Run Plugin FS</button>
                 </div>
                 <div id="fs-log" class="terminal"></div>
             </div>
@@ -392,6 +393,26 @@
         document.getElementById('fs-list').addEventListener('click', () => runFs('list-dir'));
         document.getElementById('fs-read').addEventListener('click', () => runFs('read-text'));
         document.getElementById('fs-stat').addEventListener('click', () => runFs('stat'));
+        document.getElementById('run-plugin-fs').addEventListener('click', async () => {
+            const path = 'plugin-demo.txt';
+            appendLog(fsLog, `> plugin.invoke("ferrum-plugin-fs", "run_simple", {path: "${path}"})`);
+            try {
+                // The host router expects "args" as the payload. So we pass args.
+                // Our plugin looks at the payload (the args).
+                const resp = await window.ferrum.invoke('plugin.invoke', {
+                    plugin_id: 'ferrum-plugin-fs',
+                    command: 'run_simple',
+                    args: { path, content: 'Written by WASM Plugin!' }
+                });
+                if (resp && resp.ok) {
+                    appendLog(fsLog, 'Plugin wrote file to /tmp/plugin-demo.txt!', 'ok');
+                } else {
+                    appendLog(fsLog, `Failed: ${JSON.stringify(resp)}`, 'err');
+                }
+            } catch(e) {
+                appendLog(fsLog, `Exception: ${e}`, 'err');
+            }
+        });
 
         // --- SHM API ---
         document.getElementById('shm-run').addEventListener('click', async () => {

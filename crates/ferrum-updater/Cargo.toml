@@ -28,4 +28,6 @@ zip = "8.6.0"
 path = "src/lib.rs"
 
 [dev-dependencies]
+httpmock = "0.8.3"
+rand = "0.10.2"
 tempfile = "3.27.0"
