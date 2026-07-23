@@ -221,7 +221,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Windows path correctly releases/reuses mappings without leaking; tests or documented ownership model that works on Windows CI.
 
 ### P-25 — Cross-platform CI smoke (Linux + macOS + Windows)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar K)
 - **evidence:** Code is multi-OS; no enforced matrix in-repo as of this audit.
 - **Done when:** CI builds workspace on three OSes; at least Linux runs headless-or-xvfb smoke (boot helper handshake or unit equivalent). macOS/Windows compile + unit tests required.
@@ -306,13 +306,13 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-22 | fixed | Real multi-OS installers |
 | P-23 | fixed | Helper path in install layout |
 | P-24 | fixed | Windows SHM lifecycle |
-| P-25 | unsolved | 3-OS CI smoke |
+| P-25 | fixed | 3-OS CI smoke |
 | P-26 | unsolved | Typed @ferrumite/api |
 | P-27 | unsolved | Shim/package single source |
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 24 / 29  
+**Fixed count:** 25 / 29  
 **Overall completeness (contract):** **~62%** now → **95–100%** when 29/29 fixed.
 
 ---
