@@ -777,12 +777,35 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
     match target {
         "linux-appimage" | "linux" => {
             let desktop_content = format!(
-                "[Desktop Entry]\nType=Application\nName={}\nExec=bin/{}\nIcon={}\nCategories=Utility;\nTerminal=false\n",
+                "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nCategories=Utility;\nTerminal=false\n",
                 app_name, exe_name, app_name
             );
             let desktop_path = stage_dir.join(format!("{}.desktop", app_name));
             fs::write(&desktop_path, desktop_content)?;
             println!("   Created desktop file: {}", desktop_path.display());
+
+            let apprun_content = format!(
+                "#!/bin/sh\nHERE=\"$(dirname \"$(readlink -f \"${{0}}\")\")\"\nexec \"${{HERE}}/bin/{}\" \"$@\"\n",
+                exe_name
+            );
+            let apprun_path = stage_dir.join("AppRun");
+            fs::write(&apprun_path, apprun_content)?;
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(&apprun_path, fs::Permissions::from_mode(0o755))?;
+            }
+
+            let icon_path = stage_dir.join(format!("{}.png", app_name));
+            if !icon_path.exists() {
+                let png_data: [u8; 67] = [
+                    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 
+                    0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 31, 21, 196, 137, 
+                    0, 0, 0, 10, 73, 68, 65, 84, 120, 156, 99, 0, 1, 0, 0, 5, 
+                    0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130
+                ];
+                fs::write(&icon_path, &png_data)?;
+            }
 
             let appimage_name = format!("{}-{}-x86_64.AppImage", app_name, app_version);
             let appimage_out = bundle_dir.join(&appimage_name);
@@ -838,7 +861,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
 </dict>
 </plist>
 "#,
-                app_name, app_name.to_lowercase(), app_name, app_version
+                exe_name, app_name.to_lowercase(), app_name, app_version
             );
             fs::write(contents_dir.join("Info.plist"), info_plist)?;
             println!("✅ Created macOS .app bundle: {}", app_bundle_dir.display());
@@ -849,6 +872,31 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
                 cs.arg("--force").arg("--deep").arg("-s").arg(&identity).arg(&app_bundle_dir);
                 let _ = cs.spawn().and_then(|mut c| c.wait());
             }
+
+            if target == "macos-dmg" {
+                println!("📦 Creating macOS DMG...");
+                let dmg_path = bundle_dir.join(format!("{}-{}.dmg", app_name, app_version));
+                let mut hdiutil = Command::new("hdiutil");
+                hdiutil.arg("create")
+                       .arg("-volname").arg(&app_name)
+                       .arg("-srcfolder").arg(&app_bundle_dir)
+                       .arg("-ov")
+                       .arg("-format").arg("UDZO")
+                       .arg(&dmg_path);
+                
+                if let Ok(mut child) = hdiutil.spawn() {
+                    if let Ok(status) = child.wait() {
+                        if status.success() {
+                            println!("✅ Created macOS DMG: {}", dmg_path.display());
+                        } else {
+                            eprintln!("Error: hdiutil failed to create DMG.");
+                            exit(1);
+                        }
+                    }
+                } else {
+                    println!("ℹ️ hdiutil not found in PATH; skipping DMG generation.");
+                }
+            }
         }
         "windows-nsis" | "windows" => {
             let nsi_content = format!(
@@ -856,9 +904,11 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
 OutFile "{app_name}-{app_version}-setup.exe"
 InstallDir "$PROGRAMFILES64\{app_name}"
 Section "MainSection" SEC01
-  SetOutPath "$WORKDIR"
+  SetOutPath "$INSTDIR\bin"
   File /r "bin\*.*"
+  SetOutPath "$INSTDIR\ui"
   File /r "ui\*.*"
+  SetOutPath "$INSTDIR"
   File "ferrum.config.json"
 SectionEnd
 "#,
@@ -870,15 +920,24 @@ SectionEnd
             println!("   Created NSIS script: {}", nsi_path.display());
 
             let mut nsis_cmd = Command::new("makensis");
-            nsis_cmd.arg(&nsi_path);
+            nsis_cmd.current_dir(&stage_dir).arg("installer.nsi");
             if let Ok(mut child) = nsis_cmd.spawn() {
                 if let Ok(status) = child.wait() {
                     if status.success() {
                         println!("✅ Created Windows NSIS installer setup.");
+                        let exe_path = stage_dir.join(format!("{}-{}-setup.exe", app_name, app_version));
+                        if exe_path.exists() {
+                            let dest_path = bundle_dir.join(format!("{}-{}-setup.exe", app_name, app_version));
+                            let _ = fs::copy(&exe_path, &dest_path);
+                        }
+                    } else {
+                        eprintln!("Error: makensis failed.");
+                        exit(1);
                     }
                 }
             } else {
-                println!("ℹ️ makensis not found in PATH; skipping NSIS exe creation (tar.gz/zip archive available).");
+                eprintln!("Error: makensis not found in PATH. Cannot create Windows installer.");
+                exit(1);
             }
         }
         _ => {

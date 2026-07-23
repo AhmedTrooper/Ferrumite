@@ -199,7 +199,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** `ferrumite new` generates compiling project against workspace path; uses current API; includes minimal `ui/` + `ferrum.config.json` with secure defaults (P-08).
 
 ### P-22 — Bundle produces real installers (not half-scripts)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar J)
 - **evidence:** Linux optional appimagetool; macOS builds `.app` but target name says dmg without `hdiutil`; Windows writes `.nsi` and hopes for `makensis`. AppImage layout may not meet AppDir standards.
 - **Done when:**  
@@ -303,7 +303,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-19 | fixed | Updater dual-binary apply |
 | P-20 | fixed | Updater/rollback smoke |
 | P-21 | fixed | CLI scaffold = real API |
-| P-22 | unsolved | Real multi-OS installers |
+| P-22 | fixed | Real multi-OS installers |
 | P-23 | unsolved | Helper path in install layout |
 | P-24 | unsolved | Windows SHM lifecycle |
 | P-25 | unsolved | 3-OS CI smoke |
@@ -312,7 +312,7 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 21 / 29  
+**Fixed count:** 22 / 29  
 **Overall completeness (contract):** **~60%** now → **95–100%** when 29/29 fixed.
 
 ---
