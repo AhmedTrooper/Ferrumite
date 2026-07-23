@@ -16,3 +16,4 @@ export * as app from './app';
 export * as updater from './updater';
 export * as fs from './fs';
 export * as plugin from './plugin';
+export * as security from './security';

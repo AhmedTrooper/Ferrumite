@@ -1,0 +1,161 @@
+{
+  "window": [
+    "alwaysOnTop",
+    "center",
+    "close",
+    "confirmClose",
+    "create",
+    "destroy",
+    "drag",
+    "focus",
+    "getPosition",
+    "getSize",
+    "goBack",
+    "goForward",
+    "hide",
+    "isMaximized",
+    "isMinimized",
+    "isVisible",
+    "maximize",
+    "minimize",
+    "move",
+    "onEvent",
+    "reload",
+    "resize",
+    "setDecorations",
+    "setFullscreen",
+    "setIcon",
+    "setMaxSize",
+    "setMinSize",
+    "setResizable",
+    "setTheme",
+    "setTitle",
+    "setVibrancy",
+    "show"
+  ],
+  "splashscreen": [
+    "close"
+  ],
+  "process": [
+    "get",
+    "getTrimmed",
+    "kill",
+    "killTree",
+    "list",
+    "onEvent",
+    "onExited",
+    "onFailed",
+    "onKilled",
+    "onSpawned",
+    "onStderr",
+    "onStderrChunk",
+    "onStdout",
+    "onStdoutChunk",
+    "shutdownAll",
+    "spawn"
+  ],
+  "http": [
+    "fetch"
+  ],
+  "net": [
+    "config",
+    "onConfigChanged",
+    "onEvent",
+    "setCallProxy"
+  ],
+  "config": [
+    "get",
+    "onChange",
+    "remove",
+    "reset",
+    "set"
+  ],
+  "secret": [
+    "get",
+    "remove",
+    "set"
+  ],
+  "os": [
+    "clipboard.clearText",
+    "clipboard.readImage",
+    "clipboard.readText",
+    "clipboard.writeImage",
+    "clipboard.writeText",
+    "dialog.message",
+    "dialog.openFile",
+    "dialog.openFiles",
+    "dialog.openFolder",
+    "dialog.saveFile",
+    "notification.cancel",
+    "notification.onEvent",
+    "notification.send",
+    "shell.openPath",
+    "shell.openUrl",
+    "shell.showInFolder"
+  ],
+  "shell": [
+    "openPath",
+    "openUrl",
+    "showInFolder"
+  ],
+  "shm": [
+    "alloc",
+    "attach",
+    "free",
+    "read",
+    "share",
+    "write"
+  ],
+  "tray": [
+    "init",
+    "onTrayClick",
+    "setIcon",
+    "setMenu",
+    "setTooltip"
+  ],
+  "menu": [
+    "onClick",
+    "set"
+  ],
+  "shortcut": [
+    "onGlobalShortcut",
+    "registerGlobal",
+    "unregisterGlobal"
+  ],
+  "app": [
+    "getLaunchArgs",
+    "onDeepLink",
+    "onSecondInstance"
+  ],
+  "updater": [
+    "applyNow",
+    "cancel",
+    "check",
+    "download",
+    "getCurrentVersion",
+    "onApplied",
+    "onAvailable",
+    "onFailed",
+    "onProgress",
+    "onRolledBack"
+  ],
+  "fs": [
+    "onChange",
+    "unwatch",
+    "watch"
+  ],
+  "plugin": [
+    "invoke",
+    "kill",
+    "list"
+  ],
+  "security": [
+    "onNavigationBlocked"
+  ],
+  "core": [
+    "emit",
+    "invoke",
+    "listen",
+    "listen_binary"
+  ]
+}

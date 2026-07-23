@@ -233,7 +233,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** Types for all public namespaces; no bare `any` on public exports without eslint exception; versioned changelog; package builds with `tsc --strict`.
 
 ### P-27 — Shim and package stay generated or single-sourced
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar L)
 - **evidence:** Dual maintenance: giant `INJECTED_SHIM` string vs `packages/api`. Drift is guaranteed.
 - **Done when:** One source of truth (codegen shim from TS, or package re-exports documented as thin and checked by test that compares method names to a manifest). CI fails on drift.
@@ -308,12 +308,12 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-24 | fixed | Windows SHM lifecycle |
 | P-25 | fixed | 3-OS CI smoke |
 | P-26 | fixed | Typed @ferrumite/api |
-| P-27 | unsolved | Shim/package single source |
+| P-27 | fixed | Shim/package single source |
 | P-28 | unsolved | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 26 / 29  
-**Overall completeness (contract):** **~62%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 27 / 29  
+**Overall completeness (contract):** **~64%** now → **95–100%** when 29/29 fixed.
 
 ---
 

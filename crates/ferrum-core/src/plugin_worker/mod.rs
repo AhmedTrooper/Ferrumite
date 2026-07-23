@@ -633,6 +633,7 @@ mod tests {
 // Test WASI syntax at the bottom
 #[cfg(test)]
 mod wasi_syntax_test {
+    use wasmtime_wasi::WasiCtxBuilder;
     fn test_it() {
         let _ctx = WasiCtxBuilder::new().build();
     }
