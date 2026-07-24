@@ -239,7 +239,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** One source of truth (codegen shim from TS, or package re-exports documented as thin and checked by test that compares method names to a manifest). CI fails on drift.
 
 ### P-28 — Official Servo-supported UI matrix (engine honesty)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar M)
 - **evidence:** Marketing implies “any framework”; completeness depends on Servo. Without a matrix, scores lie.
 - **Done when:** `docs/supported_web_stacks.md` lists supported targets (e.g. vanilla ES modules, specific React/Vite versions if verified) and known broken APIs; README links it. Failures outside matrix do **not** reduce the 95–100% framework score.
@@ -309,11 +309,11 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-25 | fixed | 3-OS CI smoke |
 | P-26 | fixed | Typed @ferrumite/api |
 | P-27 | fixed | Shim/package single source |
-| P-28 | unsolved | Servo supported-stack matrix |
+| P-28 | fixed | Servo supported-stack matrix |
 | P-29 | unsolved | In-tree smoke app(s) |
 
-**Fixed count:** 27 / 29  
-**Overall completeness (contract):** **~64%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 28 / 29  
+**Overall completeness (contract):** **~66%** now → **95–100%** when 29/29 fixed.
 
 ---
 

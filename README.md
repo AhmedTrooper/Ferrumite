@@ -224,7 +224,7 @@ await window.ferrum.http.fetch("https://api.example.com", { method: "GET" });
 | `window.ferrum.*` calls | Updater keys, sandbox policy, plugin broker config |
 | Events, drag-drop handlers | Anything that must touch the OS beyond the built-in bridge |
 
-**Caveat:** “any web framework” is **aspirational** and depends on **Servo web compatibility**, not only Ferrumite glue. Validate your UI stack on Servo before committing a product.
+**Caveat:** “any web framework” is **aspirational** and depends on **Servo web compatibility**, not only Ferrumite glue. Validate your UI stack on Servo before committing a product. See the [Supported Web Stacks](docs/supported_web_stacks.md) matrix.
 
 ---
 
@@ -418,6 +418,7 @@ ferrumite/
 | `docs/asynchronous_event_api.md` | Events / emit |
 | `docs/binary_events.md` | Binary event wire format |
 | `docs/startup_window_visibility.md` | First-frame reveal |
+| `docs/supported_web_stacks.md` | Supported UI stacks & Servo matrix |
 | `docs/developer_cli.md` | CLI commands |
 
 ---
