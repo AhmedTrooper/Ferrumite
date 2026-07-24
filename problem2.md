@@ -27,7 +27,7 @@
 ## Problems (Closed list P-30 … P-44)
 
 ### P-30 — Seamless Vite / HMR Integration (`ferrumite dev`)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +4 (Pillar N)
 - **evidence:** Currently `ferrumite dev` just watches Rust and static HTML. Modern JS devs expect instant HMR.
 - **Done when:** `ferrumite dev` integrates seamlessly with a frontend bundler (e.g., Vite). It proxies the HMR websocket and automatically injects the `window.ferrum` bridge securely into the dev server stream.

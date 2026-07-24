@@ -3,6 +3,8 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, exit};
 
+mod dev;
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
 
@@ -27,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             build_project(true, with_plugins)?;
         }
         "dev" => {
-            build_project(false, false)?;
+            dev::run_dev_mode()?;
         }
         "bundle" => {
             let target = parse_target_arg(&args[2..]);

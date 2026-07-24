@@ -37,6 +37,7 @@ Scaffolds a new, fully configured Ferrumite desktop application inside a directo
 Compiles and launches the desktop application inside the current directory in debug mode.
 
 *   Runs `cargo run` internally.
+*   Seamlessly integrates with frontend bundlers like Vite (e.g., `npm run dev`), proxying the dev server and HMR WebSockets, and automatically injecting the `window.ferrum` bridge securely into the stream.
 *   Streams all compiler outputs, startup diagnostics, console messages (`println!`), and webview logs directly back to your active terminal.
 *   Works in tandem with configuration dynamic hot-reloading (F5 / Ctrl+R refreshes layout properties and keybindings instantly from disk).
 

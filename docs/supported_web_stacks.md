@@ -17,7 +17,7 @@ The following web technologies are tested and officially supported for building 
 2. **Vite + React (Vanilla JS/TS build)**
    - Production builds (`vite build`) are supported.
    - Core React (v18+) rendering and hooks.
-   - **Caveat**: Vite HMR (Hot Module Replacement) during `vite dev` may encounter WebSocket or specific dev-server API limitations depending on the Servo version. Testing against production builds is the source of truth.
+   - Vite HMR is fully supported in development mode via `ferrumite dev`, which automatically proxies HMR WebSockets and injects the necessary IPC bridge.
 
 3. **Vite + Vue 3**
    - Production builds (`vite build`) are supported.
