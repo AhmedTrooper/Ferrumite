@@ -522,7 +522,8 @@ impl App {
         let security_csp = self.core.config().security.csp.clone();
         tokio::spawn(async move {
             let csp_opt = if security_csp.is_empty() { None } else { Some(security_csp) };
-            asset_server::start_asset_server(&build_config.serve_dir, build_config.dev_server, csp_opt)
+            let dev_server = std::env::var("FERRUM_DEV_SERVER").ok().or(build_config.dev_server);
+            asset_server::start_asset_server(&build_config.serve_dir, dev_server, csp_opt)
                 .await;
         });
         // Wait for the asset server to bind its ephemeral port. We

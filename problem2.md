@@ -33,7 +33,7 @@
 - **Done when:** `ferrumite dev` integrates seamlessly with a frontend bundler (e.g., Vite). It proxies the HMR websocket and automatically injects the `window.ferrum` bridge securely into the dev server stream.
 
 ### P-31 — E2E Headless Testing (`@ferrumite/test`)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar N)
 - **evidence:** No automated way to test the UI interactions.
 - **Done when:** A package `@ferrumite/test` is published, allowing developers to write Jest/Vitest assertions that drive the Servo window headlessly (e.g., simulating clicks, reading DOM state).

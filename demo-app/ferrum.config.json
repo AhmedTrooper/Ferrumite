@@ -30,23 +30,35 @@
     "rules": [
       {
         "identifier": "fs:read",
-        "allow": ["$APP_DATA/**"]
+        "allow": [
+          "$APP_DATA/**"
+        ]
       },
       {
         "identifier": "fs:write",
-        "allow": ["$APP_DATA/**"]
+        "allow": [
+          "$APP_DATA/**"
+        ]
       },
       {
         "identifier": "fs:watch",
-        "allow": ["$APP_DATA/**"]
+        "allow": [
+          "$APP_DATA/**"
+        ]
       },
       {
         "identifier": "shell:open-url",
-        "allow": ["https://*", "http://*"]
+        "allow": [
+          "https://*",
+          "http://*"
+        ]
       },
       {
         "identifier": "shell:open-path",
-        "allow": ["$DOWNLOAD/**", "$APP_DATA/**"]
+        "allow": [
+          "$DOWNLOAD/**",
+          "$APP_DATA/**"
+        ]
       },
       {
         "identifier": "window:drag"
