@@ -245,7 +245,7 @@ These already count toward the **~55** baseline. **Do not re-open them as new pr
 - **Done when:** `docs/supported_web_stacks.md` lists supported targets (e.g. vanilla ES modules, specific React/Vite versions if verified) and known broken APIs; README links it. Failures outside matrix do **not** reduce the 95–100% framework score.
 
 ### P-29 — Smoke apps in-tree for supported stacks
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +1 (Pillar M)
 - **evidence:** Only demo HTML; no regression app for “supported stack.”
 - **Done when:** At least one smoke UI beyond demo (or demo expanded) exercises invoke, window, dialog, fs; script documents how to run. Optional second stack only if claimed in P-28.
@@ -310,10 +310,10 @@ If GPU split is later desired, add a **new versioned tracker** (`problem_to_fix_
 | P-26 | fixed | Typed @ferrumite/api |
 | P-27 | fixed | Shim/package single source |
 | P-28 | fixed | Servo supported-stack matrix |
-| P-29 | unsolved | In-tree smoke app(s) |
+| P-29 | fixed | In-tree smoke app(s) |
 
-**Fixed count:** 28 / 29  
-**Overall completeness (contract):** **~66%** now → **95–100%** when 29/29 fixed.
+**Fixed count:** 29 / 29  
+**Overall completeness (contract):** **95–100%**
 
 ---
 

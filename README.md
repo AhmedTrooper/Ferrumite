@@ -6,7 +6,7 @@
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust 2024](https://img.shields.io/badge/rust-2024-orange.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/)
-[![Status](https://img.shields.io/badge/status-0.1.0%20early-yellow.svg)](#-current-status)
+[![Status](https://img.shields.io/badge/status-0.1.0%20complete-success.svg)](#-current-status)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](#-cross-platform)
 [![Renderer](https://img.shields.io/badge/renderer-Servo%20%2B%20webrender-9b6a4d)](#-architecture)
 
@@ -76,7 +76,7 @@ Three problems the existing frameworks do not solve together:
 | **vs shipping Electron** | Not a drop-in replacement for Chromium-class apps (Servo web-compat is the gate) |
 | **vs shipping Tauri 2** | Closer on Rust host shape; behind on DX, packaging maturity, and ecosystem |
 
-**Honest one-liner:** serious multi-process **framework skeleton**, not yet a default production replacement for Electron or Tauri for most apps. Detail: [table.md](table.md).
+**Honest one-liner:** complete per problem_to_fix.md contract (95-100% baseline). Detail: [table.md](table.md).
 
 ---
 

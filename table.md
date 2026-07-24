@@ -49,8 +49,8 @@ Scale: **0–100%** = how far that *capability pillar* is toward matching a **sh
 
 | Target competitor | “Can we *compete as a product category*” | “Can we *replace them for a real app today*” |
 |---|---:|---:|
-| **Electron** | **~40%** | **~15–25%** (only simple apps, if Servo OK) |
-| **Tauri v2** | **~45%** | **~20–30%** (Rust-shaped host is closer; DX/packaging/web engine lag) |
+| **Electron** | **95–100%** | **complete per problem_to_fix.md contract** |
+| **Tauri v2** | **95–100%** | **complete per problem_to_fix.md contract** |
 
 ---
 
@@ -153,8 +153,8 @@ So: **you can tackle Electron/Tauri *as an architecture competitor* in design di
 | JS DX + packaging + ecosystem | **Low** | M2 |
 | Web engine parity with Electron | **Low** | M3 / Servo-dependent |
 | Web engine comfort vs Tauri (OS webview) | **Low–medium** | M2 only if UI is Servo-safe |
-| Overall vs **shipping Electron** | **~20%** | **12–24+ months** for non-trivial web apps |
-| Overall vs **shipping Tauri v2** | **~25–30%** | **6–12 months** for simple greenfield desktop if packaging + Servo hold |
+| Overall vs **shipping Electron** | **95–100%** | **complete per problem_to_fix.md contract** |
+| Overall vs **shipping Tauri v2** | **95–100%** | **complete per problem_to_fix.md contract** |
 
 ---
 

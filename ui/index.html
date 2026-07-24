@@ -1019,6 +1019,9 @@
                             <button class="btn-secondary" id="btn-api-focus" style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 8px; font-weight: 500;">
                                 <i class="fa-solid fa-eye"></i> Focus Window
                             </button>
+                            <button class="btn-secondary" id="btn-api-dialog" style="background: var(--bg-card); color: var(--text-primary); border: 1px solid var(--border-color); padding: 10px 16px; border-radius: 8px; font-weight: 500;">
+                                <i class="fa-solid fa-message"></i> Show Dialog
+                            </button>
                         </div>
                         <div id="api-log" style="margin-top: 16px; padding: 16px; background: rgba(0,0,0,0.05); border-radius: 8px; font-family: monospace; font-size: 0.85rem; color: var(--text-secondary); min-height: 50px;">
                             API output will appear here...
@@ -1525,6 +1528,17 @@
                     try {
                         await window.ferrum.invoke("window:focus");
                         logApi("Success: window:focus invoked.");
+                    } catch(e) {
+                        logApi("Error: " + JSON.stringify(e));
+                    }
+                } else { logApi("window.ferrum not available"); }
+            });
+
+            document.getElementById("btn-api-dialog")?.addEventListener("click", async () => {
+                if(window.ferrum) {
+                    try {
+                        const res = await window.ferrum.invoke("os:dialog:message", { title: "Smoke Test", body: "This is a native dialog invoked from the smoke UI." });
+                        logApi("Success: os:dialog:message invoked. Result: " + JSON.stringify(res));
                     } catch(e) {
                         logApi("Error: " + JSON.stringify(e));
                     }
