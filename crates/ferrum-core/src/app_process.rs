@@ -29,12 +29,12 @@ use ipc_channel::ipc::{self, IpcSender};
 
 use servo::{
     InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction,
-    MouseButtonEvent, NavigationRequest, RenderingContext, Servo, ServoBuilder,
+    MouseButtonEvent, NavigationRequest, Preferences, RenderingContext, Servo, ServoBuilder,
     UserContentManager, UserScript, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
     WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
 use winit::application::ApplicationHandler;
-use winit::dpi::{PhysicalPosition, PhysicalSize};
+use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent as WinitWindowEvent};
 use winit::event_loop::{EventLoop, EventLoopProxy};
 use winit::keyboard::{Key as WinitKey, NamedKey};
@@ -76,12 +76,12 @@ impl servo::EventLoopWaker for Waker {
 fn attrs_from_config(cfg: &WindowConfig) -> WindowAttributes {
     let attrs = Window::default_attributes().with_title(&cfg.title);
     let attrs = if cfg.width > 0.0 && cfg.height > 0.0 {
-        attrs.with_inner_size(PhysicalSize::new(cfg.width as u32, cfg.height as u32))
+        attrs.with_inner_size(LogicalSize::new(cfg.width, cfg.height))
     } else {
         attrs
     };
     let attrs = match (cfg.x, cfg.y) {
-        (Some(x), Some(y)) => attrs.with_position(PhysicalPosition::new(x as i32, y as i32)),
+        (Some(x), Some(y)) => attrs.with_position(LogicalPosition::new(x, y)),
         _ => attrs,
     };
     let attrs = match cfg.maximized {
@@ -1113,10 +1113,7 @@ impl AppProcess {
                     cmd.args.get("width").and_then(|v| v.as_f64()),
                     cmd.args.get("height").and_then(|v| v.as_f64()),
                 ) {
-                    let _ = win.request_inner_size(PhysicalSize::new(
-                        w.max(1.0) as u32,
-                        h.max(1.0) as u32,
-                    ));
+                    let _ = win.request_inner_size(LogicalSize::new(w.max(1.0), h.max(1.0)));
                 }
             }
             "move" => {
@@ -1124,7 +1121,7 @@ impl AppProcess {
                     cmd.args.get("x").and_then(|v| v.as_f64()),
                     cmd.args.get("y").and_then(|v| v.as_f64()),
                 ) {
-                    let _ = win.set_outer_position(PhysicalPosition::new(x as i32, y as i32));
+                    let _ = win.set_outer_position(LogicalPosition::new(x, y));
                 }
             }
             "set_min_size" => {
@@ -1132,10 +1129,7 @@ impl AppProcess {
                     cmd.args.get("width").and_then(|v| v.as_f64()),
                     cmd.args.get("height").and_then(|v| v.as_f64()),
                 ) {
-                    win.set_min_inner_size(Some(PhysicalSize::new(
-                        w.max(1.0) as u32,
-                        h.max(1.0) as u32,
-                    )));
+                    win.set_min_inner_size(Some(LogicalSize::new(w.max(1.0), h.max(1.0))));
                 }
             }
             "set_max_size" => {
@@ -1143,10 +1137,7 @@ impl AppProcess {
                     cmd.args.get("width").and_then(|v| v.as_f64()),
                     cmd.args.get("height").and_then(|v| v.as_f64()),
                 ) {
-                    win.set_max_inner_size(Some(PhysicalSize::new(
-                        w.max(1.0) as u32,
-                        h.max(1.0) as u32,
-                    )));
+                    win.set_max_inner_size(Some(LogicalSize::new(w.max(1.0), h.max(1.0))));
                 }
             }
             "center" => {
@@ -1438,7 +1429,11 @@ impl AppProcess {
             .cloned()
             .ok_or_else(|| "proxy not available".to_string())?;
         let waker = Waker { proxy };
+        let mut preferences = Preferences::default();
+        preferences.layout_grid_enabled = true;
+        preferences.layout_variable_fonts_enabled = true;
         let servo = ServoBuilder::default()
+            .preferences(preferences)
             .event_loop_waker(Box::new(waker))
             .build();
         servo.setup_logging();
@@ -1757,6 +1752,9 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                 );
             }
             WinitWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                if let Some(entry) = self.registry.get_mut(&label) {
+                    entry.webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                }
                 self.emit_window_event(
                     &label,
                     WindowEventKind::ScaleFactorChanged,
