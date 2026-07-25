@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, exit};
 
+mod bundle_linux;
 mod bundle_macos;
 mod bundle_windows;
 mod dev;
@@ -39,7 +40,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .map_err(|e| format!("invalid --sign/--notarize options: {e}"))?;
             let win_opts = bundle_windows::parse_windows_bundle_opts(&args[2..])
                 .map_err(|e| format!("invalid Windows bundling options: {e}"))?;
-            bundle_project(target.as_deref(), Some(&macos_opts), Some(&win_opts))?;
+            let linux_opts = bundle_linux::parse_linux_bundle_opts(&args[2..])
+                .map_err(|e| format!("invalid Linux bundling options: {e}"))?;
+            bundle_project(
+                target.as_deref(),
+                Some(&macos_opts),
+                Some(&win_opts),
+                Some(&linux_opts),
+            )?;
         }
         "--help" | "-h" => {
             print_usage();
@@ -82,6 +90,12 @@ fn print_usage() {
     println!("  --publisher <CN=>           MSIX publisher identity (default: CN=Ferrumite)");
     println!("  --publisher-display-name <NAME>   MSIX publisher display name (default: app name)");
     println!("  --dry-run                   Print makeappx/signtool commands without running them");
+    println!("\nBundle options (Linux only):");
+    println!("  --snap-grade <stable|candidate|beta|edge>   Snap channel grade (default: stable)");
+    println!("  --snap-confinement <strict|devmode|classic> Snap confinement mode (default: strict)");
+    println!("  --flatpak-runtime <ID//VER>      Flatpak runtime (default: org.freedesktop.Platform//23.08)");
+    println!("  --flatpak-sdk <ID//VER>          Flatpak SDK (default: org.freedesktop.Sdk//23.08)");
+    println!("  --dry-run                        Print snapcraft/flatpak-builder commands without running them");
     println!("\nOptions:");
     println!("  -h, --help                  Show help information");
     println!("  -v, --version               Show version information");
@@ -679,6 +693,7 @@ fn bundle_project(
     target_opt: Option<&str>,
     macos_opts: Option<&bundle_macos::MacosBundleOptions>,
     win_opts: Option<&bundle_windows::WindowsBundleOptions>,
+    linux_opts: Option<&bundle_linux::LinuxBundleOptions>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cargo_toml = Path::new("Cargo.toml");
     if !cargo_toml.exists() {
@@ -723,6 +738,16 @@ fn bundle_project(
         .unwrap_or_default();
     if let Some(cfg) = raw_config.as_ref() {
         bundle_windows::merge_from_config(&mut effective_win_opts, cfg);
+    }
+
+    // Same idea for Linux: pull snap-grade / snap-confinement /
+    // flatpak-runtime / flatpak-sdk out of `ferrum.config.json` so
+    // projects can commit their target Linux defaults once.
+    let mut effective_linux_opts: bundle_linux::LinuxBundleOptions = linux_opts
+        .cloned()
+        .unwrap_or_default();
+    if let Some(cfg) = raw_config.as_ref() {
+        bundle_linux::merge_from_config(&mut effective_linux_opts, cfg);
     }
 
     println!("   App Name: {}", app_name);
@@ -864,6 +889,67 @@ fn bundle_project(
             } else {
                 println!("ℹ️ appimagetool not found in PATH; skipping AppImage generation (tar.gz archive available).");
             }
+        }
+        "linux-snap" => {
+            println!("📦 Building Linux Snap package...");
+            // Default plug set; project may override via
+            // `ferrum.config.json` -> `linux.snap.plugs`.
+            let default_plugs = vec![
+                "network".to_string(),
+                "home".to_string(),
+                "audio-playback".to_string(),
+                "desktop".to_string(),
+                "x11".to_string(),
+            ];
+            let project_dir = bundle_linux::build_snap_layout(
+                &stage_dir,
+                &app_name,
+                &app_version,
+                &effective_linux_opts,
+                &default_plugs,
+            )?;
+            let snap_path = bundle_dir.join(format!("{}_{}.snap", app_name, app_version));
+            bundle_linux::run_snapcraft(&project_dir, &snap_path, effective_linux_opts.dry_run)?;
+            println!("✅ Created Linux Snap: {}", snap_path.display());
+            bundle_linux::run_post_bundle(&[snap_path.clone()], &effective_linux_opts)?;
+        }
+        "linux-flatpak" => {
+            println!("📦 Building Linux Flatpak package...");
+            let default_finish_args = vec![
+                "--socket=x11".to_string(),
+                "--socket=wayland".to_string(),
+                "--socket=pulseaudio".to_string(),
+                "--share=ipc".to_string(),
+                "--share=network".to_string(),
+                "--filesystem=home".to_string(),
+                "--filesystem=xdg-download".to_string(),
+                "--allow=multiarch".to_string(),
+            ];
+            let (_flatpak_dir, manifest_path) = bundle_linux::build_flatpak_layout(
+                &stage_dir,
+                &app_name,
+                &app_version,
+                &effective_linux_opts,
+                &default_finish_args,
+            )?;
+            let repo_dir = bundle_dir.join("flatpak-repo");
+            let build_dir = bundle_dir.join("flatpak-build");
+            bundle_linux::run_flatpak_builder(
+                &manifest_path,
+                &repo_dir,
+                &build_dir,
+                effective_linux_opts.dry_run,
+            )?;
+            let app_id = format!("com.ferrumite.{}", app_name.to_lowercase());
+            let flatpak_path = bundle_dir.join(format!("{}-{}.flatpak", app_name, app_version));
+            bundle_linux::run_flatpak_build_bundle(
+                &repo_dir,
+                &flatpak_path,
+                &app_id,
+                effective_linux_opts.dry_run,
+            )?;
+            println!("✅ Created Linux Flatpak: {}", flatpak_path.display());
+            bundle_linux::run_post_bundle(&[flatpak_path.clone()], &effective_linux_opts)?;
         }
         "macos-dmg" | "macos" => {
             let app_bundle_dir = bundle_dir.join(format!("{}.app", app_name));

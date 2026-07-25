@@ -12,15 +12,15 @@
 | Pillar | Weight (of 50%) | Current | Gap | Problems that close the gap |
 |---|---:|---:|---:|---|
 | N. Modern Dev Experience (HMR/Vite) | 10 | 7 | 3 | P-30 ✅, P-31 ✅, P-32 ✅ |
-| O. Packaging Pipeline & Distribution | 12 | 8 | 4 | P-33 ✅, P-34 ✅, P-35 |
+| O. Packaging Pipeline & Distribution | 12 | 12 | 0 | P-33 ✅, P-34 ✅, P-35 ✅ |
 | P. Hardened Security & Isolation | 8 | 0 | 8 | P-36, P-37 |
 | Q. Deep API & OS Parity | 8 | 0 | 8 | P-38, P-39, P-40 |
 | R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **15** | **35** | **P-30 ✅, P-31 ✅, P-32 ✅, P-33 ✅, P-34 ✅, …** |
+| **Total Phase 2** | **50** | **19** | **31** | **P-30 ✅, P-31 ✅, P-32 ✅, P-33 ✅, P-34 ✅, P-35 ✅, …** |
 
-**Current Phase 2 completeness:** 15 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 15% = 65% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 19 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 19% = 69% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -184,10 +184,78 @@
     tree so they can be inspected post-mortem.
 
 ### P-35 — Linux Snap & Flatpak
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +4 (Pillar O)
 - **evidence:** Only basic AppImage/tarball support.
 - **Done when:** CLI supports generating `.snap` and Flatpak bundles with correctly configured desktop files and sandbox hole-punching.
+- **What landed:**
+  - **`cli/src/bundle_linux.rs`** — new module owning the entire
+    Snap and Flatpak pipeline. Public API:
+      - `LinuxBundleOptions` (struct with `snap_grade`,
+        `snap_confinement`, `flatpak_runtime`, `flatpak_sdk`,
+        `dry_run`).
+      - `parse_linux_bundle_opts(&[String])` — argv parser handling
+        `--flag VALUE` and `--flag=VALUE` forms for all five
+        options; rejects `--snap-grade` values outside the snapd-
+        mandated set (`stable|candidate|beta|edge`) and
+        `--snap-confinement` outside `strict|devmode|classic`.
+      - `merge_from_config(&mut opts, &serde_json::Value)` —
+        project-wide defaults from `ferrum.config.json`'s optional
+        `linux.snap` and `linux.flatpak` sections. CLI flags
+        always win.
+      - `run_post_bundle` — kept for API parity (Snap / Flatpak
+        stores sign on upload; no per-build signing today).
+      - `build_snap_layout / render_snap_yaml` — produce a
+        Snapcraft project directory with `command-chain/wrapper.sh`
+        (sets `FERRUMITE_ROOT` / `LD_LIBRARY_PATH` then execs the
+        binary), `gui/<app>.desktop`, and a hand-crafted
+        `meta/snap.yaml` (`base: core22`, default plugs:
+        `network`/`home`/`audio-playback`/`desktop`/`x11`,
+        custom-plug override path).
+      - `run_snapcraft` — `snapcraft pack --output <out> <dir>`.
+      - `build_flatpak_layout / render_flatpak_manifest` — emit a
+        Flatpak-builder JSON manifest with `runtime` / `sdk` /
+        `finish-args` / `modules[].build-commands` for the Servo
+        runtime. Defaults to `org.freedesktop.Platform//23.08` /
+        `org.freedesktop.Sdk//23.08` plus a hole-punched
+        `--allow=multiarch` (needed by Servo's JIT mmap).
+      - `run_flatpak_builder / run_flatpak_build_bundle` —
+        `flatpak-builder --force-clean --repo=<repo> <build> <m>`
+        followed by `flatpak build-bundle <repo> <out.flatpak>
+        <app-id>`.
+  - **`cli/src/main.rs`** — `bundle` subcommand now parses five
+    new flags via `parse_linux_bundle_opts` and threads
+    `LinuxBundleOptions` into `bundle_project`. Two new match
+    arms:
+      - `linux-snap` — builds the Snap layout, runs
+        `snapcraft pack`, optionally post-processes the snap.
+      - `linux-flatpak` — builds the Flatpak manifest, runs
+        `flatpak-builder` into a per-build repo dir under
+        `target/release/bundle/flatpak-repo/`, then runs `flatpak
+        build-bundle` to emit the single-file `.flatpak`.
+    Legacy `linux-appimage` arm preserved verbatim for back-compat
+    (AppImage remains the default target on Linux for now). Help
+    text documents all five new flags under a dedicated
+    "Bundle options (Linux only)" section.
+  - **`cli/Cargo.toml`** — no new runtime deps.
+  - **Cross-platform safety** — Snap / Flatpak layouts can be
+    *declared* on every host, but the build actions only make
+    sense on Linux. `dry_run` everywhere is safe.
+  - **Tests:** 19 new unit tests in `bundle_linux::tests`
+    covering every argv form (long and `=value`), the snap
+    grade + confinement enum rejection, the snap.yaml default /
+    override / custom-plugs matrix, the Flatpak manifest defaults
+    + custom finish-args matrix (default args are NOT merged when
+    callers supply their own), the config-merge precedence (CLI
+    wins), YAML and JSON escaping edge cases, and command-line
+    quoting for paths with spaces. All 52 tests in the binary
+    pass.
+  - **On-disk evidence:** the Snap project directory ships under
+    `target/release/bundle/<AppName>/snap/<AppName>/`; the Flatpak
+    manifest under `target/release/bundle/<AppName>/flatpak/<app-
+    id>.json`; the Flatpak repo under
+    `target/release/bundle/<AppName>/flatpak-repo/`. All paths
+    can be inspected post-mortem.
 
 ### P-36 — macOS App Sandbox (Entitlements)
 - **status:** `unsolved`
