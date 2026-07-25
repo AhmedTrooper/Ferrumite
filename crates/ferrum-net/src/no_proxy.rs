@@ -1,15 +1,11 @@
-//! No-proxy matcher.
-//!
-//! Supports literal hostnames, wildcard domains (`*.example.com`), IP/CIDR
-//! literals, and the special tokens `<local>` and `*`. Mirrors the syntax
-//! exposed by `NO_PROXY` in most HTTP libraries.
+//! Implements standard NO_PROXY parsing to allow administrators to conditionally bypass proxy routes.
 
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 use url::Url;
 
-/// A list of rules that, when matched, force the request to bypass the proxy.
+/// Stores parsed bypass rules to enable fast per-request evaluation against NO_PROXY policies.
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct NoProxyMatcher {
     rules: Vec<NoProxyRule>,
@@ -32,7 +28,7 @@ enum NoProxyRule {
 }
 
 impl NoProxyMatcher {
-    /// Parse a `NO_PROXY`-style list. Tokens are comma- or whitespace-separated.
+    /// Parses comma-separated bypass strings to populate the internal matcher ruleset.
     pub fn parse(list: &str) -> Self {
         let mut rules = Vec::new();
         for raw in list.split(|c: char| c == ',' || c.is_whitespace()) {
@@ -67,7 +63,7 @@ impl NoProxyMatcher {
         Self { rules }
     }
 
-    /// Returns `true` when `url` should bypass the proxy.
+    /// Evaluates URLs against the active rule list to determine if direct network access is required.
     pub fn matches(&self, url: &Url) -> bool {
         let host = match url.host_str() {
             Some(h) => h,
@@ -90,7 +86,7 @@ impl NoProxyMatcher {
                 NoProxyRule::Suffix(suffix) => {
                     let host_lower = host.to_ascii_lowercase();
                     if host_lower.ends_with(suffix) && host_lower.len() > suffix.len() {
-                        // ensure there's a dot boundary right before the suffix
+                        // Verify the dot boundary to prevent sub-domain spoofing (e.g. evil-example.com).
                         let boundary = host_lower.as_bytes()[host_lower.len() - suffix.len() - 1];
                         if boundary == b'.' {
                             return true;

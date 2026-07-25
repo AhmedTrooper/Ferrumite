@@ -1,10 +1,9 @@
-//! Cross-crate smoke tests for the SHM bridge.
+//! Smoke tests to verify the basic allocation, sharing, and freeing functionality of the SHM bridge.
 
 use ferrum_shm_bridge::{ShmError, ShmRegistry};
 
 fn fresh_registry() -> ShmRegistry {
-    // Keep allocations tiny in tests so we don't accidentally make
-    // hundreds of segments.
+    // Restrict max bytes to keep test allocations tiny and prevent unbounded segment creation.
     let r = ShmRegistry::new();
     r.set_max_bytes(1024 * 1024);
     r

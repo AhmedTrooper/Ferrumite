@@ -1,28 +1,23 @@
-//! Error types for the OS-bridge layer.
+//! Centralizes OS-bridge error handling to provide unified errors across platform implementations.
 
 use thiserror::Error;
 
-/// Errors raised by every [`ferrum_os`] service.
+/// Centralized error type ensures consistent error reporting across all native backends.
 #[derive(Debug, Error)]
 pub enum OsError {
-    /// The native backend (notify-rust, rfd, arboard) returned an error
-    /// we couldn't translate.
+    /// Wraps opaque native errors so the caller receives a unified format.
     #[error("native backend: {0}")]
     Backend(String),
 
-    /// The caller supplied a malformed or out-of-range payload (e.g. an
-    /// RGBA image with the wrong byte length, a notification with no
-    /// title, or a `timeout_ms` that can't be represented).
+    /// Validates data bounds at the bridge layer to prevent native crashes.
     #[error("invalid payload: {0}")]
     InvalidPayload(String),
 
-    /// Operation requested but no backend is available (e.g. clipboard
-    /// read on a headless CI runner without `xclip`/`wl-copy`).
+    /// Handles headless or missing dependencies gracefully to avoid panics.
     #[error("no backend available: {0}")]
     NoBackend(String),
 
-    /// The caller passed an empty or otherwise rejected identifier
-    /// (e.g. empty dialog title when one is required by the OS).
+    /// Ensures required OS parameters are present before invoking native APIs.
     #[error("invalid argument: {0}")]
     InvalidArgument(String),
 }

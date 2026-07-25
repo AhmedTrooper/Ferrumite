@@ -4,10 +4,7 @@ use tracing::info;
 
 #[tokio::main]
 async fn main() -> ferrum_api::error::Result<()> {
-    // Initialise tracing once for the whole Main process. Honours the
-    // `RUST_LOG` env var (e.g. `RUST_LOG=ferrum_api=debug,info`) and
-    // falls back to `info` for our crates + `warn` for everything else
-    // (Servo is very chatty at `debug`).
+    // Configuring logging defaults to filter out chatty dependencies while keeping app-level visibility.
     let _ = tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -27,11 +24,9 @@ async fn main() -> ferrum_api::error::Result<()> {
     let app = App::builder()
         .with_window(window)
         .html_path("ui/index.html")
-        // Production-grade path: spawn `ferrum-helper --type=app` and
-        // let it own the winit EventLoop + WindowRenderingContext. Main
-        // becomes a pure daemon.
+        // Offloading UI rendering to a helper process isolates the main daemon from UI crashes.
         .app_process_mode(true)
-        // Register our two-way test command
+        // Exposing a test handler to verify bidirectional IPC data serialization.
         .invoke_handler("process_array", |args| {
             tracing::info!("process_array called with: {:?}", args);
             if let Some(arr) = args.as_array() {

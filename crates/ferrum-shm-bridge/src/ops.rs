@@ -21,8 +21,7 @@ pub fn write_into(shm: &Arc<FerrumShm>, offset: usize, bytes: &[u8]) -> ShmResul
     if end > slice.len() {
         return Err(ShmError::OutOfRange(end, slice.len()));
     }
-    // SAFETY: we just bounds-checked against the live segment size, and
-    // the segment outlives this call (Arc).
+    // Bypassing bounds checks on copy because we verified segment size and lifetime above.
     unsafe {
         let dst = shm.as_mut_slice().as_mut_ptr().add(offset);
         std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
@@ -52,7 +51,7 @@ mod tests {
     use ferrum_shm::{FerrumShm, ShmState};
 
     fn fresh(id: &str, size: usize) -> Arc<FerrumShm> {
-        // Best-effort cleanup so re-runs with the same id succeed.
+        // Unlinking first ensures reliable test execution by removing leftover OS state.
         let _ = FerrumShm::unlink_os_id(id);
         let s = FerrumShm::create(id, size).expect("create");
         s.set_state(ShmState::Idle);

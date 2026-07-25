@@ -1,22 +1,19 @@
-//! Cross-platform signal enum. Mapped to per-OS primitives in
-//! `crate::platform`.
+//! Defines a unified signal enum to abstract OS-specific process termination semantics.
 
 use serde::{Deserialize, Serialize};
 
-/// Portable signal identifier. On Windows `Kill` maps to
-/// `TerminateProcess` and `Term` maps to a console-close event when
-/// available; otherwise to `TerminateProcess` as well.
+/// Normalizes termination signals across platforms to ensure consistent lifecycle management of spawned processes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Signal {
-    /// Graceful — Unix `SIGTERM`, Windows console close.
+    /// Triggers a graceful shutdown to allow processes to flush state and exit cleanly.
     Term,
-    /// Forceful — Unix `SIGKILL`, Windows `TerminateProcess`.
+    /// Forcibly halts the process to handle unresponsive or fatally hung states.
     Kill,
-    /// Unix-only — `SIGINT` (Ctrl-C).
+    /// Emulates a keyboard interrupt to stop interactive tasks safely (Unix only).
     #[cfg_attr(target_os = "windows", serde(skip))]
     Interrupt,
-    /// Unix-only — hangup.
+    /// Notifies daemons of terminal detachment to trigger reloads or safe termination (Unix only).
     #[cfg_attr(target_os = "windows", serde(skip))]
     Hangup,
 }

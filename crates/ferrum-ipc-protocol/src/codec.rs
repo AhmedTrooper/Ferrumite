@@ -1,9 +1,9 @@
-// Inside /crates/ferrum-ipc-protocol/src/codec.rs
+//! Performs direct memory copies to avoid undefined behavior from unaligned IPC payloads.
 
 use crate::messages::MessageHeader;
 use std::slice;
 
-/// Critical error conditions triggered during binary payload extraction transformations.
+/// Represents failures during binary parsing to distinguish between malformed data and logical errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodecError {
     BufferTooSmall,
@@ -12,8 +12,7 @@ pub enum CodecError {
     AlignmentMismatch,
 }
 
-/// Extract a MessageHeader from a raw byte slice by copying into a new instance.
-/// This avoids alignment issues while maintaining high performance.
+/// Copies bytes explicitly to prevent undefined behavior when reading unaligned IPC data.
 pub fn deserialize_header(bytes: &[u8]) -> Result<MessageHeader, CodecError> {
     let header_size = std::mem::size_of::<MessageHeader>();
 
@@ -38,8 +37,7 @@ pub fn deserialize_header(bytes: &[u8]) -> Result<MessageHeader, CodecError> {
     }
 }
 
-/// Cast an immutable MessageHeader reference straight down into a raw byte slice
-/// to stream over OS-level channels without copying data.
+/// Casts directly to a byte slice to eliminate memory allocation overhead on the write path.
 #[inline]
 pub fn serialize_header(header: &MessageHeader) -> &[u8] {
     let ptr = header as *const MessageHeader as *const u8;

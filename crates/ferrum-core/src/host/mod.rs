@@ -8,7 +8,7 @@ use crate::ipc::{FerrumIpcRouter, ProcessIdentity};
 use std::process::{Child, Command};
 use std::sync::Arc;
 
-/// Operational errors encountered during child process spawning and handle bootstrapping.
+/// Defines failures during child process initialization to handle bootstrap and spawning errors.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HostManagerError {
     BinarySpawnFailed,
@@ -31,7 +31,7 @@ impl std::fmt::Display for HostManagerError {
 
 impl std::error::Error for HostManagerError {}
 
-/// The master multi-process lifecycle manager running natively inside the Main process loop.
+/// Manages the multi-process lifecycle and tracks active child workers to prevent orphan processes.
 pub struct FerrumHostManager {
     router: Arc<FerrumIpcRouter>,
     enforcer: Arc<CentralizedCapabilityEnforcer>,
@@ -39,7 +39,7 @@ pub struct FerrumHostManager {
 }
 
 impl FerrumHostManager {
-    /// Instantiates the central multi-process manager.
+    /// Initializes the host manager with the routing and capability enforcement dependencies.
     pub fn new(router: Arc<FerrumIpcRouter>, enforcer: Arc<CentralizedCapabilityEnforcer>) -> Self {
         Self {
             router,
@@ -48,17 +48,17 @@ impl FerrumHostManager {
         }
     }
 
-    /// Spawns an isolated child process node, linking it securely back to the central IPC mesh.
+    /// Spawns an isolated child process and bootstraps its IPC connection back to the main router.
     pub async fn spawn_isolated_node(
         &self,
         helper_binary_path: &str,
         persona: ProcessIdentity,
     ) -> Result<(), HostManagerError> {
-        // 1. Establish the one-shot OS server bootstrap descriptor link
+        // Establish the one-shot OS server bootstrap descriptor link to initialize IPC.
         let (bootstrap_name, server) = FerrumIpcRouter::create_bootstrap_link()
             .map_err(|_| HostManagerError::BootstrapLinkFailed)?;
 
-        // 2. Map the structural ProcessIdentity to its matching CLI execution argument token
+        // Map the ProcessIdentity to its matching CLI execution argument token to configure the child process type.
         let persona_flag = match persona {
             ProcessIdentity::Renderer => "--type=renderer",
             ProcessIdentity::Gpu => "--type=gpu",
@@ -67,15 +67,14 @@ impl FerrumHostManager {
             ProcessIdentity::Main => return Err(HostManagerError::BinarySpawnFailed),
         };
 
-        // 3. Execute the child process fork under our multi-process helper binary target
+        // Execute the child process fork to start the worker node.
         let child = Command::new(helper_binary_path)
             .arg(persona_flag)
             .arg(format!("--bootstrap-channel={}", bootstrap_name))
             .spawn()
             .map_err(|_| HostManagerError::BinarySpawnFailed)?;
 
-        // 4. Block synchronously on the server socket until the child connects and passes its runtime transmission channel
-        // We use spawn_blocking here because ipc-channel's accept() is a blocking OS call.
+        // Block synchronously until the child connects to establish the transmission channel securely.
         println!("[Main Process] Waiting for handshake from {:?}...", persona);
         let handshake = tokio::task::spawn_blocking(move || {
             let (_, handshake) = server.accept().map_err(|e| {
@@ -96,11 +95,11 @@ impl FerrumHostManager {
             HostManagerError::BootstrapLinkFailed
         })??;
 
-        // 5. Extract the unmanaged OS file descriptor channel handle sent by the child
+        // Extract the channel handle sent by the child to communicate with it.
         let child_tx_channel = handshake.sender;
         let reply_sender = handshake.reply_sender;
 
-        // 6. Create the parent receiver for this specific child node
+        // Create the parent receiver to listen for messages from this specific child node.
         let (parent_tx, parent_rx): (
             ipc_channel::ipc::IpcSender<Vec<u8>>,
             ipc_channel::ipc::IpcReceiver<Vec<u8>>,
@@ -112,7 +111,7 @@ impl FerrumHostManager {
             HostManagerError::BootstrapLinkFailed
         })?;
 
-        // 7. Send our parent sender back to the child so it can talk to us
+        // Send our parent sender back to the child to establish a bidirectional connection.
         reply_sender.send(parent_tx).map_err(|e| {
             eprintln!(
                 "[Main Process] Error sending parent sender back to {:?}: {:?}",
@@ -121,10 +120,10 @@ impl FerrumHostManager {
             HostManagerError::BootstrapLinkFailed
         })?;
 
-        // 8. Securely execute the asynchronous router registration task
+        // Register the child's channel with the router to handle cross-process communication.
         self.router.register_node(persona, child_tx_channel).await;
 
-        // 9. Spawn a background listener for this child's messages
+        // Spawn a background listener to asynchronously handle incoming messages from the child.
         let incoming_tx = self.router.get_incoming_tx();
         tokio::task::spawn_blocking(move || {
             while let Ok(packet) = parent_rx.recv() {
@@ -135,20 +134,20 @@ impl FerrumHostManager {
             println!("[Main Process] Listener for {:?} terminated.", persona);
         });
 
-        // 10. Log the active child handle to allow clean process termination scoping later
+        // Log the active child handle to ensure clean process termination scoping later.
         let mut workers = self.active_workers.lock().unwrap();
         workers.push(child);
 
         Ok(())
     }
 
-    /// Accesses the global cryptographic capability gatekeeper matrix context instance handle.
+    /// Provides access to the capability enforcer for validating process privileges.
     #[inline]
     pub fn enforcer(&self) -> &CentralizedCapabilityEnforcer {
         &self.enforcer
     }
 
-    /// Accesses the centralized cross-process binary layout transport router instance handle.
+    /// Provides access to the IPC router for cross-process communication.
     #[inline]
     pub fn router(&self) -> &FerrumIpcRouter {
         &self.router
@@ -156,8 +155,7 @@ impl FerrumHostManager {
 }
 
 impl Drop for FerrumHostManager {
-    /// Automatic clean tracking teardown: guarantees that if the Main process shuts down or crashes,
-    /// every single isolated worker process node is immediately killed to prevent orphan leaks.
+    /// Cleans up active child workers on destruction to ensure no orphan processes leak.
     fn drop(&mut self) {
         if let Ok(mut workers) = self.active_workers.lock() {
             for mut child in workers.drain(..) {

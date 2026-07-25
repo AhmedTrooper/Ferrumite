@@ -117,11 +117,7 @@ impl FsWatcherRegistry {
                         kind,
                     };
                     let router = Arc::clone(&router);
-                    // emit_event is async; drive it on the existing
-                    // tokio runtime. notify's callback already runs
-                    // off-thread, so `Handle::try_current()` succeeds
-                    // because `bootstrap()` is built on
-                    // `#[tokio::main]`.
+                    // Spawning on the current tokio runtime to bridge notify's sync thread into our async event bus.
                     if let Ok(handle) = tokio::runtime::Handle::try_current() {
                         handle.spawn(async move {
                             let _ = router
@@ -175,16 +171,13 @@ fn classify_event_kind(kind: &notify::EventKind) -> FsChangeKind {
         Modify(ModifyKind::Name(RenameMode::To)) => FsChangeKind::Created,
         Modify(ModifyKind::Name(RenameMode::From)) => FsChangeKind::Removed,
         Modify(_) => FsChangeKind::Modified,
-        // Access / Other / Any collapse into the catch-all bucket so
-        // JS can still react to a write touching a file even if the
-        // platform doesn't surface a precise kind.
+        // Collapsing ambiguous events into a catch-all allows JS to react even on platforms with imprecise filesystem notifications.
         _ => FsChangeKind::Any,
     }
 }
 
 fn display_path(path: &Path, _root: &Path) -> String {
-    // Surface absolute path. JS can do its own `path.relative(root)`
-    // if it cares.
+    // Emitting absolute paths defers relative path resolution to the JS side for flexibility.
     path.to_string_lossy().into_owned()
 }
 
@@ -203,9 +196,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
 
-        // Router is needed by `watch` (it spawns emit_event). For a
-        // unit test we don't care about the emit succeeding — only
-        // that the watcher installs and removes cleanly.
+        // Providing a dummy router here isolates the test to verifying watch registration/unregistration logic.
         let router = Arc::new(FerrumIpcRouter::new());
         let reg = fresh_registry();
 
@@ -216,8 +207,7 @@ mod tests {
         reg.unwatch(&id).expect("unwatch by id");
         assert_eq!(reg.len(), 0);
 
-        // Second unwatch is an error (id is gone) — by design so JS
-        // can detect double-unwatch bugs.
+        // Returning an error on duplicate unwatch helps the JS side detect leaked handles or double-free bugs.
         assert!(reg.unwatch(&id).is_err());
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -237,11 +227,7 @@ mod tests {
 
     #[test]
     fn watch_emits_event_on_modify() {
-        // End-to-end smoke test: write to a watched file and assert
-        // we observe at least one ferrum-fs-change emitted through
-        // the router. This relies on the inotify/FSEvents backend
-        // firing inside a reasonable timeout. Skipped on platforms
-        // where notify isn't usable in CI.
+        // Skipping this E2E test conditionally avoids spurious failures in CI environments with unreliable fs-notify implementations.
         if std::env::var_os("FERRUMITE_SKIP_FS_WATCHER_E2E").is_some() {
             eprintln!("FERRUMITE_SKIP_FS_WATCHER_E2E set; skipping");
             return;
@@ -260,9 +246,7 @@ mod tests {
         // Generate a modify by appending.
         std::fs::write(&target, b"hi again").unwrap();
 
-        // Give the watcher a moment. We don't have a subscriber on
-        // the App side; we just confirm the watcher didn't panic
-        // and that `len` still reflects 1 (watcher kept alive).
+        // Yielding momentarily allows the background watcher thread to process the filesystem event without panicking.
         std::thread::sleep(Duration::from_millis(300));
         assert_eq!(reg.len(), 1);
         reg.unwatch(&id).unwrap();

@@ -66,7 +66,7 @@ fn print_usage() {
 }
 
 fn resolve_ferrum_api_dependency() -> String {
-    // 1. Check FERRUMITE_PATH env var
+    // Check FERRUMITE_PATH env var first to allow overriding the local api path
     if let Ok(env_path) = env::var("FERRUMITE_PATH") {
         let p = Path::new(&env_path);
         if p.join("crates/ferrum-api").exists() {
@@ -76,7 +76,7 @@ fn resolve_ferrum_api_dependency() -> String {
         }
     }
 
-    // 2. Walk up directory tree looking for `crates/ferrum-api`
+    // Search parent directories to find the monorepo workspace root for ferrum-api
     if let Ok(mut current_dir) = env::current_dir() {
         loop {
             let candidate = current_dir.join("crates/ferrum-api");
@@ -93,7 +93,7 @@ fn resolve_ferrum_api_dependency() -> String {
         }
     }
 
-    // 3. Fallback to crates.io version
+    // Fallback to crates.io published version if no local monorepo source is found
     "version = \"0.1.0\"".to_string()
 }
 
@@ -106,14 +106,14 @@ fn scaffold_project(name: &str) -> Result<(), Box<dyn std::error::Error>> {
 
     println!("🚀 Initializing new Ferrumite project: {}", name);
 
-    // Create directories
+    // Create the src and ui directories for the new project layout
     fs::create_dir_all(path.join("src"))?;
     fs::create_dir_all(path.join("ui"))?;
 
-    // Determine path of ferrum-api dynamically for local monorepo builds or fallback to version
+    // Resolve the ferrum-api dependency path to support both monorepo development and standalone usage
     let api_dep = resolve_ferrum_api_dependency();
 
-    // Cargo.toml template
+    // Define the initial Cargo.toml configuration for the new project
     let cargo_toml = format!(
         r#"[package]
 name = "{name}"
@@ -128,7 +128,7 @@ serde_json = "1.0"
 "#
     );
 
-    // README.md template
+    // Generate a default README to guide the user on project structure
     let readme_md = format!(
         r#"# {name}
 
@@ -155,7 +155,7 @@ Use `ferrumite dev` to start development.
 "#
     );
 
-    // ferrum.config.json template
+    // Setup the default ferrum config with strict security defaults
     let config_json = format!(
         r#"{{
   "app": {{
@@ -202,7 +202,7 @@ Use `ferrumite dev` to start development.
 "#
     );
 
-    // src/main.rs template
+    // Generate the main entry point code for the Rust application
     let main_rs = format!(
         r#"use ferrum_api::app::App;
 use ferrum_api::window::WindowBuilder;
@@ -244,7 +244,7 @@ async fn main() -> ferrum_api::error::Result<()> {{
 "#
     );
 
-    // ui/index.html template (Premium high-end glassmorphic template)
+    // Provide a default frontend template using a modern UI design
     let index_html = r#"<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -541,19 +541,19 @@ async fn main() -> ferrum_api::error::Result<()> {{
 </html>
 "#;
 
-    // ui/style.css template
+    // Create a basic style configuration with smooth transitions
     let style_css = r#"/* Preloaded baseline layouts & CSS transitions */
 :root {
     --transition-smooth: all 0.3s cubic-bezier(0.4, 0, 0.2, 1);
 }
 "#;
 
-    // .gitignore template
+    // Ignore standard build artifacts and lockfiles in version control
     let gitignore = r#"/target
 /Cargo.lock
 "#;
 
-    // Write all files
+    // Persist all scaffolded templates to the filesystem
     fs::write(path.join("Cargo.toml"), cargo_toml)?;
     fs::write(path.join("ferrum.config.json"), config_json)?;
     fs::write(path.join("src/main.rs"), main_rs)?;
@@ -662,7 +662,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
 
     println!("📦 Starting Ferrumite bundle process...");
 
-    // Read app details from ferrum.config.json or Cargo.toml
+    // Extract application metadata needed for packaging the bundle
     let mut app_name = "FerrumiteApp".to_string();
     let mut app_version = "0.1.0".to_string();
 
@@ -689,7 +689,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
     println!("   App Name: {}", app_name);
     println!("   App Version: {}", app_version);
 
-    // 1. Build binary in release mode
+    // Compile the main application binary optimized for distribution
     println!("⚙️ Building release binary...");
     let mut cmd = Command::new("cargo");
     cmd.arg("build").arg("--release");
@@ -699,12 +699,12 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
         exit(status.code().unwrap_or(1));
     }
 
-    // Try building ferrum-helper if it's available in the workspace
+    // Also compile the helper binary if this project utilizes a multiprocess architecture
     let mut helper_cmd = Command::new("cargo");
     helper_cmd.arg("build").arg("--release").arg("-p").arg("ferrum-helper");
     let _ = helper_cmd.spawn().and_then(|mut c| c.wait());
 
-    // 2. Prepare staging directory structure target/release/bundle/<app_name>
+    // Create a staging directory to assemble all files before final packaging
     let bundle_dir = Path::new("target/release/bundle");
     let stage_dir = bundle_dir.join(&app_name);
     if stage_dir.exists() {
@@ -712,7 +712,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
     }
     fs::create_dir_all(stage_dir.join("bin"))?;
 
-    // Copy app binary
+    // Move the compiled application binary into the staging bin folder
     let exe_name = if cfg!(windows) {
         format!("{}.exe", app_name)
     } else {
@@ -726,7 +726,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
         eprintln!("Warning: Compiled binary '{}' not found at {:?}", exe_name, built_exe);
     }
 
-    // Copy helper binary if built
+    // Move the compiled helper binary into the staging bin folder if it exists
     let helper_name = if cfg!(windows) { "ferrum-helper.exe" } else { "ferrum-helper" };
     let built_helper = Path::new("target/release").join(helper_name);
     if built_helper.exists() {
@@ -734,19 +734,19 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
         println!("   Copied helper: bin/{}", helper_name);
     }
 
-    // Copy UI assets
+    // Include the frontend web assets in the staging directory
     if Path::new("ui").exists() {
         copy_dir_all("ui", stage_dir.join("ui"))?;
         println!("   Copied UI assets to stage/ui");
     }
 
-    // Copy ferrum.config.json
+    // Bundle the core configuration file required at runtime
     if Path::new("ferrum.config.json").exists() {
         fs::copy("ferrum.config.json", stage_dir.join("ferrum.config.json"))?;
         println!("   Copied ferrum.config.json");
     }
 
-    // Determine target platform
+    // Automatically select the appropriate packaging format based on the current OS if not specified
     let target = target_opt.unwrap_or(if cfg!(target_os = "macos") {
         "macos-dmg"
     } else if cfg!(target_os = "windows") {
@@ -757,7 +757,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
 
     println!("🎯 Target package format: {}", target);
 
-    // 3. Create distribution archives
+    // Generate a platform-agnostic tarball containing all application files
     let tarball_name = format!("{}-{}-{}.tar.gz", app_name, app_version, env::consts::OS);
     let tarball_path = bundle_dir.join(&tarball_name);
 
@@ -775,7 +775,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
         }
     }
 
-    // Target-specific bundles
+    // Generate OS-specific distribution packages (AppImage, DMG, NSIS)
     match target {
         "linux-appimage" | "linux" => {
             let desktop_content = format!(

@@ -1,18 +1,4 @@
-//! Ferrumite's native OS bridge layer.
-//!
-//! Public surface:
-//!
-//! - [`NotificationService`] — cross-platform desktop notifications with
-//!   action callbacks (notify-rust).
-//! - [`DialogService`] — native open/save/folder/message dialogs (rfd).
-//! - [`ClipboardService`] — system clipboard text + RGBA image access
-//!   (arboard).
-//! - [`OsServices`] — aggregate container created by `FerrumEngineCore`.
-//!
-//! Every limit and default is configurable through [`OsServiceConfig`].
-//! Nothing is silently hardcoded into individual operations; callers may
-//! construct an explicit config or opt into environment fallbacks via
-//! [`OsServices::from_env`].
+//! Abstracts native OS capabilities behind a unified interface to keep the core engine platform-agnostic.
 
 pub mod clipboard;
 pub mod config;

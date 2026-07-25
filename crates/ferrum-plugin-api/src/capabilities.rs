@@ -1,6 +1,6 @@
 // Inside /crates/ferrum-plugin-api/src/capabilities.rs
 
-/// Explicit permission bits defining systemic isolation boundaries.
+// defining these as bitflags so we can easily combine them into a single u64 mask
 pub struct Capabilities;
 impl Capabilities {
     pub const FILE_SYSTEM_READ: u64 = 1 << 0;
@@ -9,7 +9,7 @@ impl Capabilities {
     pub const SYSTEM_CLIPBOARD: u64 = 1 << 3;
 }
 
-/// A compact, high-performance bitmask validation flag structure checked by the Main process enforcer.
+// wraps the raw u64 mask to keep bitwise operations out of the rest of the codebase
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapabilityMask(pub u64);
 

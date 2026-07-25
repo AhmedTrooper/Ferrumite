@@ -2,19 +2,17 @@ extern crate proc_macro;
 
 use proc_macro::TokenStream;
 
-// Make these internal to the macro crate so Rust doesn't complain
+// Keeping modules internal avoids polluting the public macro namespace with implementation details.
 mod command;
 mod plugin;
 
-/// Registers an asynchronous framework command inside a plugin,
-/// automatically generating zero-copy serialization and Wasm ABI wrappers.
+/// Exposing this attribute enables boilerplate-free command serialization and ABI wrapping across the framework.
 #[proc_macro_attribute]
 pub fn ferrum_command(attr: TokenStream, item: TokenStream) -> TokenStream {
     command::expand_ferrum_command(attr, item)
 }
 
-/// Marks a struct as a production-ready Ferrumite plugin, injecting
-/// framework lifecycle tracking and manifest layout hooks.
+/// Injecting lifecycle tracking at compile time ensures plugins integrate safely with the main engine runloop.
 #[proc_macro_attribute]
 pub fn ferrum_plugin(attr: TokenStream, item: TokenStream) -> TokenStream {
     plugin::expand_ferrum_plugin(attr, item)

@@ -1,13 +1,13 @@
 // Inside /crates/ferrum-plugin-api/src/ipc.rs
 
-/// Universal payload box containing raw transactional binary packets passed across process boundaries.
+// groups a command string with a binary payload so we can send structured requests to plugins
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginIpcMessage {
     pub command: String,
     pub payload: Vec<u8>,
 }
 
-/// The standardized, immutable runtime result returned across the zero-copy host ABI pipelines.
+// provides a standard success/error format for plugins to reply to main process requests
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PluginIpcResponse {
     Success(Vec<u8>),

@@ -1,16 +1,4 @@
-/// ferrum-api/src/asset_server.rs
-///
-/// Embedded axum 0.8.9 static asset HTTP server.
-///
-/// A single axum server is spawned on 127.0.0.1:0 (OS-assigned ephemeral port)
-/// at framework boot time. It serves the configured `serve_dir` as a static
-/// file tree over HTTP. All WebView windows — boot-time and dynamically
-/// created — load their HTML via `http://127.0.0.1:PORT/<html_path>` instead
-/// of the old `file://` scheme.
-///
-/// P-25 addition: an axum `map_response` middleware injects the configured
-/// `Content-Security-Policy` header into every response so Servo sees the
-/// policy header on every asset it fetches from the embedded server.
+/// Embedded HTTP server for serving static UI assets with CSP injection and token authentication.
 use axum::{
     body::Body,
     extract::Request,
@@ -25,19 +13,19 @@ use tokio::net::TcpListener;
 use tower_http::services::ServeDir;
 use url::Url;
 
-/// Global asset server port. Set once at boot, readable from anywhere.
+/// Global storage for the OS-assigned ephemeral port to allow dynamic URL resolution across the app.
 static FERRUM_ASSET_PORT: OnceLock<u16> = OnceLock::new();
 
-/// Global bearer token for asset server authentication (P-27).
+/// Global storage for the asset server authentication token to secure local asset requests.
 static FERRUM_ASSET_TOKEN: OnceLock<String> = OnceLock::new();
 
-/// Global dev_server URL. Set if developer configured `build.dev_server`.
+/// Global storage for the development server URL to support hot-reloading proxy modes.
 static FERRUM_DEV_SERVER: OnceLock<Option<String>> = OnceLock::new();
 
-/// P-25: Active CSP header value. Empty string means "no CSP injection".
+/// Global storage for the Content-Security-Policy header to be injected into asset responses.
 static FERRUM_CSP_HEADER: OnceLock<String> = OnceLock::new();
 
-/// Returns the currently configured CSP value, or `None` if not set / empty.
+/// Retrieves the configured CSP header to determine if CSP injection is active.
 pub fn get_csp() -> Option<&'static str> {
     FERRUM_CSP_HEADER
         .get()
@@ -45,7 +33,7 @@ pub fn get_csp() -> Option<&'static str> {
         .filter(|s| !s.is_empty())
 }
 
-/// Returns the authentication token for the asset server, or `None` if not set.
+/// Retrieves the active authentication token for making authenticated asset server requests.
 pub fn token() -> Option<&'static str> {
     FERRUM_ASSET_TOKEN.get().map(|s| s.as_str())
 }
@@ -66,8 +54,7 @@ pub fn get_internal_asset_base_url() -> String {
     }
 }
 
-/// Returns the HTTP base URL for the embedded asset server.
-/// e.g. "https://ferrum.app"
+/// Resolves the base URL for the embedded server, prioritizing the dev server if active.
 pub fn get_asset_base_url() -> String {
     let app_name = std::env::var("FERRUM_APP_NAME")
         .unwrap_or_else(|_| "app".to_string());
@@ -78,22 +65,12 @@ pub fn get_asset_base_url() -> String {
     }
 }
 
-/// Returns the bound TCP port of the asset server once it has started,
-/// or `None` if the server hasn't bound yet. Used by `App::run` to
-/// avoid the previous `std::thread::sleep(50ms)` race-condition smell.
+/// Exposes the server's bound TCP port to eliminate race conditions during app startup.
 pub fn port() -> Option<u16> {
     FERRUM_ASSET_PORT.get().copied()
 }
 
-/// Resolves a window's `html_path` config entry to a full HTTP URL.
-///
-/// Priority:
-/// 1. `build.dev_server` set → `{dev_server}/{html_path}`
-/// 2. Asset server running   → `http://127.0.0.1:{PORT}/t/{TOKEN}/{html_path}`
-///
-/// The `html_path` may be relative like "index.html", "settings.html",
-/// "app/index.html", etc. Any leading "ui/" prefix is stripped because
-/// the server already serves from the `serve_dir` root.
+/// Resolves logical HTML paths to full HTTP URLs to route WebView navigation accurately.
 pub fn resolve_window_url(html_path: &str) -> Url {
     let base = get_asset_base_url();
 
@@ -113,9 +90,7 @@ pub fn resolve_window_url(html_path: &str) -> Url {
     })
 }
 
-/// P-27 Middleware: Validates asset token via path prefix (`/t/<token>/...`),
-/// query param (`?ferrum_token=<token>`), or `Authorization: Bearer <token>`.
-/// Rejects unauthenticated requests and requests targeting dotfiles with 404.
+/// Middleware that verifies authentication tokens and rejects dotfiles to secure the local asset server.
 async fn auth_and_sanitize_middleware(
     mut req: Request,
     next: Next,
@@ -214,16 +189,7 @@ async fn auth_and_sanitize_middleware(
     next.run(req).await
 }
 
-/// Starts the embedded axum static file server on 127.0.0.1:0.
-///
-/// The OS assigns a free ephemeral port automatically (guaranteed available,
-/// no retry loops, no port conflicts). The bound port is stored in the global
-/// `FERRUM_ASSET_PORT` and the tokio task runs indefinitely in the background.
-///
-/// # Arguments
-/// * `serve_dir`  — the directory path to serve (from `config.build.serve_dir`)
-/// * `dev_server` — optional dev server URL (from `config.build.dev_server`)
-/// * `csp`        — P-25 `Content-Security-Policy` header value. Empty = off.
+/// Spawns the static asset server on an ephemeral port to serve local UI files to WebViews.
 pub async fn start_asset_server(
     serve_dir: &str,
     dev_server: Option<String>,
@@ -315,8 +281,7 @@ pub async fn start_asset_server(
     });
 }
 
-/// Searches upward from CWD (up to 5 levels) for the serve_dir.
-/// Falls back to the path as-is if not found.
+/// Resolves the static asset directory by searching upwards to handle varying execution contexts.
 fn resolve_serve_dir(serve_dir: &str) -> PathBuf {
     let mut search = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
     for _ in 0..5 {

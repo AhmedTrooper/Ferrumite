@@ -1,13 +1,4 @@
-//! PAC (Proxy Auto-Configuration) evaluator.
-//!
-//! PAC scripts are JavaScript snippets that expose `FindProxyForURL(url, host)`.
-//! We run them in an embedded [`boa_engine`] context — this gives us a
-//! deterministic, dependency-free PAC runner that works in both the main
-//! daemon and the app helper process.
-//!
-//! The most common PAC helpers (`dnsDomainIs`, `isPlainHostName`, `shExpMatch`)
-//! are registered as native bindings so scripts don't have to depend on a
-//! browser environment.
+// Implements an isolated JavaScript context to evaluate PAC scripts without relying on an external browser engine.
 
 use std::sync::Arc;
 
@@ -50,21 +41,18 @@ fn arg_str(args: &[JsValue], idx: usize, ctx: &mut Context) -> JsResult<JsString
         .to_string(ctx)
 }
 
-/// A compiled PAC script, ready to evaluate against any URL.
+// Wraps the Boa context in a mutex because JS evaluation mutates internal engine state.
 #[derive(Clone)]
 pub struct PacScript {
     source: Arc<String>,
-    /// A long-lived boa context, lazily created on first evaluation.
     ctx: Arc<Mutex<Option<Context>>>,
 }
 
 impl PacScript {
-    /// Compile a PAC script. Compilation is cheap — it only parses and
-    /// installs the helper globals; the JS function bodies run on demand.
+    // Builds the JS context eagerly so we can catch and report syntax errors before the first request.
     pub fn compile(source: impl Into<String>) -> ProxyResult<Self> {
         let source: String = source.into();
         let ctx = Arc::new(Mutex::new(None));
-        // Warm up eagerly so syntax errors surface immediately.
         {
             let mut guard = ctx.lock();
             *guard = Some(Self::build_context(&source)?);
@@ -75,9 +63,7 @@ impl PacScript {
         })
     }
 
-    /// Evaluate the PAC script for `url` and return the directive string
-    /// expected by browsers (`"PROXY host:port"`, `"SOCKS5 ..."`,
-    /// `"DIRECT"`, or a semicolon-separated chain).
+    // Invokes the script's FindProxyForURL function to determine the routing directive for a specific request.
     pub fn evaluate(&self, url: &Url) -> ProxyResult<String> {
         let mut guard = self.ctx.lock();
         let ctx = match guard.as_mut() {
@@ -155,7 +141,6 @@ fn glob_recurse(p: &[u8], pi: usize, s: &[u8], si: usize) -> bool {
     while pi < p.len() {
         match p[pi] {
             b'*' => {
-                // Try matching the rest of `p` against every suffix of `s`.
                 while pi + 1 < p.len() && p[pi + 1] == b'*' {
                     pi += 1;
                 }

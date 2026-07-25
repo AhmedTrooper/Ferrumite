@@ -1,10 +1,6 @@
 use regex::Regex;
 
-/// P-07: Real glob matcher using regex under the hood.
-/// Supports two wildcard tokens:
-/// - `*`  — matches any sequence of characters that does **not** contain `/`
-/// - `**` — matches any sequence of characters including `/`
-/// The match must cover the entire `text`. Case-sensitive.
+/// Translating glob patterns to regex enables unified string matching logic without writing a custom parser.
 pub fn glob_match(pattern: &str, text: &str) -> bool {
     let mut re = String::new();
     re.push('^');
@@ -12,7 +8,7 @@ pub fn glob_match(pattern: &str, text: &str) -> bool {
     while let Some(c) = chars.next() {
         if c == '*' {
             if chars.peek() == Some(&'*') {
-                chars.next(); // Consume second '*'
+                chars.next(); // Advancing the iterator handles the double asterisk case for recursive matching.
                 re.push_str(".*");
             } else {
                 re.push_str("[^/]*");

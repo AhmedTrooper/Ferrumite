@@ -3,7 +3,7 @@
 use shared_memory::{Shmem, ShmemConf, ShmemError};
 use std::sync::atomic::{AtomicU8, Ordering};
 
-/// Status flags tracking write ownership inside the raw atomic ring buffer lanes.
+// tracks which process currently has permission to read or write the memory buffer
 #[repr(u8)]
 pub enum ShmState {
     Idle = 0,
@@ -11,7 +11,7 @@ pub enum ShmState {
     ReadyToRead = 2,
 }
 
-/// Identifies the purpose of a shared memory segment
+// tags what kind of data goes through this segment to ensure processes handle it correctly
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ShmSegmentType {
     /// Main → Renderer: Configuration updates, window state
@@ -26,7 +26,7 @@ pub enum ShmSegmentType {
     CompositeResult,
 }
 
-/// A named shared memory segment with atomic header for synchronization
+// bundles the raw shared memory with its type tag to create a typed IPC channel
 pub struct ShmChannel {
     pub segment_type: ShmSegmentType,
     pub segment: FerrumShm,
@@ -54,7 +54,7 @@ impl ShmChannel {
     }
 }
 
-/// A highly optimized, zero-copy Shared Memory ring buffer allocation block.
+// wraps OS shared memory to let us send data between processes without copying it
 pub struct FerrumShm {
     shmem: Shmem,
     size: usize,
@@ -64,7 +64,7 @@ unsafe impl Send for FerrumShm {}
 unsafe impl Sync for FerrumShm {}
 
 impl FerrumShm {
-    /// Forces a brand-new shared memory segment allocation backed by an OS file descriptor token.
+    // allocates a new shared memory block in the OS for the other process to attach to
     pub fn create(os_handle_id: &str, size: usize) -> Result<Self, ShmemError> {
         // We add 1 explicit byte to the head of the allocation buffer to act as our atomic memory fence synchronization lock
         let total_size = size + 1;
@@ -77,7 +77,7 @@ impl FerrumShm {
         Ok(Self { shmem, size })
     }
 
-    /// Attaches an existing shared memory descriptor segment previously spawned by an independent parent process.
+    // connects to a shared memory block that the main process already created
     pub fn attach(os_handle_id: &str) -> Result<Self, ShmemError> {
         let shmem = ShmemConf::new().os_id(os_handle_id).open()?;
 
@@ -116,19 +116,19 @@ impl FerrumShm {
         }
     }
 
-    /// Accesses the underlying unique operating system identification link string context.
+    // returns the string identifier so we can share it with other processes
     #[inline]
     pub fn get_os_id(&self) -> &str {
         self.shmem.get_os_id()
     }
 
-    /// High-performance pointer lookups returning raw access boundaries directly to the memory slice mapping.
+    // returns a read-only slice of the data, skipping the first byte which we reserve for atomic state
     #[inline]
     pub fn as_slice(&self) -> &[u8] {
         unsafe { &self.shmem.as_slice()[1..] }
     }
 
-    /// Safe mutable slicing hooks designed for the isolated consumer process execution boundaries.
+    // provides mutable access to the payload, skipping the 1-byte atomic lock header
     #[inline]
     pub unsafe fn as_mut_slice(&self) -> &mut [u8] {
         // Edition 2024 Compliance: Internal unsafe steps inside an unsafe fn must have explicit blocks
@@ -138,14 +138,14 @@ impl FerrumShm {
         }
     }
 
-    /// Atomically changes the access ownership boundary marker tag context flags.
+    // writes to the first byte to signal memory availability to the other process
     #[inline]
     pub fn set_state(&self, state: ShmState) {
         let atomic_lock = unsafe { &*(self.shmem.as_ptr() as *const AtomicU8) };
         atomic_lock.store(state as u8, Ordering::Release);
     }
 
-    /// Queries the current synchronization boundary state flag inside the atomic memory header lane.
+    // reads the first byte to check if the other process has finished writing data
     #[inline]
     pub fn get_state(&self) -> u8 {
         let atomic_lock = unsafe { &*(self.shmem.as_ptr() as *const AtomicU8) };

@@ -1,9 +1,4 @@
-// Ferrum-net: built-in proxy layer for Ferrumite.
-//
-// The proxy layer is intentionally flexible — it supports a hierarchy of
-// sources (call-based, scoped, global, system, WPAD, PAC) that can be
-// overridden at any level. This module is the entry point and re-exports
-// the public types that the rest of the framework consumes.
+// Re-export public proxy types to support hierarchical overrides across the framework.
 
 pub mod client;
 pub mod config;
@@ -23,6 +18,4 @@ pub use registry::ProxyRegistry;
 pub use resolver::{parse_pac_directive, ProxyDecision, ProxyResolver, StaticResolver};
 pub use source::{ProxySource, ProxySourceKind};
 
-// We deliberately do not implement `Default` for `ProxyRegistry` because
-// it needs to live inside an `Arc` for the cached client map to work.
-// Callers should use `ProxyRegistry::new()` instead.
+// Default is omitted to force explicit initialization since ProxyRegistry requires an Arc for the cached client map.

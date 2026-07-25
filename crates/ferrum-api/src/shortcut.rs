@@ -1,3 +1,5 @@
+//! Normalizes user-defined key combinations to prevent unhandled variations in modifier inputs.
+
 use std::collections::HashMap;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 

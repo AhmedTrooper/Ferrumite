@@ -4,7 +4,7 @@ const vm = require('vm');
 
 const shimCode = fs.readFileSync(path.join(__dirname, 'shim.js'), 'utf8');
 
-// Mock browser environment for shim evaluation
+// Set up a mock browser environment to safely evaluate the shim.js code in an isolated V8 context
 const context = { 
     window: { 
         addEventListener: () => {},
@@ -28,7 +28,7 @@ try {
 
 const shimFerrum = context.window.ferrum;
 
-// Generate manifest from shim
+// Parse the loaded shim structure to build a map of all available modules and their functions
 const manifest = {};
 for (const [mod, methods] of Object.entries(shimFerrum)) {
     if (typeof methods === 'object' && methods !== null) {
@@ -37,7 +37,7 @@ for (const [mod, methods] of Object.entries(shimFerrum)) {
             if (typeof val === 'function' && !func.startsWith('_')) {
                 manifest[mod].push(func);
             } else if (typeof val === 'object' && val !== null && !func.startsWith('_')) {
-                // handle nested objects like os.notification
+                // Traverse nested object properties to capture grouped sub-functions like os.notification.*
                 for (const [subFunc, subVal] of Object.entries(val)) {
                     if (typeof subVal === 'function' && !subFunc.startsWith('_')) {
                         manifest[mod].push(func + '.' + subFunc);
@@ -60,7 +60,7 @@ manifest['core'] = rootMethods;
 console.log("Shim Manifest:", JSON.stringify(manifest, null, 2));
 fs.writeFileSync(path.join(__dirname, 'manifest.json'), JSON.stringify(manifest, null, 2));
 
-// Now load the api package and compare
+// Load the built TypeScript API library to compare its exported shape against the shim manifest
 const api = require('./dist/index.js');
 let hasError = false;
 
@@ -96,7 +96,7 @@ for (const [mod, methods] of Object.entries(manifest)) {
     }
 }
 
-// Check if api exports modules that shim does not have
+// Verify that the TypeScript API doesn't expose any extra modules not implemented by the underlying shim
 for (const mod of Object.keys(api)) {
     if (!manifest[mod]) {
         console.error(`\nModule ${mod} is present in api but missing in shim!`);

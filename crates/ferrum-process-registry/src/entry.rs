@@ -1,4 +1,4 @@
-//! Per-entry state owned by the registry.
+//! Isolates individual process state to prevent the global registry from becoming a monolithic bottleneck.
 
 use std::collections::VecDeque;
 

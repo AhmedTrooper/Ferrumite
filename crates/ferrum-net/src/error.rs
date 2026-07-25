@@ -1,4 +1,4 @@
-//! Error types for the proxy layer.
+//! Consolidates proxy-related failures into a unified error enum to simplify higher-level error handling.
 
 use std::io;
 

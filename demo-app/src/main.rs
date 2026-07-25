@@ -4,11 +4,7 @@ use ferrum_api::app::App;
 use ferrum_api::window::WindowBuilder;
 use ferrum_core::command;
 
-/// Typed command handler exercised by `window.ferrum.invoke('greet', { name })`
-/// and `window.ferrum.invoke('greet_optional', {})`. The
-/// `#[ferrum_core::command]` macro generates the
-/// `fn(args: serde_json::Value) -> Result<Value, Value>` wrapper used
-/// by `App::builder().invoke_handler` (P-07).
+/// Macros generate strongly-typed wrappers to ensure IPC payloads are strictly validated before hitting application logic.
 #[command]
 fn greet(name: String) -> Result<String, String> {
     Ok(format!(
@@ -16,7 +12,7 @@ fn greet(name: String) -> Result<String, String> {
     ))
 }
 
-/// Demonstrates `Option<T>` arg support: missing or null becomes `None`.
+/// Optional arguments map missing IPC fields to None, averting panics from malformed frontend calls.
 #[command]
 fn greet_optional(name: Option<String>) -> Result<String, String> {
     Ok(match name {

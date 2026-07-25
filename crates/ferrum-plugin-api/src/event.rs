@@ -1,7 +1,6 @@
 // Inside /crates/ferrum-plugin-api/src/event.rs
 
-/// Structural collection of high-frequency system hooks mapped across process boundaries.
-/// Edits or additions to this type will never break compilation due to the #[non_exhaustive] flag wrapper.
+// using non_exhaustive here so we can add new system events later without breaking plugin compilation
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AppEvent {

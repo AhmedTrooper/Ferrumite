@@ -1,10 +1,10 @@
-// Inside /crates/ferrum-sandbox/src/lib.rs
+// Dispatches sandbox initialization to OS-specific implementations to ensure platform-native isolation.
 
 pub mod linux;
 pub mod macos;
 pub mod windows;
 
-/// Universal error variants returned during process quarantine boundary enforcement.
+/// Enumerates failure modes to provide granular diagnostics when sandbox initialization fails.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxError {
     UnimplementedPlatform,

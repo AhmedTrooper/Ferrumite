@@ -1,48 +1,8 @@
-// Windows sandbox backend (P-15).
-//
-// The Windows sandbox model is layered: the kernel provides Job Objects
-// for process grouping and resource limits, plus Mandatory Integrity
-// Control (MIC) tokens for "drop to Low/Medium/High integrity"
-// isolation. We compose both layers per profile:
-//
-//   * `JOBOBJECT_BASIC_UI_RESTRICTIONS` — restrict what the job's
-//     processes can interact with on the desktop (no `USER_OBJECT`,
-//     no reading the clipboard from outside the job, no `WritePaint`,
-//     etc.). Plugin profiles get the strictest set; the renderer's
-//     job needs a few handles outside the job (the parent window,
-//     shared accelerators) so it gets a relaxed set.
-//
-//   * `JOBOBJECT_EXTENDED_LIMIT_INFORMATION` — memory cap
-//     (`ProcessMemoryLimit`) and CPU rate control. The renderer
-//     gets a soft cap (so a runaway tab can't OOM the box); the
-//     plugin worker gets the tightest cap.
-//
-//   * `SetTokenInformation(TokenIntegrityLevel)` — drop the current
-//     process token to `SecurityAnonymous`/`SecurityLow` integrity.
-//     A Low integrity token can read user files but cannot write
-//     anywhere except `%USERPROFILE%\AppData\LocalLow` and similar
-//     low-integrity-only locations. Combined with the Job Object's
-//     UI restrictions this gives us a defence-in-depth boundary.
-//
-// The integrity-level drop is permanent for the lifetime of the
-// process — exactly what we want for the helper child. The Job
-// Object, once assigned, can never be unassigned — also fine.
-//
-// On non-Windows targets the public functions compile to a no-op so
-// `cargo check --workspace --all-targets` stays green on Linux/macOS
-// dev boxes. Runtime verification requires a Windows host (CI does
-// not have one yet; cross-compile via `--target x86_64-pc-windows-msvc`
-// is the recommended next step).
+// Composes Windows Job Objects and Mandatory Integrity Control (MIC) to provide layered, profile-based process isolation.
 
 use crate::{SandboxError, SandboxProfile};
 
-/// Master function to apply the Windows sandbox to the current process
-/// based on the given profile. Must be called as early as possible in
-/// the helper child's startup (before any thread is spawned) so the
-/// integrity-level drop and Job Object assignment cover every thread.
-///
-/// `unsafe` because every Windows API involved is `unsafe` (raw
-/// handles, unchecked pointers).
+/// Bootstraps the Windows sandbox prior to thread creation to guarantee process-wide integrity and Job Object limits.
 pub unsafe fn enforce_windows_sandbox(profile: SandboxProfile) -> Result<(), SandboxError> {
     #[cfg(target_os = "windows")]
     {
@@ -57,9 +17,7 @@ pub unsafe fn enforce_windows_sandbox(profile: SandboxProfile) -> Result<(), San
     }
 }
 
-/// Per-profile knobs that the apply function translates into Job
-/// Object flags + integrity levels. Centralised here so unit tests
-/// can assert the matrix without touching the Windows API directly.
+/// Decouples sandbox configuration from Windows APIs to facilitate unit testing of the profile enforcement matrix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WindowsSandboxConfig {
     /// UIRestrictions mask applied via `JOBOBJECT_BASIC_UI_RESTRICTIONS`.
@@ -139,11 +97,7 @@ impl WindowsSandboxConfig {
     }
 }
 
-/// Lookup the [`WindowsSandboxConfig`] for a given profile. Public so
-/// callers (e.g. `ferrum-api`'s parent-spawn path) can install the
-/// matching Job Object on the child handle before launching the
-/// helper — that's the canonical "container from the outside" pattern
-/// and survives the integrity-drop being impossible to revert.
+/// Exposes profile configuration allowing the parent process to establish Job Object constraints before launching the child.
 pub fn windows_sandbox_config_for(profile: SandboxProfile) -> WindowsSandboxConfig {
     match profile {
         SandboxProfile::Renderer => WindowsSandboxConfig::for_renderer(),

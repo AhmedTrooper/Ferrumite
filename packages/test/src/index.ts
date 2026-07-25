@@ -33,9 +33,7 @@ export class FerrumTestDriver {
         });
     }
 
-    /**
-     * Evaluate JavaScript in the Ferrumite window context headlessly.
-     */
+    // sends javascript strings over websocket to run inside the app's webview
     public async eval(script: string): Promise<any> {
         if (this.closed) throw new Error("TestDriver is closed");
         return new Promise((resolve, reject) => {
@@ -45,9 +43,7 @@ export class FerrumTestDriver {
         });
     }
 
-    /**
-     * Helper to simulate a click on a DOM element by selector.
-     */
+    // simulates user interaction by running a click script on the matched element
     public async click(selector: string): Promise<void> {
         await this.eval(`
             (function() {
@@ -58,16 +54,12 @@ export class FerrumTestDriver {
         `);
     }
 
-    /**
-     * Reads the innerHTML of the DOM.
-     */
+    // grabs the entire DOM content so we can assert on UI state
     public async readDOM(): Promise<string> {
         return await this.eval(`return document.body.innerHTML;`);
     }
 
-    /**
-     * Close the application and clean up the test server.
-     */
+    // terminates the app and tears down the test server to prevent resource leaks
     public async close(): Promise<void> {
         this.closed = true;
         if (this.process) {
@@ -82,9 +74,7 @@ export class FerrumTestDriver {
     }
 }
 
-/**
- * Launch the Ferrumite application in headless test mode.
- */
+// starts the app with a mocked local server so we can control its webview context
 export async function launch(options: TestAppOptions = {}): Promise<FerrumTestDriver> {
     const cwd = options.cwd || process.cwd();
     

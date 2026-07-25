@@ -1,8 +1,4 @@
-//! Listener trait implementations receive lifecycle and stream events.
-//!
-//! The trait is intentionally small and uses `&self` receivers with
-//! `Arc<dyn ProcessListener>` storage so multiple subscribers (the JS
-//! bridge, a UI dashboard, a logger) can coexist.
+//! Uses immutable trait receivers to allow multiple concurrent subscribers to process stream events safely.
 
 use async_trait::async_trait;
 

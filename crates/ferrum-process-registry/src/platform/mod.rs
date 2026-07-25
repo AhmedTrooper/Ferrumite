@@ -1,6 +1,4 @@
-//! Per-OS process control: signal delivery and descendant discovery.
-//!
-//! Each backend is selected at compile time via `cfg(target_os = ...)`.
+//! Abstracts OS-specific process control to enable uniform cross-platform signal delivery and descendant discovery.
 
 #[cfg(target_os = "linux")]
 mod linux;

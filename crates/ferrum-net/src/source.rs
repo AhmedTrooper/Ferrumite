@@ -1,8 +1,4 @@
-//! Proxy source kinds.
-//!
-//! A `ProxySource` is *how* a proxy decision came to be — manual config,
-//! system settings, WPAD, PAC, etc. The kind is informational; the actual
-//! decision logic lives in [`ProxyResolver`](crate::resolver::ProxyResolver).
+//! Defines proxy configuration origins to supply the resolver with necessary context for decision making.
 
 use serde::{Deserialize, Serialize};
 

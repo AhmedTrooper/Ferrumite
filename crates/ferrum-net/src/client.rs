@@ -1,14 +1,4 @@
-//! HTTP client wrapper that honours [`ProxyDecision`]s from the resolver.
-//!
-//! This is the single chokepoint through which the rest of the framework
-//! (asset server, webview, plugins) makes outbound HTTP requests.
-//!
-//! reqwest 0.13 only allows configuring a proxy at client-build time, so we
-//! cache one `Client` per distinct proxy URL plus a shared direct client.
-//! All clients are built up-front and reused for the lifetime of the wrapper.
-//!
-//! The PAC source is also compiled lazily on first use, and the resulting
-//! [`PacResolver`] is cached on the client.
+//! Wraps reqwest to inject dynamic PAC script evaluation into the request lifecycle.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -20,35 +10,29 @@ use reqwest::{Client, ClientBuilder, IntoUrl, Method, Proxy, RequestBuilder};
 use crate::error::{ProxyError, ProxyResult};
 use crate::resolver::{ProxyDecision, ProxyResolver, StaticResolver};
 
-/// Internal shared state of a [`ProxyClient`].
+/// Holds cached clients to avoid rebuilding TCP connection pools per request.
 struct ClientState {
-    /// Resolver used to look up proxy decisions. Either the bare static
-    /// resolver (when no PAC is installed) or a wrapper produced by
-    /// compiling the PAC source on each call (we don't cache the runtime
-    /// because boa_engine's `Context` is `!Send`).
+    /// Lazily resolves proxy settings since PAC boa_engine contexts cannot be shared across threads.
     resolver: RwLock<Arc<dyn ProxyResolver>>,
     direct: Client,
-    /// One cached client per proxy URL string.
+    /// Maps proxy strings to underlying clients to bypass reqwest's lack of per-request proxy support.
     proxied: RwLock<HashMap<String, Client>>,
-    /// Caller identity (window label, app id, ...) used for scope resolution.
+    /// Identifies the caller to correctly scope PAC proxy rule evaluations.
     caller: Option<String>,
-    /// Source of the PAC script, if any. Compilation happens inline per
-    /// request — see [`Self::resolve`].
+    /// Stores PAC source to compile per-request rather than globally.
     pac_source: RwLock<Option<String>>,
-    /// Static resolver held separately so we can re-wrap it after PAC
-    /// (re)compilation.
+    /// Retains the static configuration to allow fallback if the PAC script fails or changes.
     static_resolver: Arc<StaticResolver>,
 }
 
-/// The shared HTTP client. Cheap to clone (wraps an `Arc`).
+/// Exposes thread-safe HTTP interactions while abstracting proxy routing complexities.
 #[derive(Clone)]
 pub struct ProxyClient {
     inner: Arc<ClientState>,
 }
 
 impl ProxyClient {
-    /// Build a client that uses `static_resolver` to decide where to route
-    /// requests, optionally consulting `pac_source` first.
+    /// Initializes the HTTP wrapper with base configurations before proxy resolution begins.
     pub fn new(
         static_resolver: Arc<StaticResolver>,
         pac_source: Option<String>,
@@ -71,13 +55,12 @@ impl ProxyClient {
         })
     }
 
-    /// Cheap handle to the underlying reqwest client (no proxy honoured).
-    /// Use this only when you genuinely want a direct connection.
+    /// Provides an escape hatch to bypass all proxy logic for internal framework calls.
     pub fn raw(&self) -> &Client {
         &self.inner.direct
     }
 
-    /// Build a `RequestBuilder` for `method` and `url`, applying the resolved proxy.
+    /// Applies proxy decision dynamically to construct properly routed HTTP requests.
     pub fn request<U: IntoUrl>(&self, method: Method, url: U) -> ProxyResult<RequestBuilder> {
         let url = url
             .into_url()
@@ -87,14 +70,12 @@ impl ProxyClient {
         Ok(client.request(method, url))
     }
 
-    /// Convenience: build a GET request.
+    /// Shorthand to simplify GET request creation.
     pub fn get<U: IntoUrl>(&self, url: U) -> ProxyResult<RequestBuilder> {
         self.request(Method::GET, url)
     }
 
-    /// Resolve the proxy decision for `url`, honouring PAC (compiled
-    /// inline on each call — boa_engine's `Context` is `!Send` so we
-    /// can't cache it inside the client).
+    /// Inlines PAC script compilation on every call to sidestep boa_engine's thread un-safety.
     fn resolve(&self, url: &url::Url) -> ProxyResult<ProxyDecision> {
         // Try explicit configs first.
         let direct = self
@@ -116,7 +97,7 @@ impl ProxyClient {
         Ok(direct)
     }
 
-    /// Return the cached client for `decision`, lazily building a new one if needed.
+    /// Retrieves or provisions a connection pool specifically for the targeted proxy route.
     fn client_for(&self, decision: ProxyDecision) -> Client {
         match decision {
             ProxyDecision::Direct => self.inner.direct.clone(),
@@ -146,13 +127,12 @@ impl ProxyClient {
         }
     }
 
-    /// Access the underlying resolver (useful for diagnostics).
+    /// Exposes proxy rules for diagnostics and debugging.
     pub fn resolver(&self) -> Arc<dyn ProxyResolver> {
         self.inner.resolver.read().clone()
     }
 
-    /// Override the caller identity (window label). Returns a new handle;
-    /// the underlying cached state is shared.
+    /// Clones the client state for a specific window scope without duplicating connection pools.
     pub fn with_caller(&self, caller: Option<String>) -> Self {
         Self {
             inner: Arc::new(ClientState {

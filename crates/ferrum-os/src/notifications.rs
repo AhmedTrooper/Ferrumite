@@ -1,13 +1,4 @@
-//! Desktop notifications with optional action callbacks.
-//!
-//! Backed by the [`notify_rust`] crate. The cross-platform API doesn't
-//! expose per-action identifiers, so callers pass `Vec<NotificationAction>`
-//! (each with its own stable `id`) and we map the platform-specific
-//! action *label* back to the caller-supplied *id* via a per-notification
-//! `BTreeMap`.
-//!
-//! Events flow from the worker thread into a bounded `mpsc` channel
-//! that the host's IPC forwarder drains.
+//! Binds our internal action IDs to OS-level labels because notify-rust only understands string labels.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -22,14 +13,14 @@ use uuid::Uuid;
 use crate::config::OsServiceConfig;
 use crate::error::{OsError, OsResult};
 
-/// What the user did with a notification.
+/// Tracks why a notification was closed so we can trigger the right UI callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CloseReason {
-    /// User explicitly dismissed (clicked the X / closed via the OS).
+    /// Differentiates active user dismissals from passive timeouts for analytics.
     Dismissed,
-    /// Backend timed out the notification (timeout_ms elapsed).
+    /// Indicates the OS cleaned this up automatically after the timeout window.
     TimedOut,
-    /// Backend closed it for any other reason.
+    /// Catches edge cases where the OS force-closes notifications during shutdown.
     ClosedByUser,
 }
 
@@ -43,8 +34,7 @@ impl CloseReason {
     }
 }
 
-/// Callback emitted after a notification is dispatched, closed, or has
-/// one of its actions invoked.
+/// Wraps notification states into a unified enum so the IPC channel can process them in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotificationEvent {
     ActionInvoked { id: Uuid, action_id: String },
@@ -60,17 +50,14 @@ impl NotificationEvent {
     }
 }
 
-/// A clickable button on the notification. `id` is the stable identifier
-/// the caller wants back in [`NotificationEvent::ActionInvoked`];
-/// `label` is what the user actually sees (the platform only knows
-/// about labels).
+/// Couples the internal ID with the visible label to bridge the gap between our API and the OS.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationAction {
     pub id: String,
     pub label: String,
 }
 
-/// Caller-supplied notification description.
+/// Bundles all notification parameters so we don't have a 7-argument function signature.
 #[derive(Debug, Clone)]
 pub struct NotificationSpec {
     pub title: String,
@@ -78,33 +65,25 @@ pub struct NotificationSpec {
     pub icon: Option<PathBuf>,
     pub timeout_ms: Option<u32>,
     pub actions: Vec<NotificationAction>,
-    /// Overrides `notify-rust`'s application name (used for grouping
-    /// notifications on Linux/macOS).
+    /// Groups notifications by app so they don't spam the user's notification center.
     pub app_identifier: Option<String>,
-    /// Linux-only override for the summary line (defaults to `title`).
+    /// Supports Linux desktop environments that separate the summary from the main title.
     pub summary: Option<String>,
 }
 
-/// Strongly-typed handle returned by `NotificationService::send`.
-///
-/// The OS-level raw handle is owned by the worker thread (notify-rust's
-/// `wait_for_response` consumes it). To cancel a notification use
-/// [`NotificationService::cancel`] which sets a per-notification flag
-/// the worker checks; the worker will then stop waiting and emit a
-/// `Closed` event.
+/// Uses a weak reference to the service so cancelling doesn't prevent the service from shutting down.
 pub struct NotificationHandle {
     id: Uuid,
     service: Weak<NotificationService>,
 }
 
 impl NotificationHandle {
-    /// Stable identifier the caller will see in [`NotificationEvent`].
+    /// Exposes the UUID so callers can match this handle to incoming IPC events.
     pub fn id(&self) -> Uuid {
         self.id
     }
 
-    /// Cancel the notification. Idempotent; harmless to call after the
-    /// notification has already closed.
+    /// Delegates cancellation to the service so we don't need locks on the handle itself.
     pub fn cancel(&self) {
         if let Some(svc) = self.service.upgrade() {
             svc.cancel(self.id);
@@ -114,13 +93,11 @@ impl NotificationHandle {
 
 impl Drop for NotificationHandle {
     fn drop(&mut self) {
-        // We don't remove the entry here — the worker removes it
-        // itself when its wait completes. Removing early would race
-        // with the worker.
+        // Leaves cleanup to the worker thread to prevent race conditions during drop.
     }
 }
 
-/// Per-notification bookkeeping: label → action id, plus a cancel flag.
+/// Stores the cancel flag alongside the action map to avoid multiple map lookups per notification.
 struct ActionListeners {
     #[allow(dead_code)]
     label_to_id: BTreeMap<String, String>,
@@ -137,26 +114,22 @@ impl ActionListeners {
     }
 }
 
-/// Native-notification facade. Owns the per-notification action map
-/// and a bounded broadcast channel that the host's IPC forwarder drains.
+/// Centralizes notification state to prevent memory leaks from dangling worker threads.
 pub struct NotificationService {
     config: Arc<OsServiceConfig>,
-    /// Per-notification action listener bookkeeping.
+    /// Maps IDs to state using DashMap so worker threads can update concurrently without blocking.
     entries: dashmap::DashMap<Uuid, ActionListeners>,
-    /// Sender for events that the host's IPC forwarder drains.
+    /// Buffers events so worker threads don't block if the frontend is slow to respond.
     event_tx: SyncSender<NotificationEvent>,
-    /// Receiver handed to the forwarder at construction time.
+    /// Wrapped in a Mutex so we can move it to the IPC thread exactly once.
     event_rx: parking_lot::Mutex<Option<Receiver<NotificationEvent>>>,
-    /// Set when the service is being dropped; workers check it on the
-    /// way out.
+    /// Signals worker threads to exit immediately during application shutdown.
     shutdown: Arc<AtomicBool>,
 }
 
 impl NotificationService {
     pub(crate) fn new(config: Arc<OsServiceConfig>) -> Arc<Self> {
-        // Bounded channel: 256 in-flight events. If the host is slow
-        // we drop the oldest — caller's UI thread never blocks on a
-        // full queue.
+        // Caps the channel at 256 to prevent memory exhaustion if the IPC bridge stalls.
         let (event_tx, event_rx) = std::sync::mpsc::sync_channel::<NotificationEvent>(256);
         Arc::new(Self {
             config,
@@ -167,28 +140,24 @@ impl NotificationService {
         })
     }
 
-    /// Number of currently-tracked notifications. Exposed for tests
-    /// and diagnostics.
+    /// Exposes the internal map size so tests can verify we aren't leaking notification state.
     pub fn tracked_count(&self) -> usize {
         self.entries.len()
     }
 
-    /// Hand the event receiver to the host's forwarder. Returns `None`
-    /// if a forwarder was already registered.
+    /// Consumes the receiver so multiple systems don't accidentally try to drain the same channel.
     pub fn take_event_receiver(&self) -> Option<Receiver<NotificationEvent>> {
         self.event_rx.lock().take()
     }
 
-    /// Cancel a previously-sent notification by id. Idempotent.
+    /// Sets a shared atomic flag because we can't safely interrupt the OS-level wait block.
     pub fn cancel(&self, id: Uuid) {
         if let Some(entry) = self.entries.get(&id) {
             entry.value().cancelled.store(true, Ordering::SeqCst);
         }
     }
 
-    /// Send a notification. The returned handle owns one entry in the
-    /// service's action-map; dropping it (or calling `cancel`) removes
-    /// the entry.
+    /// Registers the notification state before calling the OS to prevent race conditions with fast clicks.
     pub fn send(self: &Arc<Self>, spec: NotificationSpec) -> OsResult<NotificationHandle> {
         if spec.title.is_empty() {
             return Err(OsError::InvalidArgument("notification title is empty".into()));
@@ -214,9 +183,7 @@ impl NotificationService {
             n.icon(&icon.to_string_lossy());
         }
         for a in &actions {
-            // notify-rust takes (identifier, label). We use the label
-            // as the identifier because that's what the user actually
-            // sees; the action-id translation happens in the worker.
+            // Duplicates the label as the identifier because notify-rust's API requires both.
             n.action(&a.label, &a.label);
         }
 
@@ -266,9 +233,7 @@ fn spawn_action_worker(
             if shutdown.load(Ordering::SeqCst) {
                 return;
             }
-            // wait_for_response consumes raw and blocks until the user
-            // closes the notification or invokes an action. We use the
-            // single response to drive both event types.
+            // Blocks on the OS response to keep the thread alive until the notification resolves.
             let result = raw.wait_for_response(move |resp: &NotificationResponse| {
                 if shutdown_for_closure.load(Ordering::SeqCst)
                     || cancelled_for_closure.load(Ordering::SeqCst)
@@ -285,25 +250,21 @@ fn spawn_action_worker(
                         }
                     }
                     NotificationResponse::Default => {
-                        // Body click. Surface as a synthetic
-                        // "default" action id so JS can hook it.
+                        // Translates a generic body click into a default action so JS can handle it uniformly.
                         let _ = tx_for_closure.send(NotificationEvent::ActionInvoked {
                             id,
                             action_id: "default".into(),
                         });
                     }
                     NotificationResponse::Reply(_) => {
-                        // Inline reply (macOS only). Surface the raw
-                        // text under a synthetic id so JS can read it.
+                        // Maps macOS inline replies to a specific action ID to support quick responses.
                         let _ = tx_for_closure.send(NotificationEvent::ActionInvoked {
                             id,
                             action_id: "reply".into(),
                         });
                     }
                     NotificationResponse::Closed(_) => {
-                        // The close event is dispatched below after
-                        // wait_for_response returns; nothing to do
-                        // here.
+                        // Ignores explicit close events here because the outer block handles all cleanup.
                     }
                 }
             });

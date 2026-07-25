@@ -1,15 +1,11 @@
-//! Window geometry state persistence and restoration logic (P-31).
-//!
-//! Provides data structures for window size, position, and maximized state,
-//! persistence to `$APP_DATA/window-state.json`, and monitor clamping logic
-//! to ensure windows are never restored off-screen or on disconnected displays.
+//! Persists and clamps window geometry to ensure visible restoration across app restarts and monitor changes.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Bounding rectangle for a physical display monitor.
+/// Represents physical monitor bounds for bounds checking and coordinate clamping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MonitorRect {
     pub x: i32,
@@ -19,7 +15,7 @@ pub struct MonitorRect {
 }
 
 impl MonitorRect {
-    /// Returns true if the physical point `(px, py)` falls within this monitor's bounds.
+    /// Checks if a coordinate is within the monitor's bounds to verify visibility.
     pub fn contains_point(&self, px: i32, py: i32) -> bool {
         px >= self.x
             && px < self.x + self.width as i32
@@ -28,7 +24,7 @@ impl MonitorRect {
     }
 }
 
-/// Saved window geometry (position, size, maximized status).
+/// Defines the restorable layout state for a window.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct WindowGeometry {
     pub x: i32,
@@ -38,8 +34,7 @@ pub struct WindowGeometry {
     pub maximized: bool,
 }
 
-/// Compute the standard `$APP_DATA` directory for Ferrumite applications.
-/// Overridden by `FERRUM_APP_DATA` if set.
+/// Resolves the OS-specific application data directory for storing persistent state.
 pub fn app_data_dir() -> PathBuf {
     if let Ok(dir) = std::env::var("FERRUM_APP_DATA") {
         if !dir.is_empty() {
@@ -80,12 +75,12 @@ pub fn app_data_dir() -> PathBuf {
         .join(".ferrumite")
 }
 
-/// Full path to `$APP_DATA/window-state.json`.
+/// Constructs the absolute path to the window state file to standardize persistence location.
 pub fn window_state_file_path() -> PathBuf {
     app_data_dir().join("window-state.json")
 }
 
-/// Load per-label window geometries from disk.
+/// Loads saved window states into memory to allow restoration during window creation.
 pub fn load_window_states(path: &Path) -> HashMap<String, WindowGeometry> {
     if let Ok(bytes) = fs::read(path) {
         if let Ok(states) = serde_json::from_slice::<HashMap<String, WindowGeometry>>(&bytes) {
@@ -95,7 +90,7 @@ pub fn load_window_states(path: &Path) -> HashMap<String, WindowGeometry> {
     HashMap::new()
 }
 
-/// Write per-label window geometries to disk.
+/// Flushes current window geometries to disk for persistence across application runs.
 pub fn save_window_states(
     path: &Path,
     states: &HashMap<String, WindowGeometry>,
@@ -107,14 +102,7 @@ pub fn save_window_states(
     fs::write(path, body)
 }
 
-/// Clamps window geometry to visible monitor bounds.
-///
-/// Rules:
-/// 1. If `monitors` is empty, returns `saved` as-is.
-/// 2. If `saved` position `(x, y)` lies inside a visible monitor, ensures width/height
-///    fit inside that monitor and clamps `(x, y)` so the window title bar is visible.
-/// 3. If `saved` position lies outside all active monitors (e.g. disconnected monitor
-///    or off-screen coordinates), centers the window on `primary` (or the first monitor).
+/// Adjusts restored window geometry against active monitors to prevent windows from opening off-screen.
 pub fn clamp_geometry_to_monitors(
     saved: &WindowGeometry,
     monitors: &[MonitorRect],

@@ -1,15 +1,4 @@
-//! Cross-platform clipboard service.
-//!
-//! Backed by the [`arboard`] crate. `arboard::Clipboard` is `!Send`, so
-//! we construct a fresh instance per operation instead of caching one
-//! inside the shared `ClipboardService`. The service struct itself only
-//! holds an `Arc<OsServiceConfig>` and is `Send + Sync`.
-//!
-//! Image payloads cross the JSON IPC channel as base64 RGBA
-//! (`width`, `height`, `rgba_base64`) to keep the wire format compact
-//! and UTF-8 safe. Validation happens both on the write path
-//! (pre-flight) and on the read path (post-decode) so oversized payloads
-//! are rejected before allocation.
+//! Instantiates the clipboard per operation to bypass thread-safety limitations in the underlying OS APIs.
 
 use std::sync::Arc;
 

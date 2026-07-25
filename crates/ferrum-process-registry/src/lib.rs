@@ -38,9 +38,7 @@ mod spec;
 mod status;
 mod summary;
 
-/// Errors raised by the registry itself. Spawn errors that come from
-/// `tokio::process::Command` are wrapped in `RegistryError::Spawn` and
-/// carry the underlying I/O error string.
+/// wraps standard tokio errors so we can distinguish registry logic failures from OS spawn failures
 #[derive(Debug, Error)]
 pub enum RegistryError {
     #[error("process not found: {0}")]
@@ -55,8 +53,7 @@ pub enum RegistryError {
     Poisoned,
 }
 
-/// Shared handle to the registry. Cloning is cheap — the inner state is
-/// behind an `Arc<Mutex<...>>`.
+/// shared handle wrapped in Arc/Mutex to safely manage process state across multiple tokio tasks
 #[derive(Clone)]
 pub struct ProcessRegistry {
     inner: Arc<RegistryInner>,
@@ -99,15 +96,7 @@ impl ProcessRegistry {
         self.inner.state.lock().listeners.push(listener);
     }
 
-    /// Spawn a tracked process. The returned `ProcessId` is what callers
-    /// use for `kill`, `kill_tree`, `get`, and `list`.
-    ///
-    /// Spawning is intentionally synchronous from the registry's
-    /// perspective: the `tokio::process::Command` is built and `spawn`ed
-    /// before this returns, so a failure produces a `RegistryError::Spawn`
-    /// rather than a deferred callback. Child supervision (wait, signal,
-    /// stdout pump) is detached onto a Tokio task that mutates registry
-    /// state under the parking_lot mutex.
+    /// spawns synchronously but runs supervision in the background so callers don't block on process execution
     pub fn spawn(&self, spec: SpawnSpec) -> Result<(ProcessId, u32), RegistryError> {
         use std::process::Stdio;
         use tokio::process::Command;
@@ -181,10 +170,7 @@ impl ProcessRegistry {
             .collect()
     }
 
-    /// Track a process that was spawned outside the registry. Used for
-    /// the helper binary itself (`ferrum-helper --type=app`) and any
-    /// process the host wants to bring under framework lifecycle
-    /// management after the fact. The pid must be alive at call time.
+    /// attaches our framework tracking to processes that were already spawned externally
     pub fn register_existing(
         &self,
         pid: u32,
@@ -242,11 +228,7 @@ impl ProcessRegistry {
         Ok(())
     }
 
-    /// Kill the entry's process and every descendant, with a configurable
-    /// grace period between TERM and KILL. Walks the per-OS descendant
-    /// tree from scratch each call rather than trusting the in-memory
-    /// child map, so grandchildren and forks the child made after spawn
-    /// are still caught.
+    /// walks the real OS process tree instead of trusting our internal map to catch grandchildren reliably
     pub fn kill_tree(&self, id: ProcessId, grace_ms: u64) -> Result< usize, RegistryError> {
         let pid = {
             let state = self.inner.state.lock();
@@ -298,9 +280,7 @@ impl ProcessRegistry {
         Ok(())
     }
 
-    /// Remove exited entries from the registry. By default exited entries
-    /// are kept (so JS can query final exit code); call this to reclaim
-    /// memory.
+    /// cleans up exited processes from memory since we keep them around by default for exit code polling
     pub fn prune(&self) -> usize {
         let mut state = self.inner.state.lock();
         let before = state.by_id.len();
@@ -459,11 +439,7 @@ impl ProcessRegistry {
         }
     }
 
-    /// Chunked stdout pump. Reads up to 4 KiB at a time, ships the
-    /// raw bytes to every listener via `on_stdout_chunk`, and updates
-    /// `entry.stdout_chunk_offset` monotonically. No line splitting,
-    /// no UTF-8 coercion — the bytes the child wrote are the bytes
-    /// the listener gets.
+    /// streams raw bytes without parsing so listeners get exact unmodified chunk data
     async fn pump_stdout_chunked<R: tokio::io::AsyncRead + Unpin + Send + 'static>(
         &self,
         id: ProcessId,

@@ -1,5 +1,4 @@
-//! Linux backend — `/proc/<pid>/task/*/children` for descendants, `kill(2)`
-//! via `nix` for signaling.
+//! Scrapes /proc instead of relying on process groups to reliably track and signal detached child processes.
 
 use nix::sys::signal::{self, Signal as NixSignal};
 use nix::unistd::Pid;

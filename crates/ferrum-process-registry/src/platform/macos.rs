@@ -1,5 +1,4 @@
-//! macOS backend — `sysctl(CTL_KERN, KERN_PROC, KERN_PROC_ALL)` plus
-//! `kill(2)` via `nix`.
+//! Queries the kernel process table directly because macOS lacks stable process tree APIs.
 
 use nix::sys::signal::{self, Signal as NixSignal};
 use nix::unistd::Pid;
