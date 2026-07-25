@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::{Command, exit};
 
 mod bundle_macos;
+mod bundle_windows;
 mod dev;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -36,7 +37,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let target = parse_target_arg(&args[2..]);
             let macos_opts = bundle_macos::parse_macos_bundle_opts(&args[2..])
                 .map_err(|e| format!("invalid --sign/--notarize options: {e}"))?;
-            bundle_project(target.as_deref(), Some(&macos_opts))?;
+            let win_opts = bundle_windows::parse_windows_bundle_opts(&args[2..])
+                .map_err(|e| format!("invalid Windows bundling options: {e}"))?;
+            bundle_project(target.as_deref(), Some(&macos_opts), Some(&win_opts))?;
         }
         "--help" | "-h" => {
             print_usage();
@@ -69,6 +72,16 @@ fn print_usage() {
     println!("  --keychain-profile <NAME>   notarytool keychain profile name");
     println!("  --entitlements <PATH>       Custom entitlements plist (default: synthesised)");
     println!("  --dry-run                   Print codesign/notarytool commands without running them");
+    println!("\nBundle options (Windows only):");
+    println!("  --cert-pfx <PATH>           Sign MSIX/MSI with a .pfx code-signing certificate");
+    println!("  --cert-pfx-password <PWD>   Password for --cert-pfx");
+    println!("  --cert-pfx-password-empty   Pass an empty password to signtool (test certs)");
+    println!("  --cert-thumbprint <SHA1>    Sign with a cert already in the certificate store");
+    println!("  --cert-store <NAME>         Certificate store name (default: My)");
+    println!("  --timestamp-url <URL>       RFC 3161 timestamp server (recommended)");
+    println!("  --publisher <CN=>           MSIX publisher identity (default: CN=Ferrumite)");
+    println!("  --publisher-display-name <NAME>   MSIX publisher display name (default: app name)");
+    println!("  --dry-run                   Print makeappx/signtool commands without running them");
     println!("\nOptions:");
     println!("  -h, --help                  Show help information");
     println!("  -v, --version               Show version information");
@@ -665,6 +678,7 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result
 fn bundle_project(
     target_opt: Option<&str>,
     macos_opts: Option<&bundle_macos::MacosBundleOptions>,
+    win_opts: Option<&bundle_windows::WindowsBundleOptions>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cargo_toml = Path::new("Cargo.toml");
     if !cargo_toml.exists() {
@@ -677,6 +691,7 @@ fn bundle_project(
     // Extract application metadata needed for packaging the bundle
     let mut app_name = "FerrumiteApp".to_string();
     let mut app_version = "0.1.0".to_string();
+    let mut raw_config: Option<serde_json::Value> = None;
 
     if let Ok(config_str) = fs::read_to_string("ferrum.config.json") {
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(&config_str) {
@@ -686,6 +701,7 @@ fn bundle_project(
             if let Some(ver) = v.get("app").and_then(|a| a.get("version")).and_then(|s| s.as_str()) {
                 app_version = ver.to_string();
             }
+            raw_config = Some(v);
         }
     } else if let Ok(cargo_str) = fs::read_to_string("Cargo.toml") {
         for line in cargo_str.lines() {
@@ -696,6 +712,17 @@ fn bundle_project(
                 }
             }
         }
+    }
+
+    // Merge Windows-bundling options out of `ferrum.config.json` so
+    // projects can commit their publisher identity and cert
+    // thumbprint once instead of repeating them on every CLI
+    // invocation.
+    let mut effective_win_opts: bundle_windows::WindowsBundleOptions = win_opts
+        .cloned()
+        .unwrap_or_default();
+    if let Some(cfg) = raw_config.as_ref() {
+        bundle_windows::merge_from_config(&mut effective_win_opts, cfg);
     }
 
     println!("   App Name: {}", app_name);
@@ -965,6 +992,41 @@ SectionEnd
                 eprintln!("Error: makensis not found in PATH. Cannot create Windows installer.");
                 exit(1);
             }
+        }
+        "windows-msix" => {
+            println!("📦 Building Windows MSIX package...");
+            let publisher_display_name = effective_win_opts
+                .publisher_display_name
+                .clone()
+                .unwrap_or_else(|| app_name.clone());
+            let layout = bundle_windows::build_msix_layout(
+                &stage_dir,
+                &app_name,
+                &app_version,
+                &effective_win_opts,
+                &publisher_display_name,
+            )?;
+            let msix_path =
+                bundle_dir.join(format!("{}-{}.msix", app_name, app_version));
+            bundle_windows::run_makeappx(&layout, &msix_path, effective_win_opts.dry_run)?;
+            println!("✅ Created Windows MSIX: {}", msix_path.display());
+            bundle_windows::run_post_bundle(&[msix_path.clone()], &effective_win_opts)?;
+        }
+        "windows-msi" => {
+            println!("📦 Building Windows MSI package (WiX)...");
+            let exe_name = format!("{}.exe", app_name);
+            let wix_dir = bundle_windows::build_wix_source(
+                &stage_dir,
+                &app_name,
+                &app_version,
+                &exe_name,
+            )?;
+            let wxs = wix_dir.join(format!("{}.wxs", app_name));
+            let _wixobj = bundle_windows::run_candle(&wxs, &wix_dir, effective_win_opts.dry_run)?;
+            let msi_path = bundle_dir.join(format!("{}-{}.msi", app_name, app_version));
+            bundle_windows::run_light(&_wixobj, &msi_path, effective_win_opts.dry_run)?;
+            println!("✅ Created Windows MSI: {}", msi_path.display());
+            bundle_windows::run_post_bundle(&[msi_path.clone()], &effective_win_opts)?;
         }
         _ => {
             println!("   Target bundle format '{}' staged in {}", target, stage_dir.display());

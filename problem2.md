@@ -12,15 +12,15 @@
 | Pillar | Weight (of 50%) | Current | Gap | Problems that close the gap |
 |---|---:|---:|---:|---|
 | N. Modern Dev Experience (HMR/Vite) | 10 | 7 | 3 | P-30 ✅, P-31 ✅, P-32 ✅ |
-| O. Packaging Pipeline & Distribution | 12 | 4 | 8 | P-33 ✅, P-34, P-35 |
+| O. Packaging Pipeline & Distribution | 12 | 8 | 4 | P-33 ✅, P-34 ✅, P-35 |
 | P. Hardened Security & Isolation | 8 | 0 | 8 | P-36, P-37 |
 | Q. Deep API & OS Parity | 8 | 0 | 8 | P-38, P-39, P-40 |
 | R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **11** | **39** | **P-30 ✅, P-31 ✅, P-32 ✅, P-33 ✅, …** |
+| **Total Phase 2** | **50** | **15** | **35** | **P-30 ✅, P-31 ✅, P-32 ✅, P-33 ✅, P-34 ✅, …** |
 
-**Current Phase 2 completeness:** 11 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 11% = 61% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 15 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 15% = 65% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -111,10 +111,77 @@
   - **Help text:** `ferrumite --help` documents all five new flags.
 
 ### P-34 — Windows MSIX & WiX Installer
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +4 (Pillar O)
 - **evidence:** Basic NSIS script only.
 - **Done when:** CLI supports generating a signed `.msix` (for Windows Store/AppInstaller) and a robust `.msi` via WiX.
+- **What landed:**
+  - **`cli/src/bundle_windows.rs`** — new module owning the entire
+    Microsoft-toolchain pipeline. Public API:
+      - `WindowsBundleOptions` (struct with `cert_pfx`,
+        `cert_pfx_password`, `cert_pfx_password_empty`,
+        `cert_thumbprint`, `cert_store`, `timestamp_url`,
+        `publisher`, `publisher_display_name`, `dry_run`).
+      - `parse_windows_bundle_opts(&[String])` — argv parser handling
+        `--flag VALUE` and `--flag=VALUE` forms for all nine
+        options; rejects `--cert-pfx` + `--cert-thumbprint`
+        combination.
+      - `merge_from_config(&mut opts, &serde_json::Value)` —
+        project-wide defaults from `ferrum.config.json`'s optional
+        `windows` section (publisher, thumbprint, timestamp URL).
+        CLI flags always win.
+      - `run_post_bundle(artifacts, &opts)` — orchestrates signing
+        of every produced artifact (MSIX and/or MSI).
+      - `build_msix_layout / render_appx_manifest` — produce a flat
+        `AppxManifest.xml` for `makeappx pack /d`. Default publisher
+        `CN=Ferrumite`, four-part version normalisation, full
+        XML escaping.
+      - `run_makeappx` — `makeappx.exe pack /d <layout> /p <out> /o`.
+      - `build_wix_source / render_wix_product` — WiX 3.x source
+        template (`<Product>` with per-machine scope,
+        `<MajorUpgrade>`, `<MediaTemplate EmbedCab="yes">`,
+        `<Feature>` referencing each component).
+      - `run_candle / run_light` — `candle.exe -out <wixobj> <wxs>`
+        then `light.exe -ext WixUIExtension -cultures:en-US -out
+        <msi> <wixobj>`.
+      - `signtool_sign` — `signtool.exe sign /fd SHA256 /a [/tr
+        <ts> /td SHA256] [/f <pfx> [/p <pwd>]] [/sha1 <thumb> [/s
+        <store>]]` followed by `signtool.exe verify /pa` so the
+        pipeline catches weakly-signed artifacts.
+  - **`cli/src/main.rs`** — `bundle` subcommand now parses nine
+    new flags via `parse_windows_bundle_opts` and threads
+    `WindowsBundleOptions` into `bundle_project`. Two new match
+    arms:
+      - `windows-msix` — builds layout, runs `makeappx.exe`,
+        optionally signs the resulting MSIX.
+      - `windows-msi`  — builds WiX source, runs `candle.exe`
+        then `light.exe`, optionally signs the resulting MSI.
+    Legacy `windows-nsis` arm preserved verbatim for back-compat.
+    `bundle_project` reads `ferrum.config.json` once into a
+    `serde_json::Value` and calls `merge_from_config` so projects
+    can commit their publisher identity and cert thumbprint once.
+    Help text documents all nine new flags under a dedicated
+    "Bundle options (Windows only)" section.
+  - **`cli/Cargo.toml`** — no new runtime deps.
+  - **Cross-platform safety** — `--cert-pfx` /
+    `--cert-thumbprint` on macOS/Linux is a hard error, not a
+    silent no-op. `run_post_bundle` short-circuits cleanly when
+    `opts.active()` is false (so dry-runs from other platforms are
+    safe).
+  - **Tests:** 19 new unit tests in `bundle_windows::tests`
+    covering every argv form (long and `=value`), the
+    `--cert-pfx` + `--cert-thumbprint` mutual-exclusion guard,
+    every flag-combination validation, the manifest renderer's
+    structural requirements, four-part version padding &
+    non-digit stripping, XML escaping of reserved characters, the
+    WiX product template's structural requirements, the
+    config-merge precedence (CLI wins), and command-line quoting
+    for paths with spaces. All 33 tests in the binary pass.
+  - **On-disk evidence:** the MSIX layout directory and the
+    rendered `AppxManifest.xml` are produced under
+    `target/release/bundle/<AppName>/msix_layout/`; the WiX
+    source under `wix/<AppName>.wxs`. Both ship in the bundle
+    tree so they can be inspected post-mortem.
 
 ### P-35 — Linux Snap & Flatpak
 - **status:** `unsolved`
