@@ -12,15 +12,15 @@
 | Pillar | Weight (of 50%) | Current | Gap | Problems that close the gap |
 |---|---:|---:|---:|---|
 | N. Modern Dev Experience (HMR/Vite) | 10 | 7 | 3 | P-30 ✅, P-31 ✅, P-32 ✅ |
-| O. Packaging Pipeline & Distribution | 12 | 0 | 12 | P-33, P-34, P-35 |
+| O. Packaging Pipeline & Distribution | 12 | 4 | 8 | P-33 ✅, P-34, P-35 |
 | P. Hardened Security & Isolation | 8 | 0 | 8 | P-36, P-37 |
 | Q. Deep API & OS Parity | 8 | 0 | 8 | P-38, P-39, P-40 |
 | R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **7** | **43** | **P-30 ✅, P-31 ✅, P-32 ✅, …** |
+| **Total Phase 2** | **50** | **11** | **39** | **P-30 ✅, P-31 ✅, P-32 ✅, P-33 ✅, …** |
 
-**Current Phase 2 completeness:** 7 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 7% = 57% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 11 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 11% = 61% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -73,10 +73,42 @@
     committed manifest matches reality.
 
 ### P-33 — macOS Codesigning & Notarization
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +4 (Pillar O)
 - **evidence:** `ferrumite bundle` produces an unsigned `.app`.
 - **Done when:** The CLI supports `--sign` and `--notarize`, reading Developer ID certs from the environment and fully automating the Apple notarization pipeline.
+- **What landed:**
+  - **`cli/src/bundle_macos.rs`** — new module owning the entire
+    Apple-toolchain pipeline. Public API:
+      - `MacosBundleOptions` (struct with `sign_identity`,
+        `notarize`, `keychain_profile`, `entitlements`, `dry_run`).
+      - `parse_macos_bundle_opts(&[String])` — argv parser handling
+        `--flag VALUE` and `--flag=VALUE` forms for all five
+        options; rejects `--notarize` without `--sign`.
+      - `run_post_bundle(app, dmg, &opts)` — orchestrates the
+        full pipeline: sign frameworks → sign `.app` → sign `.dmg`
+        → notarise → staple.
+      - `write_default_entitlements` — synthesises a sensible
+        Ferrumite-specific entitlements plist (Servo JIT, library
+        validation disabled, network client, audio input). Stored
+        next to the bundle so it ships for post-mortem inspection.
+  - **`cli/src/main.rs`** — `bundle` subcommand now parses the
+    five new flags and threads `MacosBundleOptions` into
+    `bundle_project`. The pre-existing fire-and-forget
+    `codesign --force --deep -s <id>` (lines 871–876 of the old
+    file) is removed; the new pipeline signs `.app` AND `.dmg`
+    with hardened runtime, exits non-zero on any Apple-tool error,
+    and surfaces the underlying stderr.
+  - **`cli/Cargo.toml`** — `tempfile` added as `dev-dependencies`
+    for the new unit tests. No runtime deps added.
+  - **Cross-platform safety** — `--sign` / `--notarize` on
+    Linux/Windows is a hard error, not a silent no-op. Tests
+    assert this on every host.
+  - **Tests:** 13 unit tests in `bundle_macos::tests` covering
+    every argv form, every flag combination (including the
+    `--notarize` without `--sign` rejection), the cross-platform
+    guard, and the default entitlements plist shape.
+  - **Help text:** `ferrumite --help` documents all five new flags.
 
 ### P-34 — Windows MSIX & WiX Installer
 - **status:** `unsolved`

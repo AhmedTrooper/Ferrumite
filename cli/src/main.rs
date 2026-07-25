@@ -3,6 +3,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, exit};
 
+mod bundle_macos;
 mod dev;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -33,7 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         "bundle" => {
             let target = parse_target_arg(&args[2..]);
-            bundle_project(target.as_deref())?;
+            let macos_opts = bundle_macos::parse_macos_bundle_opts(&args[2..])
+                .map_err(|e| format!("invalid --sign/--notarize options: {e}"))?;
+            bundle_project(target.as_deref(), Some(&macos_opts))?;
         }
         "--help" | "-h" => {
             print_usage();
@@ -60,6 +63,12 @@ fn print_usage() {
     println!("  build                       Compile the current project for production");
     println!("  dev                         Run the current project in development mode");
     println!("  bundle [--target <target>]  Package application into distribution installers (.AppImage, .dmg, .nsi, tar.gz)");
+    println!("\nBundle options (macOS only):");
+    println!("  --sign <IDENTITY>           Codesign with the given Developer ID (e.g. \"Developer ID Application: Foo (TEAMID)\")");
+    println!("  --notarize                  Submit the DMG to Apple notarisation (implies --sign)");
+    println!("  --keychain-profile <NAME>   notarytool keychain profile name");
+    println!("  --entitlements <PATH>       Custom entitlements plist (default: synthesised)");
+    println!("  --dry-run                   Print codesign/notarytool commands without running them");
     println!("\nOptions:");
     println!("  -h, --help                  Show help information");
     println!("  -v, --version               Show version information");
@@ -653,7 +662,10 @@ fn copy_dir_all(src: impl AsRef<Path>, dst: impl AsRef<Path>) -> std::io::Result
     Ok(())
 }
 
-fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Error>> {
+fn bundle_project(
+    target_opt: Option<&str>,
+    macos_opts: Option<&bundle_macos::MacosBundleOptions>,
+) -> Result<(), Box<dyn std::error::Error>> {
     let cargo_toml = Path::new("Cargo.toml");
     if !cargo_toml.exists() {
         eprintln!("Error: Cargo.toml not found in the current directory.");
@@ -868,16 +880,13 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
             fs::write(contents_dir.join("Info.plist"), info_plist)?;
             println!("✅ Created macOS .app bundle: {}", app_bundle_dir.display());
 
-            if let Ok(identity) = env::var("CODESIGN_IDENTITY") {
-                println!("🔑 Signing .app bundle with identity '{}'...", identity);
-                let mut cs = Command::new("codesign");
-                cs.arg("--force").arg("--deep").arg("-s").arg(&identity).arg(&app_bundle_dir);
-                let _ = cs.spawn().and_then(|mut c| c.wait());
-            }
+            // DMG path declared up-front so the post-bundle signing
+            // pipeline can re-sign + notarise it. Only used when the
+            // user asked for a DMG.
+            let dmg_path = bundle_dir.join(format!("{}-{}.dmg", app_name, app_version));
 
             if target == "macos-dmg" {
                 println!("📦 Creating macOS DMG...");
-                let dmg_path = bundle_dir.join(format!("{}-{}.dmg", app_name, app_version));
                 let mut hdiutil = Command::new("hdiutil");
                 hdiutil.arg("create")
                        .arg("-volname").arg(&app_name)
@@ -885,7 +894,7 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
                        .arg("-ov")
                        .arg("-format").arg("UDZO")
                        .arg(&dmg_path);
-                
+
                 if let Ok(mut child) = hdiutil.spawn() {
                     if let Ok(status) = child.wait() {
                         if status.success() {
@@ -898,6 +907,21 @@ fn bundle_project(target_opt: Option<&str>) -> Result<(), Box<dyn std::error::Er
                 } else {
                     println!("ℹ️ hdiutil not found in PATH; skipping DMG generation.");
                 }
+            }
+
+            // P-33: codesign + (optional) notarise. Runs after the
+            // DMG exists so the same identity signs both. Hard
+            // errors here abort the bundle — Gatekeeper rejects
+            // unsigned DMGs. `dry_run` alone is safe on every host
+            // (it just prints commands) so we don't gate on `.active()`.
+            if let Some(opts) = macos_opts
+                && opts.active()
+            {
+                bundle_macos::run_post_bundle(
+                    &app_bundle_dir,
+                    Some(dmg_path.as_path()),
+                    opts,
+                )?;
             }
         }
         "windows-nsis" | "windows" => {
