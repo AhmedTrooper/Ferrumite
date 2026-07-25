@@ -148,6 +148,37 @@ export interface NotificationSpec {
 }
 
 // ─────────────────────────────────────────────────────────────────
+// OS info (P-39 Node-parity). Every method returns a typed object
+// whose keys are exactly what the Rust host serialises; the promise
+// resolves to `{ ok: true, ... }` on success.
+// ─────────────────────────────────────────────────────────────────
+
+export interface OsInfoPlatform { ok: true; platform: string }
+export interface OsInfoArch { ok: true; arch: string }
+export interface OsInfoType { ok: true; type: string }
+export interface OsInfoRelease { ok: true; release: string }
+export interface OsInfoHostname { ok: true; hostname: string }
+export interface OsInfoHomedir { ok: true; homedir: string }
+export interface OsInfoTmpdir { ok: true; tmpdir: string }
+export interface OsInfoCpus { ok: true; cpus: number; model: string }
+export interface OsInfoTotalmem { ok: true; total_bytes: number }
+export interface OsInfoFreemem { ok: true; free_bytes: number }
+export interface OsInfoUptime { ok: true; uptime_secs: number }
+
+export interface OsEnvRead {
+  ok: true;
+  name: string;
+  value: string | null;
+}
+
+export interface ClipboardImage {
+  width: number;
+  height: number;
+  /** Raw RGBA bytes. The shim base64-decode step is transparent to TS. */
+  rgba: Uint8Array;
+}
+
+// ─────────────────────────────────────────────────────────────────
 // Concrete exports — preserve the original shim shape so existing
 // JS callers keep working. Each function is strictly typed; passing
 // a malformed option object is a compile-time error.
@@ -213,9 +244,24 @@ export const clipboard = {
   writeText: (val: string) =>
     window.ferrum.os.clipboard.writeText(val) as Promise<void>,
   clearText: () => window.ferrum.os.clipboard.clearText() as Promise<void>,
-  readImage: () => window.ferrum.os.clipboard.readImage() as Promise<unknown>,
-  writeImage: (img: unknown) =>
-    window.ferrum.os.clipboard.writeImage(img) as Promise<void>,
+  readImage: (): Promise<ClipboardImage | null> => {
+    // The shim hands us { width, height, rgba_base64 }; we decode to
+    // a Uint8Array so consumers can paint straight to a canvas.
+    return window.ferrum.os.clipboard.readImage().then((r: any) => {
+      if (!r || !r.ok || !r.image) return null;
+      const img = r.image;
+      const bin = atob(img.rgba_base64 || '');
+      const rgba = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) rgba[i] = bin.charCodeAt(i);
+      return { width: img.width, height: img.height, rgba };
+    });
+  },
+  writeImage: (img: ClipboardImage) =>
+    window.ferrum.os.clipboard.writeImage({
+      width: img.width,
+      height: img.height,
+      rgba: img.rgba,
+    }) as Promise<void>,
 };
 
 export const shell = {
@@ -225,4 +271,32 @@ export const shell = {
     window.ferrum.os.shell.openPath(path) as Promise<void>,
   showInFolder: (path: string) =>
     window.ferrum.os.shell.showInFolder(path) as Promise<void>,
+};
+
+// ─────────────────────────────────────────────────────────────────
+// OS info (P-39). Each method is a Promise of a typed result with
+// no `unknown` escaping. Adheres strictly to Node parity.
+// ─────────────────────────────────────────────────────────────────
+export const info = {
+  platform: () => window.ferrum.os.info.platform() as Promise<OsInfoPlatform>,
+  arch: () => window.ferrum.os.info.arch() as Promise<OsInfoArch>,
+  type: () => window.ferrum.os.info.type() as Promise<OsInfoType>,
+  release: () => window.ferrum.os.info.release() as Promise<OsInfoRelease>,
+  hostname: () => window.ferrum.os.info.hostname() as Promise<OsInfoHostname>,
+  homedir: () => window.ferrum.os.info.homedir() as Promise<OsInfoHomedir>,
+  tmpdir: () => window.ferrum.os.info.tmpdir() as Promise<OsInfoTmpdir>,
+  cpus: () => window.ferrum.os.info.cpus() as Promise<OsInfoCpus>,
+  totalmem: () => window.ferrum.os.info.totalmem() as Promise<OsInfoTotalmem>,
+  freemem: () => window.ferrum.os.info.freemem() as Promise<OsInfoFreemem>,
+  uptime: () => window.ferrum.os.info.uptime() as Promise<OsInfoUptime>,
+};
+
+/**
+ * Read a single env var by name. The `os:env:read` permission scope
+ * must allow the requested name — otherwise the host resolves with
+ * `{ err: 'Permission denied for env var: <name>' }`.
+ */
+export const env = {
+  read: (name: string) =>
+    window.ferrum.os.env.read(name) as Promise<OsEnvRead | { err: string }>,
 };

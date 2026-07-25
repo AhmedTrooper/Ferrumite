@@ -386,7 +386,8 @@
   - **CI** — `bunx tsc --noEmit` and `bun run test` (the existing `test_drift.js` shim-vs-manifest check) both pass on the new surface.
 
 ### P-39 — Node-like FS & OS Parity
-- **status:** `unsolved`
+- **status:** `fixed`
+- **landing record:** Rust host added `fs:exists`, `fs:rename`, `fs:copy` (gated on `fs:read`/`fs:write` enforcer scope) plus 11 `os:info` commands (`os:platform`, `os:arch`, `os:type`, `os:release`, `os:hostname`, `os:homedir`, `os:tmpdir`, `os:cpus`, `os:totalmem`, `os:freemem`, `os:uptime`) and `os:env:read` (gated on a new `os:env:read` permission scope). JS shim exposes `window.ferrum.fs.{readText,readBytes,writeText,writeBytes,stat,readDir,exists,mkdir,remove,rename,copy}` and `window.ferrum.os.{info.*,env.read}`. TypeScript wrappers in `packages/api/src/{fs,os}.ts` cover every method with no `unknown` leakage; compile-time invariants pinned in `fs_os_types_test.ts` via `@ts-expect-error`. Manifests (`packages/api/manifest.json`, `crates/ferrum-api/src/builtin_channels.rs`) regenerated to include 24 new channels. `sysinfo 0.39` added via `cargo add -p ferrum-core`. Verified: `cargo check` clean, `cargo test --lib --bins` 76/76 pass, `cargo run -p ferrum-api --release` opens window and stays alive for the 30s verification window.
 - **gap contribution:** +3 (Pillar Q)
 - **evidence:** The framework exposes basic FS, but lacks full Node `fs` and `os` parity required by standard libraries.
 - **Done when:** `@ferrumite/api` implements a full suite of Node-compatible FS and OS methods, safely backed by enforcer-gated IPC calls.

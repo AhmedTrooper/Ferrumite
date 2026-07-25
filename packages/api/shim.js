@@ -474,6 +474,31 @@
                 openUrl: function(url) { return window.ferrum.shell.openUrl(url); },
                 openPath: function(path) { return window.ferrum.shell.openPath(path); },
                 showInFolder: function(path) { return window.ferrum.shell.showInFolder(path); }
+            },
+            // ── OS info (P-39 Node-parity). Each returns a Promise
+            // resolving to the typed payload, except `env:read` which
+            // requires the `os:env:read` permission. ────────────
+            info: {
+                platform: function() { return window.ferrum.invoke('os:platform', {}); },
+                arch: function() { return window.ferrum.invoke('os:arch', {}); },
+                type: function() { return window.ferrum.invoke('os:type', {}); },
+                release: function() { return window.ferrum.invoke('os:release', {}); },
+                hostname: function() { return window.ferrum.invoke('os:hostname', {}); },
+                homedir: function() { return window.ferrum.invoke('os:homedir', {}); },
+                tmpdir: function() { return window.ferrum.invoke('os:tmpdir', {}); },
+                cpus: function() { return window.ferrum.invoke('os:cpus', {}); },
+                totalmem: function() { return window.ferrum.invoke('os:totalmem', {}); },
+                freemem: function() { return window.ferrum.invoke('os:freemem', {}); },
+                uptime: function() { return window.ferrum.invoke('os:uptime', {}); }
+            },
+            env: {
+                // Read a single env var. `name` is the env var name.
+                // Resolves to { ok: true, name, value: string | null }
+                // on success, or { ok: false, err: '...' } if the
+                // `os:env:read` permission scope does not allow it.
+                read: function(name) {
+                    return window.ferrum.invoke('os:env:read', { name: String(name) });
+                }
             }
         },
         shell: {
@@ -750,6 +775,80 @@
             }
         },
         fs: {
+            // ── Helpers ────────────────────────────────────────────
+            _bytesToBase64: function(bytes) {
+                var bin = '';
+                for (var i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+                return btoa(bin);
+            },
+            _base64ToBytes: function(s) {
+                var bin = atob(s || '');
+                var out = new Uint8Array(bin.length);
+                for (var i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+                return out;
+            },
+            // ── Read / write text + binary ────────────────────────
+            readText: function(path) {
+                return window.ferrum.invoke('fs:read-text', { path: String(path) });
+            },
+            // Returns a Promise<Uint8Array> on success, or Promise<null>
+            // on backend error (mirrors shm:read). The Rust side returns
+            //   { ok: true, bytes: '<base64>' }
+            //   { err: '...' }
+            readBytes: function(path) {
+                return window.ferrum.invoke('fs:read-bytes', { path: String(path) })
+                    .then(function(r) {
+                        if (!r || !r.ok) return null;
+                        return window.ferrum.fs._base64ToBytes(r.bytes);
+                    });
+            },
+            writeText: function(path, content) {
+                return window.ferrum.invoke('fs:write-text', {
+                    path: String(path),
+                    content: String(content == null ? '' : content)
+                });
+            },
+            // `bytes` may be a Uint8Array or a base64 string.
+            writeBytes: function(path, bytes) {
+                var b64 = (bytes instanceof Uint8Array)
+                    ? window.ferrum.fs._bytesToBase64(bytes)
+                    : String(bytes);
+                return window.ferrum.invoke('fs:write-bytes', {
+                    path: String(path),
+                    bytes: b64
+                });
+            },
+            // ── Stat / list / exists ──────────────────────────────
+            stat: function(path) {
+                return window.ferrum.invoke('fs:stat', { path: String(path) });
+            },
+            readDir: function(path) {
+                return window.ferrum.invoke('fs:list-dir', { path: String(path) });
+            },
+            exists: function(path) {
+                return window.ferrum.invoke('fs:exists', { path: String(path) })
+                    .then(function(r) { return !!(r && r.ok && r.exists); });
+            },
+            // ── Mutations ─────────────────────────────────────────
+            mkdir: function(path) {
+                return window.ferrum.invoke('fs:mkdir', { path: String(path) });
+            },
+            remove: function(path) {
+                return window.ferrum.invoke('fs:remove', { path: String(path) });
+            },
+            rename: function(from, to) {
+                return window.ferrum.invoke('fs:rename', {
+                    from: String(from),
+                    to: String(to)
+                });
+            },
+            copy: function(from, to) {
+                return window.ferrum.invoke('fs:copy', {
+                    from: String(from),
+                    to: String(to)
+                });
+            },
+            // ── Watch ─────────────────────────────────────────────
             // Begin watching a filesystem path. Returns a Promise
             // that resolves to { ok: { id: "<uuid>" } } on success or
             // rejects with { err: "<msg>" } on failure (e.g. the path

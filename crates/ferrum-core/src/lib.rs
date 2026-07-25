@@ -132,7 +132,7 @@ impl FerrumEngineCore {
         // notifications, dialogs, and the clipboard. The notification
         // event forwarder relays action invocations / closes as
         // `MessageType::NotificationEvent` packets to the App process.
-        register_os_commands(&router, &os_services);
+        register_os_commands(&router, &os_services, &enforcer);
         install_notification_event_forwarder(&router, &os_services);
         register_shell_commands(&router, &os_services, &enforcer);
 
@@ -242,7 +242,7 @@ impl FerrumEngineCore {
         register_process_commands(&router, &process_registry, &enforcer);
         register_proxy_commands(&router, &proxy_registry);
         register_config_commands(&router, &config_store, &secret_store);
-        register_os_commands(&router, &os_services);
+        register_os_commands(&router, &os_services, &enforcer);
         install_notification_event_forwarder(&router, &os_services);
         register_shell_commands(&router, &os_services, &enforcer);
         register_shm_commands(&router, &shm_registry);
@@ -1710,6 +1710,50 @@ fn register_fs_commands(
             Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
         }
     });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:exists".to_string(), move |args| {
+        let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing path" }))?;
+        if !e.verify_path_permission("fs:read", path) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", path) })); }
+        let expanded = crate::host::enforcer::expand_variables(path);
+        Ok(serde_json::json!({ "ok": true, "exists": std::path::Path::new(&expanded).exists() }))
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:rename".to_string(), move |args| {
+        let from = args.get("from").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing from" }))?;
+        let to = args.get("to").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing to" }))?;
+        if !e.verify_path_permission("fs:write", from) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", from) })); }
+        if !e.verify_path_permission("fs:write", to) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", to) })); }
+        let expanded_from = crate::host::enforcer::expand_variables(from);
+        let expanded_to = crate::host::enforcer::expand_variables(to);
+        if let Some(parent) = std::path::Path::new(&expanded_to).parent() {
+            std::fs::create_dir_all(parent).map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+        }
+        std::fs::rename(&expanded_from, &expanded_to)
+            .map(|_| serde_json::json!({ "ok": true }))
+            .map_err(|e| serde_json::json!({ "err": e.to_string() }))
+    });
+
+    let e = Arc::clone(enforcer);
+    router.register_command("fs:copy".to_string(), move |args| {
+        let from = args.get("from").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing from" }))?;
+        let to = args.get("to").and_then(|v| v.as_str()).ok_or_else(|| serde_json::json!({ "err": "missing to" }))?;
+        if !e.verify_path_permission("fs:read", from) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", from) })); }
+        if !e.verify_path_permission("fs:write", to) { return Err(serde_json::json!({ "err": format!("Permission denied for path: {}", to) })); }
+        let expanded_from = crate::host::enforcer::expand_variables(from);
+        let expanded_to = crate::host::enforcer::expand_variables(to);
+        let source = std::path::Path::new(&expanded_from);
+        if source.is_dir() {
+            return Err(serde_json::json!({ "err": "fs:copy only supports files" }));
+        }
+        if let Some(parent) = std::path::Path::new(&expanded_to).parent() {
+            std::fs::create_dir_all(parent).map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+        }
+        std::fs::copy(source, &expanded_to)
+            .map(|bytes| serde_json::json!({ "ok": true, "bytes": bytes }))
+            .map_err(|e| serde_json::json!({ "err": e.to_string() }))
+    });
 }
 
 fn register_plugin_commands(
@@ -1841,14 +1885,17 @@ impl FerrumEngineCore {
     }
 }
 
-/// Register all `os:notification:*`, `os:dialog:*`, and `os:clipboard:*`
-/// invoke commands on the router. Handlers are synchronous because
-/// every underlying native API is synchronous — we keep them on a
-/// short-lived current-thread Tokio runtime to satisfy the
-/// `register_command` async API.
+/// Register all `os:notification:*`, `os:dialog:*`, `os:clipboard:*`,
+/// `os:platform`, `os:arch`, `os:hostname`, `os:homedir`, `os:tmpdir`,
+/// `os:cpus`, `os:type`, `os:release`, `os:totalmem`, `os:freemem`,
+/// `os:uptime`, and `os:env:read` invoke commands on the router.
+/// Handlers are synchronous because every underlying native API is
+/// synchronous — we keep them on a short-lived current-thread Tokio
+/// runtime to satisfy the `register_command` async API.
 fn register_os_commands(
     router: &Arc<FerrumIpcRouter>,
     os: &Arc<ferrum_os::OsServices>,
+    enforcer: &Arc<crate::host::enforcer::CentralizedCapabilityEnforcer>,
 ) {
     use ferrum_ipc_protocol::messages::{
         ClipboardWriteImageRequest, ClipboardWriteTextRequest,
@@ -2085,7 +2132,125 @@ fn register_os_commands(
     };
 
     let router_for_register = Arc::clone(router);
-    
+
+    // ── OS info & environment. These handlers are intentionally
+    // pure-side-effect: they expose cross-platform introspection
+    // (Node `os` parity) without touching the filesystem, network, or
+    // OS processes. The enforcer gates `os:env:read` because env vars
+    // can leak secrets (tokens, paths, CI keys). ──
+    router_for_register.register_command("os:platform".into(), |_args| {
+        Ok(serde_json::json!({ "ok": true, "platform": std::env::consts::OS }))
+    });
+    router_for_register.register_command("os:arch".into(), |_args| {
+        Ok(serde_json::json!({ "ok": true, "arch": std::env::consts::ARCH }))
+    });
+    router_for_register.register_command("os:type".into(), |_args| {
+        // Node's `os.type()` returns the kernel name. We mirror that
+        // by hand: `std::env::consts::OS` is "linux"/"darwin"/"windows"
+        // which is close enough for cross-platform use, but Node also
+        // returns "Linux"/"Darwin"/"Windows_NT" depending on build.
+        let t = match std::env::consts::OS {
+            "linux" => "Linux",
+            "macos" => "Darwin",
+            "windows" => "Windows_NT",
+            other => other,
+        };
+        Ok(serde_json::json!({ "ok": true, "type": t }))
+    });
+    router_for_register.register_command("os:release".into(), |_args| {
+        // stdlib has no cross-platform release string. Fall back to
+        // `uname -r` on unix, `os` constant on Windows. Even when not
+        // exact, the value is stable per-build and safe to expose.
+        #[cfg(unix)]
+        let release = {
+            use std::process::Command;
+            Command::new("uname")
+                .arg("-r")
+                .output()
+                .ok()
+                .and_then(|out| String::from_utf8(out.stdout).ok())
+                .map(|s| s.trim().to_string())
+                .unwrap_or_else(|| std::env::consts::OS.to_string())
+        };
+        #[cfg(not(unix))]
+        let release = std::env::consts::OS.to_string();
+        Ok(serde_json::json!({ "ok": true, "release": release }))
+    });
+    router_for_register.register_command("os:hostname".into(), |_args| {
+        // Cross-platform: prefer HOSTNAME / COMPUTERNAME env vars
+        // (cheap, no syscall). Fall back to libc::gethostname on unix.
+        let hostname = std::env::var("HOSTNAME")
+            .or_else(|_| std::env::var("COMPUTERNAME"))
+            .unwrap_or_else(|_| {
+                #[cfg(unix)]
+                {
+                    let mut buf = [0u8; 256];
+                    let ret = unsafe { libc::gethostname(buf.as_mut_ptr() as *mut _, buf.len()) };
+                    if ret == 0 {
+                        let len = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+                        String::from_utf8_lossy(&buf[..len]).into_owned()
+                    } else {
+                        "unknown".to_string()
+                    }
+                }
+                #[cfg(not(unix))]
+                {
+                    "unknown".to_string()
+                }
+            });
+        Ok(serde_json::json!({ "ok": true, "hostname": hostname }))
+    });
+    router_for_register.register_command("os:homedir".into(), |_args| {
+        let home = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_default();
+        Ok(serde_json::json!({ "ok": true, "homedir": home }))
+    });
+    router_for_register.register_command("os:tmpdir".into(), |_args| {
+        let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+        Ok(serde_json::json!({ "ok": true, "tmpdir": tmp }))
+    });
+    router_for_register.register_command("os:cpus".into(), |_args| {
+        let n = std::thread::available_parallelism()
+            .map(|n| n.get() as u64)
+            .unwrap_or(1);
+        Ok(serde_json::json!({ "ok": true, "cpus": n, "model": std::env::consts::ARCH }))
+    });
+    router_for_register.register_command("os:totalmem".into(), |_args| {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        Ok(serde_json::json!({ "ok": true, "total_bytes": sys.total_memory() }))
+    });
+    router_for_register.register_command("os:freemem".into(), |_args| {
+        let mut sys = sysinfo::System::new();
+        sys.refresh_memory();
+        Ok(serde_json::json!({ "ok": true, "free_bytes": sys.available_memory() }))
+    });
+    router_for_register.register_command("os:uptime".into(), |_args| {
+        // `sysinfo::System::uptime()` is a static method that reads
+        // `/proc/uptime` (Linux), `sysctl kern.boottime` (macOS), or
+        // `GetTickCount64` (Windows) — it does not require a
+        // `System` instance.
+        let secs = sysinfo::System::uptime();
+        Ok(serde_json::json!({ "ok": true, "uptime_secs": secs }))
+    });
+    let env_enforcer = Arc::clone(enforcer);
+    router_for_register.register_command("os:env:read".into(), move |args| {
+        let name = match args.get("name").and_then(|v| v.as_str()) {
+            Some(s) => s.to_string(),
+            None => return Err(serde_json::json!({ "err": "missing string field 'name'" })),
+        };
+        if !env_enforcer.verify_path_permission("os:env:read", &name) {
+            return Err(serde_json::json!({
+                "err": format!("Permission denied for env var: {}", name)
+            }));
+        }
+        match std::env::var(&name) {
+            Ok(value) => Ok(serde_json::json!({ "ok": true, "name": name, "value": value })),
+            Err(_) => Ok(serde_json::json!({ "ok": true, "name": name, "value": null })),
+        }
+    });
+
         router_for_register.register_command("os:notification:send".into(), send_handler);
         router_for_register.register_command("os:notification:cancel".into(), cancel_handler);
         router_for_register.register_command("os:dialog:open-file".into(), open_file_handler);
