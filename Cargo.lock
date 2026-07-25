@@ -2761,6 +2761,7 @@ dependencies = [
  "ferrum-macro",
  "ferrum-net",
  "ferrum-os",
+ "ferrum-plugin-api",
  "ferrum-process-registry",
  "ferrum-sandbox",
  "ferrum-shm",

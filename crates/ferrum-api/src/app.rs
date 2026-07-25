@@ -1554,13 +1554,39 @@ fn spawn_plugin_broker_and_instances_with_attempts(
             continue;
         }
         let token = uuid::Uuid::new_v4().as_u128() as u64;
-        let mask = ferrum_plugin_api::capabilities::CapabilityMask::permission_ids_to_mask(&inst.permissions);
+        // P-37: build the per-plugin token bitmask from the structured
+        // `permissions` manifest. The mask only proves the plugin
+        // was *granted* a capability class; the allow/deny scopes
+        // (paths, URL+method) live in the manifest file the worker
+        // reads on boot.
+        let identifiers: Vec<String> = inst
+            .permissions
+            .iter()
+            .map(|spec| spec.identifier.clone())
+            .collect();
+        let mask = inst.capability_mask();
         core.enforcer().register_plugin_token(token, mask);
+
+        // P-37: write the per-plugin manifest JSON to a uniquely-named
+        // temp file so the worker can read it at boot. The path is
+        // passed through `PluginSpawnPayload.manifest_path`; the
+        // worker unlinks it on startup so secrets don't linger.
+        let manifest_path = match write_plugin_manifest_to_tempfile(&inst) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!(
+                    "[Main] plugin '{}': failed to write manifest temp file: {e}; spawning with NO permissions (default deny)",
+                    inst.id
+                );
+                None
+            }
+        };
 
         let payload = PluginSpawnPayload {
             plugin_id: inst.id.clone(),
             wasm_path: inst.path.clone(),
-            permissions: inst.permissions.clone(),
+            manifest_path,
+            permissions: identifiers,
             token,
         };
         let payload_bytes = serde_json::to_vec(&payload)
@@ -1612,6 +1638,46 @@ fn spawn_plugin_broker_and_instances_with_attempts(
         broker_pid: Some(broker_pid),
         workers: spawned_workers,
     })
+}
+
+/// P-37: write a plugin instance's structured permissions manifest to
+/// a fresh temp file in the OS temp directory and return its path.
+///
+/// The file is JSON-encoded [`PermissionsConfig`] containing *only*
+/// the rules declared on this plugin instance (no implicit
+/// inheritance from the app-level config). The plugin worker reads
+/// this file at boot to build its in-process capability enforcer,
+/// then unlinks it.
+///
+/// Cross-platform: uses [`std::env::temp_dir`] (resolved by the OS)
+/// and a UUID-based filename so concurrent spawns can't collide.
+fn write_plugin_manifest_to_tempfile(
+    inst: &ferrum_core::host::config::PluginInstanceConfig,
+) -> std::result::Result<String, String> {
+    use ferrum_core::host::config::{PermissionRule, PermissionsConfig};
+    let manifest = PermissionsConfig {
+        rules: inst
+            .permissions
+            .iter()
+            .map(|spec| PermissionRule {
+                identifier: spec.identifier.clone(),
+                allow: spec.allow.clone(),
+                deny: spec.deny.clone(),
+            })
+            .collect(),
+    };
+    let bytes = serde_json::to_vec(&manifest)
+        .map_err(|e| format!("serialise manifest for '{}': {e}", inst.id))?;
+    let dir = std::env::temp_dir();
+    let filename = format!(
+        "ferrumite-plugin-{}-{}.manifest.json",
+        inst.id,
+        uuid::Uuid::new_v4()
+    );
+    let path = dir.join(filename);
+    std::fs::write(&path, bytes)
+        .map_err(|e| format!("write manifest file '{}': {e}", path.display()))?;
+    Ok(path.to_string_lossy().to_string())
 }
 
 #[cfg(test)]

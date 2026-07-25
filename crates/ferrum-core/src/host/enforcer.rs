@@ -454,4 +454,138 @@ mod tests {
         let empty_enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig::default());
         assert!(!empty_enforcer.verify_generic_permission("window:drag"));
     }
+
+    // ─────────────────────────────────────────────────────────────────
+    // P-37 — fine-grained per-plugin permission enforcement.
+    //
+    // These tests exercise the deny-by-default + scoped allow/deny
+    // guarantees that the per-worker enforcer relies on. They are
+    // intentionally written against a `PermissionsConfig` built
+    // from a *plugin manifest only* (no app-level rules) — which is
+    // exactly what `PluginInstanceConfig::manifest_as_permissions_config`
+    // returns in production.
+    // ─────────────────────────────────────────────────────────────────
+
+    fn plugin_manifest(allow: Vec<&str>, deny: Vec<&str>) -> PermissionsConfig {
+        PermissionsConfig {
+            rules: vec![PermissionRule {
+                identifier: "fs:read".to_string(),
+                allow: allow
+                    .into_iter()
+                    .map(|s| PermissionScope::Simple(s.to_string()))
+                    .collect(),
+                deny: deny
+                    .into_iter()
+                    .map(|s| PermissionScope::Simple(s.to_string()))
+                    .collect(),
+            }],
+        }
+    }
+
+    #[test]
+    fn p37_plugin_default_deny_when_manifest_is_empty() {
+        // Empty manifest = no rules at all. Every fs:read must be
+        // denied, regardless of path. This is the secure default.
+        let enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig::default());
+        assert!(!enforcer.verify_path_permission("fs:read", "/etc/passwd"));
+        assert!(!enforcer.verify_path_permission("fs:read", "/tmp/anything"));
+        assert!(!enforcer.verify_path_permission("fs:read", "/"));
+    }
+
+    #[test]
+    fn p37_plugin_allow_scope_grants_access() {
+        let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
+            vec!["/tmp/ferrumite-plugin/**"],
+            vec![],
+        ));
+        assert!(enforcer.verify_path_permission("fs:read", "/tmp/ferrumite-plugin/data.txt"));
+        assert!(enforcer.verify_path_permission("fs:read", "/tmp/ferrumite-plugin/sub/dir/x"));
+    }
+
+    #[test]
+    fn p37_plugin_outside_allow_scope_is_denied() {
+        let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
+            vec!["/tmp/ferrumite-plugin/**"],
+            vec![],
+        ));
+        // Outside the allowed scope — denied, even if the path is
+        // something a user might normally consider safe.
+        assert!(!enforcer.verify_path_permission("fs:read", "/etc/passwd"));
+        assert!(!enforcer.verify_path_permission("fs:read", "/home/user/.ssh/id_rsa"));
+        assert!(!enforcer.verify_path_permission("fs:read", "/tmp/other-plugin/data"));
+    }
+
+    #[test]
+    fn p37_plugin_deny_overrides_allow() {
+        // Even if the path matches an allow rule, an explicit deny
+        // rule wins. This is the Tauri-style "deny takes precedence"
+        // guarantee — the safest invariant for plugin manifests.
+        let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
+            vec!["/tmp/ferrumite-plugin/**"],
+            vec!["/tmp/ferrumite-plugin/secret.key"],
+        ));
+        assert!(enforcer.verify_path_permission("fs:read", "/tmp/ferrumite-plugin/data.txt"));
+        assert!(!enforcer.verify_path_permission("fs:read", "/tmp/ferrumite-plugin/secret.key"));
+    }
+
+    #[test]
+    fn p37_plugin_unknown_identifier_is_denied() {
+        // A plugin manifest that only declares `fs:read` must NOT
+        // accidentally grant `fs:write` or `network:fetch` access.
+        let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
+            vec!["/tmp/ferrumite-plugin/**"],
+            vec![],
+        ));
+        // fs:write path check is identifier-scoped — no rule for it,
+        // so default deny.
+        assert!(!enforcer.verify_path_permission("fs:write", "/tmp/ferrumite-plugin/data.txt"));
+        // Network: completely missing, denied.
+        assert!(!enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.ferrumite.dev",
+            "GET"
+        ));
+    }
+
+    #[test]
+    fn p37_plugin_network_manifest_is_scoped() {
+        // Verify a network manifest can constrain to a single host +
+        // method list.
+        let cfg = PermissionsConfig {
+            rules: vec![PermissionRule {
+                identifier: "network:fetch".to_string(),
+                allow: vec![
+                    PermissionScope::Detailed({
+                        let mut m = HashMap::new();
+                        m.insert(
+                            "url".to_string(),
+                            serde_json::json!("https://api.ferrumite.dev"),
+                        );
+                        m.insert(
+                            "methods".to_string(),
+                            serde_json::json!(vec!["GET"]),
+                        );
+                        m
+                    }),
+                ],
+                deny: vec![],
+            }],
+        };
+        let enforcer = CentralizedCapabilityEnforcer::new(cfg);
+        assert!(enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.ferrumite.dev",
+            "GET"
+        ));
+        assert!(!enforcer.verify_network_permission(
+            "network:fetch",
+            "https://api.ferrumite.dev",
+            "POST"
+        ));
+        assert!(!enforcer.verify_network_permission(
+            "network:fetch",
+            "https://other.example.com",
+            "GET"
+        ));
+    }
 }

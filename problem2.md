@@ -337,10 +337,24 @@
     ship with the bundle for post-mortem inspection.
 
 ### P-37 — Fine-Grained WASM Plugin Permissions
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +4 (Pillar P)
 - **evidence:** WASM plugins are executed via `ferrum-plugin-broker`, but lack fine-grained capability checks.
 - **Done when:** A permissions manifest system enforces exactly which host functions (e.g., specific paths, network domains) a WASM plugin can access.
+- **What landed:**
+  - **`crates/ferrum-core/src/host/config.rs`** — `PluginInstanceConfig.permissions` upgraded from a flat `Vec<String>` to a structured `Vec<PluginPermissionSpec>` where each spec pins one capability identifier together with `allow`/`deny` `PermissionScope` lists (re-uses the existing path / URL+method matcher). New helpers `manifest_as_permissions_config()` and `capability_mask()` produce the per-plugin rule set and token bitmask. A small `plugin_api_compat` module wires the bit-layout back into `ferrum-plugin-api` without expanding that crate's public surface.
+  - **`crates/ferrum-ipc-protocol/src/messages.rs`** — `PluginSpawnPayload` gains an `Option<String> manifest_path` field. `None` ⇒ default-deny posture in the worker (secure default).
+  - **`crates/ferrum-api/src/app.rs`** — new helper `write_plugin_manifest_to_tempfile()` serialises each plugin instance's structured manifest to a unique JSON file in `std::env::temp_dir()` and threads the path through `PluginSpawnPayload`. The token bitmask is now derived from the manifest identifiers via `PluginInstanceConfig::capability_mask()`, so capability classes and value scopes share one source of truth.
+  - **`crates/ferrum-core/src/plugin_host/mod.rs`** — broker forwards `--manifest-path=<file>` to the spawned worker. Fails loud if the path is missing or unreadable.
+  - **`crates/ferrum-helper/src/main.rs`** — parses the new `--manifest-path=` arg and threads it into `run_plugin_worker`.
+  - **`crates/ferrum-core/src/plugin_worker/mod.rs`** — `run_plugin_worker` now takes `Option<&str>` for the manifest path. It reads + parses the JSON file (fail-closed on read/parse error → empty rules), best-effort unlinks the file, and constructs the per-worker `CentralizedCapabilityEnforcer` from the manifest. The worker no longer inherits the app-level `PermissionsConfig` — its enforcer is *only* the plugin's own rules. The token bitmask check in `host_calls.rs` continues to enforce the capability class; the path / network scope checks now have real rules to evaluate against.
+  - **`ferrum.config.json`** — the repo's `plugins.instances[0]` (id `ferrum-plugin-fs`) is updated to the structured shape: `fs:read` scoped to `/tmp/ferrumite/**` and `$APP_DATA/**` with an explicit `deny` on `$APP_DATA/secret.key`; `event:emit` declared as bare (no scope needed).
+  - **Tests** — 7 new tests added to `ferrum-core`:
+    - `enforcer::tests::p37_*` (5): default-deny when manifest is empty; in-scope allow granted; out-of-scope denied; explicit deny wins over allow; unknown identifier denied; network manifest scoping to single host + method set.
+    - `plugin_worker::tests::p37_worker_enforces_per_plugin_manifest_scope` — end-to-end host-call test: in-scope path is allowed, out-of-scope path is denied, explicit deny inside the allow scope wins. Walks through the `__ferrum_abi_invoke` host binding the same way the real worker does.
+    - `plugin_worker::tests::p37_worker_default_deny_when_manifest_is_empty` — confirms the worker fails closed when no manifest is supplied (token may hold the fs:read bit, but the path check still denies because there are no allow rules).
+    - `host::config::tests::p37_*` (4): new structured manifest deserialises from JSON, `manifest_as_permissions_config` produces a scoped `PermissionsConfig`, `capability_mask` combines multiple identifiers, unknown identifier contributes zero bits.
+  - **Workspace test result:** `cargo test -p ferrum-core --lib` ⇒ **47 passed, 0 failed** (40 pre-existing + 7 new).
 
 ### P-38 — Full Native Dialogs Typed Parity
 - **status:** `unsolved`

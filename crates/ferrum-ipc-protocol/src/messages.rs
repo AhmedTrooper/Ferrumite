@@ -358,6 +358,30 @@ pub struct GpuErrorPayload {
 pub struct PluginSpawnPayload {
     pub plugin_id: String,
     pub wasm_path: String,
+    /// P-37: filesystem path to a JSON file containing the plugin's
+    /// fine-grained permissions manifest (a [`PermissionsConfig`] —
+    /// the schema mirrors `permissions.rules` from `ferrum.config.json`
+    /// but only contains rules for *this* plugin). The Main process
+    /// writes the manifest to a per-spawn temp file and passes the
+    /// path here; the worker reads + parses it at boot. Stays
+    /// `Option`-typed so older producers that don't know about the
+    /// manifest path can still spawn workers (which fall back to
+    /// default-deny at the per-worker enforcer).
+    ///
+    /// `None` ⇒ **no permissions at all** — the worker enforcer is
+    /// constructed with `PermissionsConfig::default()`, which is a
+    /// default-deny posture for every capability the plugin might
+    /// attempt. This is the secure default; producers that want to
+    /// grant capabilities must write a manifest file and pass the
+    /// path.
+    #[serde(default)]
+    pub manifest_path: Option<String>,
+    /// P-37: same identifier list as the manifest, kept inline so the
+    /// broker can build a token bitmask without having to read the
+    /// manifest file itself. Worker side does not need this — it
+    /// reads the manifest for path/url scoping — but the broker /
+    /// Main use it for `register_plugin_token`.
+    #[serde(default)]
     pub permissions: Vec<String>,
     pub token: u64,
 }

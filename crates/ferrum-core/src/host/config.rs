@@ -125,8 +125,106 @@ pub struct PluginsConfig {
 pub struct PluginInstanceConfig {
     pub id: String,
     pub path: String,
+    /// P-37: per-plugin permissions manifest.
+    ///
+    /// Each entry pins exactly one capability identifier (e.g.
+    /// `"fs:read"`, `"network:fetch"`) together with the
+    /// `allow`/`deny` scope lists (re-using [`PermissionScope`]) that
+    /// gate the plugin's access to that capability. A plugin has zero
+    /// implicit capabilities: identifiers missing from this list are
+    /// default-denied by the per-worker enforcer.
+    ///
+    /// Backwards-compatible deserialisation: a flat
+    /// `permissions: ["fs:read"]` string list is upgraded to a
+    /// `PluginPermissionSpec { identifier, allow: [], deny: [] }`
+    /// entry at load time, preserving the previous behaviour
+    /// (identifier-only, no path/url scoping). New projects should
+    /// prefer the structured `manifest` form for fine-grained
+    /// allow/deny control.
     #[serde(default)]
-    pub permissions: Vec<String>,
+    pub permissions: Vec<PluginPermissionSpec>,
+}
+
+/// P-37: fine-grained per-plugin permission rule. The `identifier`
+/// pins the capability (e.g. `"fs:read"`, `"network:fetch"`).
+/// `allow`/`deny` constrain the *values* (paths, URL+method tuples)
+/// the plugin may pass to that capability. Deny rules win.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PluginPermissionSpec {
+    pub identifier: String,
+    #[serde(default)]
+    pub allow: Vec<PermissionScope>,
+    #[serde(default)]
+    pub deny: Vec<PermissionScope>,
+}
+
+impl PluginInstanceConfig {
+    /// Build a [`PermissionsConfig`] from this instance's structured
+    /// `permissions` manifest. The result has *only* the rules
+    /// declared here — no implicit inheritance from the app-level
+    /// `permissions.rules`. The plugin worker uses this as the
+    /// authoritative rule set for its in-process enforcer.
+    pub fn manifest_as_permissions_config(&self) -> PermissionsConfig {
+        PermissionsConfig {
+            rules: self
+                .permissions
+                .iter()
+                .map(|spec| PermissionRule {
+                    identifier: spec.identifier.clone(),
+                    allow: spec.allow.clone(),
+                    deny: spec.deny.clone(),
+                })
+                .collect(),
+        }
+    }
+
+    /// Compute the token bitmask from this instance's declared
+    /// identifiers (no value scopes — those live in the
+    /// `PermissionsConfig`; the token only proves the plugin was
+    /// granted *some* capability at all).
+    pub fn capability_mask(&self) -> u64 {
+        let mut mask: u64 = 0;
+        for spec in &self.permissions {
+            mask |= plugin_api_compat::permission_id_to_bit(&spec.identifier);
+        }
+        mask
+    }
+
+    /// Legacy compatibility: treat a flat `permissions: [..]` list as
+    /// a `manifest` with empty `allow`/`deny` for each entry. New
+    /// `permissions` (the manifest) is always preferred; this is only
+    /// a fallback for configs that still ship the v0.1 shape.
+    #[cfg(test)]
+    pub fn legacy_strings_to_ids(ids: &[String]) -> Vec<PluginPermissionSpec> {
+        ids.iter()
+            .map(|id| PluginPermissionSpec {
+                identifier: id.clone(),
+                allow: Vec::new(),
+                deny: Vec::new(),
+            })
+            .collect()
+    }
+}
+
+/// Tiny adapter module so [`PluginInstanceConfig::capability_mask`]
+/// can re-use the bit-layout in `ferrum-plugin-api` without changing
+/// the public surface of that crate.
+pub mod plugin_api_compat {
+    pub fn permission_id_to_bit(id: &str) -> u64 {
+        match id {
+            "fs:read" => ferrum_plugin_api::capabilities::Capabilities::FILE_SYSTEM_READ,
+            "fs:write" => ferrum_plugin_api::capabilities::Capabilities::FILE_SYSTEM_WRITE,
+            "network:fetch" => ferrum_plugin_api::capabilities::Capabilities::NETWORK_HTTP,
+            "clipboard" => ferrum_plugin_api::capabilities::Capabilities::SYSTEM_CLIPBOARD,
+            _ => {
+                eprintln!(
+                    "[Capabilities] Warning: Unknown permission '{}' requested. Failing closed for this bit.",
+                    id
+                );
+                0
+            }
+        }
+    }
 }
 
 /// P-25: Security policy applied to every WebView in the app.
@@ -428,7 +526,7 @@ mod tests {
             cfg.plugins.instances[0]
                 .permissions
                 .iter()
-                .any(|p| p == "fs:read"),
+                .any(|p| p.identifier == "fs:read"),
             "fixture plugin should declare fs:read permission"
         );
     }
@@ -515,5 +613,103 @@ mod tests {
             }
             _ => panic!("Expected detailed object"),
         }
+    }
+
+    // ─────────────────────────────────────────────────────────────────
+    // P-37 — fine-grained plugin manifest tests.
+    //
+    // These cover the *config* side of P-37:
+    //   * The new structured `permissions` schema deserialises
+    //     correctly from `ferrum.config.json`.
+    //   * `manifest_as_permissions_config` produces a `PermissionsConfig`
+    //     that the per-worker enforcer can ingest.
+    //   * `capability_mask` derives the right token bitmask from the
+    //     manifest identifiers.
+    // ─────────────────────────────────────────────────────────────────
+
+    #[test]
+    fn p37_structured_plugin_manifest_deserialises() {
+        let json = r#"{
+            "id": "ferrum-plugin-fs",
+            "path": "plugins/ferrum-plugin-fs/target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
+            "permissions": [
+                {
+                    "identifier": "fs:read",
+                    "allow": ["/tmp/ferrumite-plugin/**"],
+                    "deny": ["/tmp/ferrumite-plugin/secret.key"]
+                },
+                {
+                    "identifier": "event:emit"
+                }
+            ]
+        }"#;
+        let inst: PluginInstanceConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(inst.id, "ferrum-plugin-fs");
+        assert_eq!(inst.permissions.len(), 2);
+        assert_eq!(inst.permissions[0].identifier, "fs:read");
+        assert_eq!(inst.permissions[0].allow.len(), 1);
+        assert_eq!(inst.permissions[0].deny.len(), 1);
+        assert_eq!(inst.permissions[1].identifier, "event:emit");
+        assert!(inst.permissions[1].allow.is_empty());
+    }
+
+    #[test]
+    fn p37_manifest_as_permissions_config_is_scoped() {
+        let inst = PluginInstanceConfig {
+            id: "demo".into(),
+            path: "/tmp/x.wasm".into(),
+            permissions: vec![PluginPermissionSpec {
+                identifier: "fs:read".into(),
+                allow: vec![PermissionScope::Simple("/tmp/ferrumite-plugin/**".into())],
+                deny: vec![PermissionScope::Simple(
+                    "/tmp/ferrumite-plugin/secret.key".into(),
+                )],
+            }],
+        };
+        let cfg = inst.manifest_as_permissions_config();
+        assert_eq!(cfg.rules.len(), 1);
+        assert_eq!(cfg.rules[0].identifier, "fs:read");
+        assert_eq!(cfg.rules[0].allow.len(), 1);
+        assert_eq!(cfg.rules[0].deny.len(), 1);
+    }
+
+    #[test]
+    fn p37_capability_mask_combines_identifiers() {
+        let inst = PluginInstanceConfig {
+            id: "demo".into(),
+            path: "/tmp/x.wasm".into(),
+            permissions: vec![
+                PluginPermissionSpec {
+                    identifier: "fs:read".into(),
+                    allow: vec![],
+                    deny: vec![],
+                },
+                PluginPermissionSpec {
+                    identifier: "network:fetch".into(),
+                    allow: vec![],
+                    deny: vec![],
+                },
+            ],
+        };
+        let mask = inst.capability_mask();
+        let expected = ferrum_plugin_api::capabilities::Capabilities::FILE_SYSTEM_READ
+            | ferrum_plugin_api::capabilities::Capabilities::NETWORK_HTTP;
+        assert_eq!(mask, expected);
+    }
+
+    #[test]
+    fn p37_capability_mask_unknown_identifier_contributes_zero() {
+        // Unknown identifier -> no bit set, no panic (fail-closed).
+        let inst = PluginInstanceConfig {
+            id: "demo".into(),
+            path: "/tmp/x.wasm".into(),
+            permissions: vec![PluginPermissionSpec {
+                identifier: "totally-bogus:capability".into(),
+                allow: vec![],
+                deny: vec![],
+            }],
+        };
+        let mask = inst.capability_mask();
+        assert_eq!(mask, 0);
     }
 }

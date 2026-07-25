@@ -305,12 +305,18 @@ fn handle_plugin_spawn(
     ) = FerrumIpcRouter::create_bootstrap_link().map_err(|e| format!("bootstrap link: {e:?}"))?;
 
     // 2. Spawn the worker.
-    let mut child = Command::new(helper_binary)
-        .arg("--type=plugin-worker")
+    let mut cmd = Command::new(helper_binary);
+    cmd.arg("--type=plugin-worker")
         .arg(format!("--bootstrap-channel={}", bootstrap_name))
         .arg(format!("--plugin-id={}", spawn.plugin_id))
         .arg(format!("--wasm-path={}", spawn.wasm_path))
-        .arg(format!("--token={}", spawn.token))
+        .arg(format!("--token={}", spawn.token));
+    // P-37: forward the per-plugin permissions manifest path (if
+    // present) so the worker can read + enforce it on boot.
+    if let Some(manifest_path) = &spawn.manifest_path {
+        cmd.arg(format!("--manifest-path={}", manifest_path));
+    }
+    let mut child = cmd
         .spawn()
         .map_err(|e| format!("spawn helper: {e}"))?;
 

@@ -101,7 +101,16 @@
       {
         "id": "ferrum-plugin-fs",
         "path": "target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
-        "permissions": ["fs:read", "event:emit"]
+        "permissions": [
+          {
+            "identifier": "fs:read",
+            "allow": ["/tmp/ferrumite/**", "$APP_DATA/**"],
+            "deny": ["$APP_DATA/secret.key"]
+          },
+          {
+            "identifier": "event:emit"
+          }
+        ]
       }
     ]
   }

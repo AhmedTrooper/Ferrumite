@@ -42,16 +42,80 @@ use host_calls::{FerrumHostCallBinder, WasmPluginStoreData};
 /// maximally-isolated child process. Loads one WASM module from
 /// `wasm_path`, instantiates it once, then services `PluginWorkerExec`
 /// messages by calling a named export on the live instance.
+///
+/// `manifest_path` (P-37): optional path to a JSON file containing a
+/// [`PermissionsConfig`] (the per-plugin manifest written by Main).
+/// When `Some`, the file is read, parsed, and used to construct the
+/// per-worker capability enforcer. When `None`, the enforcer is built
+/// from `PermissionsConfig::default()` (an explicit default-deny
+/// posture — *every* capability identifier is denied until a manifest
+/// is supplied). The file is unlinked on a best-effort basis after
+/// read so secrets don't linger in the OS temp directory.
 pub fn run_plugin_worker(
     bootstrap_token: &str,
     plugin_id: &str,
     wasm_path: &str,
     validation_token: u64,
+    manifest_path: Option<&str>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "[Plugin Worker {}] Starting in maximum isolation...",
         plugin_id
     );
+
+    // P-37: load the per-plugin permissions manifest, if one was
+    // supplied by the broker. Fail-closed semantics:
+    //   * Missing path + `None` → default-deny (no rules) → every
+    //     `verify_path_permission` / `verify_network_permission`
+    //     call returns false. The plugin can still boot but every
+    //     host call that touches a scoped capability will be rejected
+    //     by `host_calls.rs`.
+    //   * Missing path + `Some(p)` → fall back to default-deny but
+    //     log loudly so misconfiguration is visible.
+    //   * Unreadable / unparseable file → fail closed by treating it
+    //     as default-deny AND log the parse error.
+    let manifest_config = match manifest_path {
+        None => {
+            println!(
+                "[Plugin Worker {}] no manifest supplied; default-deny enforcer (plugin can boot but every scoped call will be rejected)",
+                plugin_id
+            );
+            crate::host::config::PermissionsConfig::default()
+        }
+        Some(p) => match std::fs::read_to_string(p) {
+            Ok(text) => match serde_json::from_str::<crate::host::config::PermissionsConfig>(&text) {
+                Ok(cfg) => {
+                    println!(
+                        "[Plugin Worker {}] loaded manifest with {} rule(s) from {}",
+                        plugin_id,
+                        cfg.rules.len(),
+                        p
+                    );
+                    cfg
+                }
+                Err(e) => {
+                    eprintln!(
+                        "[Plugin Worker {}] manifest '{}' parse error: {e}; falling back to default-deny",
+                        plugin_id, p
+                    );
+                    crate::host::config::PermissionsConfig::default()
+                }
+            },
+            Err(e) => {
+                eprintln!(
+                    "[Plugin Worker {}] manifest '{}' read error: {e}; falling back to default-deny",
+                    plugin_id, p
+                );
+                crate::host::config::PermissionsConfig::default()
+            }
+        },
+    };
+    // Best-effort unlink: the manifest is consumed; the OS file is
+    // no longer needed. Errors are non-fatal (the worker may not own
+    // the file on Windows ACLs, etc.).
+    if let Some(p) = manifest_path {
+        let _ = std::fs::remove_file(p);
+    }
 
     // 1. Connect to broker via `IpcSender::connect(bootstrap_token)`.
     let broker_bootstrap_sender: IpcSender<HandshakeMessage> =
@@ -113,9 +177,13 @@ pub fn run_plugin_worker(
         current_plugin_id: plugin_id_u64,
         // Use the token passed by the broker from the PluginSpawnPayload.
         validation_token,
-        enforcer: Arc::new(CentralizedCapabilityEnforcer::new(
-            crate::host::config::PermissionsConfig::default(),
-        )),
+        // P-37: the per-worker enforcer is built from the plugin's
+        // OWN manifest (loaded above), NOT from the app-level
+        // `PermissionsConfig`. This is the fine-grained isolation
+        // guarantee — a plugin cannot piggy-back on the host app's
+        // permissions. Default deny for any capability not explicitly
+        // declared in the manifest.
+        enforcer: Arc::new(CentralizedCapabilityEnforcer::new(manifest_config)),
         broker_sender: broker_sender.clone(),
     };
     
@@ -628,6 +696,171 @@ mod tests {
         assert_eq!(a, b);
         let c = stable_hash("plugin-beta");
         assert_ne!(a, c, "different inputs must hash differently");
+    }
+
+    /// P-37: a worker built from a per-plugin manifest that scopes
+    /// `fs:read` to `/tmp/ferrumite-plugin/**` MUST allow paths inside
+    /// the scope and deny paths outside it. This is the end-to-end
+    /// guarantee the runtime relies on — the host call binder asks
+    /// the worker's per-plugin enforcer, and the enforcer's rule set
+    /// is exactly the manifest the worker booted with.
+    #[test]
+    fn p37_worker_enforces_per_plugin_manifest_scope() {
+        use crate::host::config::{PermissionsConfig, PermissionRule, PermissionScope};
+        use ferrum_ipc_protocol::codec::serialize_header;
+        use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
+        use ferrum_plugin_api::capabilities::Capabilities;
+        let engine = test_engine();
+        let wat = r#"
+            (module
+                (import "ferrum" "__ferrum_abi_invoke" (func $__ferrum_abi_invoke (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (func (export "run_simple") (param $ptr i32) (param $len i32) (result i32)
+                    (local $res i64)
+                    (local.set $res (call $__ferrum_abi_invoke (local.get $ptr) (local.get $len)))
+                    (i64.store (i32.const 0) (local.get $res))
+                    (i32.const 8)))
+        "#;
+        let module = compile(&engine, wat);
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
+        FerrumHostCallBinder::bind_host_abi_primitives(&mut linker).unwrap();
+
+        // Build a per-plugin manifest identical to what Main would
+        // write to the temp file in production.
+        let manifest = PermissionsConfig {
+            rules: vec![PermissionRule {
+                identifier: "fs:read".to_string(),
+                allow: vec![PermissionScope::Simple("/tmp/ferrumite-plugin/**".to_string())],
+                deny: vec![PermissionScope::Simple(
+                    "/tmp/ferrumite-plugin/secret.key".to_string(),
+                )],
+            }],
+        };
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(manifest));
+        let plugin_id = 4242_u64;
+        let token = 0xC0FFEE_u64;
+        // Register the token with the fs:read bit (the plugin was
+        // granted fs:read; the manifest provides the path scope).
+        enforcer.register_plugin_token(token, Capabilities::FILE_SYSTEM_READ);
+
+        let (dummy_tx, _) = ipc_channel::ipc::channel().unwrap();
+        let data = WasmPluginStoreData {
+            current_plugin_id: plugin_id,
+            validation_token: token,
+            enforcer,
+            broker_sender: dummy_tx,
+        };
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
+        let mut store = Store::new(&engine, (data, wasi_ctx));
+        store.set_fuel(u64::MAX / 2).expect("fuel");
+        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+
+        let send_fs_read = |store: &mut Store<(WasmPluginStoreData, WasiP1Ctx)>, path: &str| -> u64 {
+            let req = CommandRequest {
+                name: "fs:read".to_string(),
+                args: serde_json::json!({ "path": path }),
+            };
+            let payload = serde_json::to_vec(&req).unwrap();
+            let header = MessageHeader::new(
+                MessageType::InvokeCommand,
+                0,
+                plugin_id,
+                token,
+                payload.len() as u32,
+            );
+            let mut packet = serialize_header(&header).to_vec();
+            packet.extend_from_slice(&payload);
+            let (success, returned) = invoke_export(store, &instance, "run_simple", &packet);
+            assert!(success, "run_simple should not trap");
+            let mut buf = [0u8; 8];
+            buf.copy_from_slice(&returned[..8]);
+            u64::from_le_bytes(buf)
+        };
+
+        // 1. In-scope path → host call returns a non-zero pointer
+        //    (the call succeeded all the way through the broker).
+        let allowed = send_fs_read(&mut store, "/tmp/ferrumite-plugin/data.txt");
+        assert_ne!(allowed, 0, "in-scope path should be allowed");
+
+        // 2. Out-of-scope path → host call returns 0 (deny closed).
+        let blocked = send_fs_read(&mut store, "/etc/passwd");
+        assert_eq!(blocked, 0, "out-of-scope path must be denied");
+
+        // 3. Explicit deny pattern inside the allow scope → still
+        //    denied (deny wins over allow).
+        let secret = send_fs_read(&mut store, "/tmp/ferrumite-plugin/secret.key");
+        assert_eq!(secret, 0, "explicit deny inside allow scope must win");
+    }
+
+    /// P-37: a worker built from an *empty* manifest (or no manifest
+    /// at all) MUST deny every scoped capability call. This is the
+    /// default-deny guarantee the runtime relies on.
+    #[test]
+    fn p37_worker_default_deny_when_manifest_is_empty() {
+        use crate::host::config::PermissionsConfig;
+        use ferrum_ipc_protocol::codec::serialize_header;
+        use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
+        use ferrum_plugin_api::capabilities::Capabilities;
+        let engine = test_engine();
+        let wat = r#"
+            (module
+                (import "ferrum" "__ferrum_abi_invoke" (func $__ferrum_abi_invoke (param i32 i32) (result i64)))
+                (memory (export "memory") 1)
+                (func (export "run_simple") (param $ptr i32) (param $len i32) (result i32)
+                    (local $res i64)
+                    (local.set $res (call $__ferrum_abi_invoke (local.get $ptr) (local.get $len)))
+                    (i64.store (i32.const 0) (local.get $res))
+                    (i32.const 8)))
+        "#;
+        let module = compile(&engine, wat);
+        let mut linker: Linker<(WasmPluginStoreData, WasiP1Ctx)> = Linker::new(&engine);
+        wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
+        FerrumHostCallBinder::bind_host_abi_primitives(&mut linker).unwrap();
+
+        // Empty manifest.
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(PermissionsConfig::default()));
+        let plugin_id = 9001_u64;
+        let token = 0xBADBEEF_u64;
+        // Even when the token is granted the fs:read bit, the
+        // manifest has no rules — path must still be denied.
+        enforcer.register_plugin_token(token, Capabilities::FILE_SYSTEM_READ);
+
+        let (dummy_tx, _) = ipc_channel::ipc::channel().unwrap();
+        let data = WasmPluginStoreData {
+            current_plugin_id: plugin_id,
+            validation_token: token,
+            enforcer,
+            broker_sender: dummy_tx,
+        };
+        let wasi_ctx = WasiCtxBuilder::new().build_p1();
+        let mut store = Store::new(&engine, (data, wasi_ctx));
+        store.set_fuel(u64::MAX / 2).expect("fuel");
+        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+
+        let req = CommandRequest {
+            name: "fs:read".to_string(),
+            args: serde_json::json!({ "path": "/tmp/anything" }),
+        };
+        let payload = serde_json::to_vec(&req).unwrap();
+        let header = MessageHeader::new(
+            MessageType::InvokeCommand,
+            0,
+            plugin_id,
+            token,
+            payload.len() as u32,
+        );
+        let mut packet = serialize_header(&header).to_vec();
+        packet.extend_from_slice(&payload);
+        let (success, returned) = invoke_export(&mut store, &instance, "run_simple", &packet);
+        assert!(success, "run_simple should not trap");
+        let mut buf = [0u8; 8];
+        buf.copy_from_slice(&returned[..8]);
+        let result = u64::from_le_bytes(buf);
+        assert_eq!(
+            result, 0,
+            "empty manifest must deny every scoped call (default-deny)"
+        );
     }
 }
 // Test WASI syntax at the bottom
