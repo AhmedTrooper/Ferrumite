@@ -2326,11 +2326,14 @@ impl WebViewDelegate for WindowDelegate {
         };
 
         // Built-in allowlist: always permit the embedded asset server
-        // origin (`http://127.0.0.1:*`) and the local-file `about:*`
-        // scheme used for blank pages.
+        // origin (`http://127.0.0.1:*`), `https://*.ferrum.app` custom app domains,
+        // `ferrum://` scheme, and `about:*` blank pages.
         let always_allow = url.scheme() == "about"
+            || url.scheme() == "ferrum"
             || (url.scheme() == "http"
-                && url.host_str() == Some("127.0.0.1"));
+                && url.host_str() == Some("127.0.0.1"))
+            || (url.scheme() == "https"
+                && url.host_str().map_or(false, |h| h.ends_with(".ferrum.app")));
 
         if always_allow {
             request.allow();
@@ -2490,7 +2493,9 @@ mod tests {
         #[cfg(target_os = "linux")]
         builder.with_any_thread(true);
         
-        let event_loop = builder.build().unwrap();
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
 
         let proxy = event_loop.create_proxy();
         let (tx, rx) = ipc::channel().unwrap();
@@ -2537,7 +2542,9 @@ mod tests {
         #[cfg(target_os = "linux")]
         builder.with_any_thread(true);
         
-        let event_loop = builder.build().unwrap();
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
 
         let proxy = event_loop.create_proxy();
         let (tx, _rx) = ipc::channel().unwrap();

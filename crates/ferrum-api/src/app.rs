@@ -1672,19 +1672,7 @@ mod tests {
     /// manual verification step in `problem_to_fix.md` P-16.)
     #[test]
     fn splashscreen_close_shim_is_present() {
-        // Pull the shim source straight out of ferrum-core so we
-        // don't duplicate the const in two places.
-        let shim = include_str!("../../ferrum-core/src/app_process.rs");
-        let start = shim.find("const INJECTED_SHIM:").expect("INJECTED_SHIM exists");
-        let body_start = shim[start..]
-            .find("r#\"")
-            .map(|o| start + o + 3)
-            .expect("raw-string opener");
-        let body_end = shim[body_start..]
-            .find("\"#;")
-            .map(|o| body_start + o)
-            .expect("raw-string closer");
-        let body = &shim[body_start..body_end];
+        let body = include_str!("../../../packages/api/shim.js");
 
         assert!(
             body.contains("splashscreen:"),
@@ -1705,8 +1693,8 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_locate_helper_override() {
+    #[tokio::test]
+    async fn test_locate_helper_override() {
         let core = std::sync::Arc::new(FerrumEngineCore::bootstrap_for_test(FerrumConfig::default()));
         let app = App {
             core,
@@ -1714,7 +1702,7 @@ mod tests {
             html_path: None,
             preloaded_css: vec![],
             shortcut_manager: crate::shortcut::ShortcutManager::new(),
-            registry: crate::process::ProcessRegistry::new(),
+            registry: crate::window::WindowRegistry::new(),
             helper_binary_path: Some(std::path::PathBuf::from("/fake/path/ferrum-helper")),
         };
         assert_eq!(app.locate_helper_binary(), std::path::PathBuf::from("/fake/path/ferrum-helper"));
