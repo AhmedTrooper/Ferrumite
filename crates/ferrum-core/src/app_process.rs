@@ -2395,6 +2395,38 @@ impl WebViewDelegate for WindowDelegate {
             return;
         }
 
+        // P-02: Intercept custom domain and scheme for deterministic origin
+        let is_custom_protocol = url.scheme() == "ferrum"
+            || (url.scheme() == "https"
+                && url.host_str().map_or(false, |h| h.ends_with(".ferrum.app")));
+
+        if is_custom_protocol {
+            if let Ok(asset_base) = std::env::var("FERRUM_LOCAL_ASSET_URL") {
+                let path = url.path();
+                let query = url.query().map(|q| format!("?{}", q)).unwrap_or_default();
+                let target_url = format!("{}{}{}", asset_base, path, query);
+                
+                let response = servo::WebResourceResponse::new(url.clone());
+                let mut intercepted = load.intercept(response);
+                
+                // InterceptedWebResourceLoad is not Send, so we must fetch synchronously.
+                // Since we are proxying to localhost, this is virtually instantaneous.
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    rt.block_on(async move {
+                        if let Ok(mut client_resp) = reqwest::get(&target_url).await {
+                            while let Ok(Some(chunk)) = client_resp.chunk().await {
+                                intercepted.send_body_data(chunk.to_vec());
+                            }
+                        }
+                        intercepted.finish();
+                    });
+                } else {
+                    intercepted.cancel();
+                }
+                return;
+            }
+        }
+
         let csp_value = {
             let policy = self.shared.security_policy.read()
                 .unwrap_or_else(|e| e.into_inner());

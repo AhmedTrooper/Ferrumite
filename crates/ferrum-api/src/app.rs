@@ -638,9 +638,14 @@ impl App {
 
         println!("[Main] Spawning app process via {:?}", helper_str_path);
 
+        let app_name = self.core.config().app.name.clone();
+        let app_name_kebab = app_name.to_lowercase().replace(" ", "-");
+
         let mut child = std::process::Command::new(helper_str_path)
             .arg("--type=app")
             .arg(format!("--bootstrap-channel={}", server_name))
+            .env("FERRUM_LOCAL_ASSET_URL", crate::asset_server::get_internal_asset_base_url())
+            .env("FERRUM_APP_NAME", app_name_kebab)
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
             .spawn()

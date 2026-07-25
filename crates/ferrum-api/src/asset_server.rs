@@ -50,26 +50,31 @@ pub fn token() -> Option<&'static str> {
     FERRUM_ASSET_TOKEN.get().map(|s| s.as_str())
 }
 
+pub fn get_internal_asset_base_url() -> String {
+    let port = FERRUM_ASSET_PORT
+        .get()
+        .copied()
+        .expect("[AssetServer] Server not started yet — call start_asset_server() first");
+    let tok = FERRUM_ASSET_TOKEN
+        .get()
+        .map(|s| s.as_str())
+        .unwrap_or_default();
+    if tok.is_empty() {
+        format!("http://127.0.0.1:{}", port)
+    } else {
+        format!("http://127.0.0.1:{}/t/{}", port, tok)
+    }
+}
+
 /// Returns the HTTP base URL for the embedded asset server.
-/// e.g. "http://127.0.0.1:54821/t/4a2f8b..."
+/// e.g. "https://ferrum.app"
 pub fn get_asset_base_url() -> String {
+    let app_name = std::env::var("FERRUM_APP_NAME")
+        .unwrap_or_else(|_| "app".to_string());
+    
     match FERRUM_DEV_SERVER.get().and_then(|s| s.as_deref()) {
         Some(dev_url) => dev_url.trim_end_matches('/').to_string(),
-        None => {
-            let port = FERRUM_ASSET_PORT
-                .get()
-                .copied()
-                .expect("[AssetServer] Server not started yet — call start_asset_server() first");
-            let tok = FERRUM_ASSET_TOKEN
-                .get()
-                .map(|s| s.as_str())
-                .unwrap_or_default();
-            if tok.is_empty() {
-                format!("http://127.0.0.1:{}", port)
-            } else {
-                format!("http://127.0.0.1:{}/t/{}", port, tok)
-            }
-        }
+        None => format!("https://{}.ferrum.app", app_name),
     }
 }
 
@@ -357,19 +362,19 @@ mod tests {
         let url1 = resolve_window_url("ui/index.html");
         assert_eq!(
             url1.as_str(),
-            format!("http://127.0.0.1:{}/t/{}/index.html", port, tok)
+            "https://app.ferrum.app/index.html"
         );
 
         let url2 = resolve_window_url("dist/assets/main.js");
         assert_eq!(
             url2.as_str(),
-            format!("http://127.0.0.1:{}/t/{}/assets/main.js", port, tok)
+            "https://app.ferrum.app/assets/main.js"
         );
 
         let url3 = resolve_window_url("settings.html");
         assert_eq!(
             url3.as_str(),
-            format!("http://127.0.0.1:{}/t/{}/settings.html", port, tok)
+            "https://app.ferrum.app/settings.html"
         );
 
         // Give the background task a tiny moment to listen
