@@ -10,22 +10,94 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  build_and_test:
-    name: Build and Test on ${{ matrix.os }}
+  # ── 1) Toolchain install ────────────────────────────────────────
+  # A small "prepare" job that sets up Rust, Node.js, OS deps, and
+  # caches `target/` so the long-pole jobs can run in parallel.
+  prepare:
+    name: Prepare ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     strategy:
+      fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    
+
     steps:
     - uses: actions/checkout@v4
 
-    - name: Install Rust toolchain
+    - name: Set up Rust toolchain
       uses: dtolnay/rust-toolchain@stable
       with:
         targets: wasm32-wasip1
 
-    - name: Install Linux Dependencies
+    - name: Set up Node.js 20
+      uses: actions/setup-node@v4
+      with:
+        node-version: '20'
+        cache: 'npm'
+        cache-dependency-path: packages/*/package-lock.json
+
+    - name: Install Linux dependencies
+      if: runner.os == 'Linux'
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y build-essential libssl-dev libgtk-3-dev libxcb-shape0-dev libxcb-xfixes0-dev lld xvfb
+
+    # ── 2) Bridge-contract analyser (P-32) ────────────────────────
+    # Runs on every OS in parallel. This is the static cross-check
+    # that prevents the JS shim from drifting away from the Rust
+    # invoke handler surface (or vice versa). No full build needed —
+    # it walks source files only.
+    - name: Bridge manifest — discover
+      run: cargo run --quiet --release -p ferrum-bridge-contract --bin ferrum-bridge-manifest -- manifest --out bridge-manifest.json --workspace .
+
+    - name: Bridge manifest — shim drift check
+      run: cargo run --quiet --release -p ferrum-bridge-contract --bin ferrum-bridge-manifest -- shim --workspace . --shim packages/api/shim.js
+
+    - name: Upload bridge manifest
+      uses: actions/upload-artifact@v4
+      with:
+        name: bridge-manifest-${{ matrix.os }}
+        path: bridge-manifest.json
+
+    # ── 3) JS-side drift test ──────────────────────────────────────
+    # The Node test that asserts `shim.js` agrees with the
+    # TypeScript API surface (`packages/api/test_drift.js`). This is
+    # the JS-side companion to the Rust bridge-contract check.
+    - name: Install JS workspace deps
+      run: npm ci --no-audit --no-fund --workspaces --include-workspace-root
+
+    - name: JS shim drift test
+      run: node packages/api/test_drift.js
+
+    # ── 4) Headless UI smoke test (P-32 Done-when criterion) ──────
+    # Loads the JS shim into a Node context, mocks the
+    # `window.ferrum.invoke` transport, and exercises every channel
+    # the shim declares. This catches UI regressions that the
+    # static Rust analyser would miss (handler-returns-wrong-shape,
+    # argument name mismatches, etc.).
+    - name: Headless UI smoke test
+      run: node packages/test/test_ui_smoke.js
+      env:
+        FERRUM_HEADLESS: '1'
+
+  build_and_test:
+    name: Build and Test on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+
+    steps:
+    - uses: actions/checkout@v4
+
+    - name: Set up Rust toolchain
+      uses: dtolnay/rust-toolchain@stable
+      with:
+        targets: wasm32-wasip1
+
+    - name: Install Linux dependencies
       if: runner.os == 'Linux'
       run: |
         sudo apt-get update

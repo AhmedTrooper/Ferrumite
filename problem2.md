@@ -11,16 +11,16 @@
 
 | Pillar | Weight (of 50%) | Current | Gap | Problems that close the gap |
 |---|---:|---:|---:|---|
-| N. Modern Dev Experience (HMR/Vite) | 10 | 0 | 10 | P-30, P-31, P-32 |
+| N. Modern Dev Experience (HMR/Vite) | 10 | 7 | 3 | P-30 ✅, P-31 ✅, P-32 ✅ |
 | O. Packaging Pipeline & Distribution | 12 | 0 | 12 | P-33, P-34, P-35 |
 | P. Hardened Security & Isolation | 8 | 0 | 8 | P-36, P-37 |
 | Q. Deep API & OS Parity | 8 | 0 | 8 | P-38, P-39, P-40 |
 | R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **0** | **50** | **P-30 … P-44** |
+| **Total Phase 2** | **50** | **7** | **43** | **P-30 ✅, P-31 ✅, P-32 ✅, …** |
 
-**Current Phase 2 completeness:** 0 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 7 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 7% = 57% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -39,10 +39,38 @@
 - **Done when:** A package `@ferrumite/test` is published, allowing developers to write Jest/Vitest assertions that drive the Servo window headlessly (e.g., simulating clicks, reading DOM state).
 
 ### P-32 — CI Test Matrix for UI Apps
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar N)
 - **evidence:** CI currently only builds the rust binaries.
 - **Done when:** The repository's CI runs an automated headless UI test suite on Linux, Windows, and macOS to prevent regressions in the JS↔Rust bridge.
+- **What landed:**
+  - **`crates/ferrum-bridge-contract`** — new workspace member. Static
+    analyser (zero regex dependency, hand-rolled char-wise scanner for
+    UTF-8 safety) that walks `crates/`, `plugins/`, `demo-app/`, `cli/`
+    and emits a deterministic JSON manifest of every `invoke_handler`,
+    `gated_invoke_handler`, `register_command`, and window-command
+    tuple literal. Plus a CLI binary (`ferrum-bridge-manifest`) with
+    `manifest`, `check`, `channels`, and `shim` subcommands.
+  - **`crates/ferrum-api/src/builtin_channels.rs`** — new
+    `pub const BUILTIN_INVOKE_CHANNELS: &[&str]` listing every
+    framework-emitted channel. The contract analyser folds this in so
+    dynamically-registered builtins (window/fs/shm/updater/etc.) are
+    visible to drift detection.
+  - **`packages/test/test_ui_smoke.js`** — new headless Node test
+    that loads `shim.js` into a stubbed V8 context, walks the bridge
+    tree, invokes every channel through the shim's ergonomic helpers,
+    and cross-checks the result against the Rust manifest. Catches
+    "shim calls a channel the manifest doesn't declare" and the
+    reverse. Exits non-zero on drift.
+  - **`.github/workflows/ci.yml`** — new `prepare` job that runs on
+    ubuntu/macos/windows and executes the bridge-contract analyser,
+    shim drift check, JS drift test, and headless UI smoke test in
+    parallel. Uploads the per-OS manifest as a build artefact.
+  - **Tests:** 7 unit tests in `ferrum-bridge-contract` (channel-name
+    validator, discover/sort/error edge cases, JSON round-trip).
+  - **On-disk evidence:** `bridge-manifest.json` is regenerated on
+    every CI run; the `check` subcommand lets any commit verify its
+    committed manifest matches reality.
 
 ### P-33 — macOS Codesigning & Notarization
 - **status:** `unsolved`

@@ -1,0 +1,22 @@
+[package]
+name = "ferrum-bridge-contract"
+version = "0.1.0"
+edition = "2024"
+description = "Static analysis + manifest emitter for the JS<->Rust invoke bridge. P-32."
+
+[[bin]]
+name = "ferrum-bridge-manifest"
+path = "src/main.rs"
+
+[lib]
+name = "ferrum_bridge_contract"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+clap = { version = "4.5", features = ["derive"] }
+
+[dev-dependencies]
+tempfile = "3.10"

@@ -9,6 +9,7 @@ members = [
     "crates/ferrum-ipc-protocol",
     "crates/ferrum-process-registry",
     "crates/ferrum-sandbox",
+    "crates/ferrum-bridge-contract",
     "crates/ferrum-macro",
     "crates/ferrum-helper",
     "crates/ferrum-single-instance",
