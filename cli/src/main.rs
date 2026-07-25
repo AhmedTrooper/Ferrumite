@@ -79,6 +79,7 @@ fn print_usage() {
     println!("  --notarize                  Submit the DMG to Apple notarisation (implies --sign)");
     println!("  --keychain-profile <NAME>   notarytool keychain profile name");
     println!("  --entitlements <PATH>       Custom entitlements plist (default: synthesised)");
+    println!("  --sandbox <off|app-store>   Enable App Sandbox (off=developer, app-store=App Store submission)");
     println!("  --dry-run                   Print codesign/notarytool commands without running them");
     println!("\nBundle options (Windows only):");
     println!("  --cert-pfx <PATH>           Sign MSIX/MSI with a .pfx code-signing certificate");
@@ -729,6 +730,25 @@ fn bundle_project(
         }
     }
 
+    // Merge macOS-bundling options out of `ferrum.config.json` so
+    // projects can commit their sandbox mode + capability toggles
+    // once instead of repeating them on every CLI invocation. CLI
+    // flags always win.
+    let mut effective_macos_opts: bundle_macos::MacosBundleOptions = macos_opts
+        .cloned()
+        .unwrap_or_default();
+    let mut effective_app_store_caps = bundle_macos::AppStoreCapabilities::default();
+    if let Some(cfg) = raw_config.as_ref() {
+        bundle_macos::merge_sandbox_mode_from_config(
+            &mut effective_macos_opts.sandbox,
+            cfg,
+        )?;
+        bundle_macos::merge_app_store_capabilities_from_config(
+            &mut effective_app_store_caps,
+            cfg,
+        );
+    }
+
     // Merge Windows-bundling options out of `ferrum.config.json` so
     // projects can commit their publisher identity and cert
     // thumbprint once instead of repeating them on every CLI
@@ -1022,18 +1042,30 @@ fn bundle_project(
                 }
             }
 
+            // P-36: apply App Store entitlements + Info.plist
+            // augmentation when `--sandbox app-store` is set.
+            // This runs even when no `--sign` was supplied so a
+            // developer can preview the App Store bundle locally
+            // before wiring up signing.
+            bundle_macos::apply_sandbox_artefacts(
+                &app_bundle_dir,
+                &app_name,
+                &app_version,
+                &effective_macos_opts,
+                &effective_app_store_caps,
+            )?;
+
             // P-33: codesign + (optional) notarise. Runs after the
             // DMG exists so the same identity signs both. Hard
             // errors here abort the bundle — Gatekeeper rejects
             // unsigned DMGs. `dry_run` alone is safe on every host
             // (it just prints commands) so we don't gate on `.active()`.
-            if let Some(opts) = macos_opts
-                && opts.active()
+            if effective_macos_opts.active()
             {
                 bundle_macos::run_post_bundle(
                     &app_bundle_dir,
                     Some(dmg_path.as_path()),
-                    opts,
+                    &effective_macos_opts,
                 )?;
             }
         }

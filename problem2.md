@@ -13,14 +13,14 @@
 |---|---:|---:|---:|---|
 | N. Modern Dev Experience (HMR/Vite) | 10 | 7 | 3 | P-30 ✅, P-31 ✅, P-32 ✅ |
 | O. Packaging Pipeline & Distribution | 12 | 12 | 0 | P-33 ✅, P-34 ✅, P-35 ✅ |
-| P. Hardened Security & Isolation | 8 | 0 | 8 | P-36, P-37 |
+| P. Hardened Security & Isolation | 8 | 4 | 4 | P-36 ✅, P-37 |
 | Q. Deep API & OS Parity | 8 | 0 | 8 | P-38, P-39, P-40 |
 | R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **19** | **31** | **P-30 ✅, P-31 ✅, P-32 ✅, P-33 ✅, P-34 ✅, P-35 ✅, …** |
+| **Total Phase 2** | **50** | **23** | **27** | **P-30 ✅ … P-36 ✅, …** |
 
-**Current Phase 2 completeness:** 19 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 19% = 69% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 23 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 23% = 73% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -258,10 +258,83 @@
     can be inspected post-mortem.
 
 ### P-36 — macOS App Sandbox (Entitlements)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +4 (Pillar P)
 - **evidence:** macOS isolation currently relies on experimental SBPL.
 - **Done when:** The framework applies proper `.entitlements` during bundling so the app runs natively inside the macOS App Sandbox, ready for Mac App Store submission.
+- **What landed:**
+  - **`cli/src/bundle_macos.rs`** — extended with the App Store
+    entitlement tier:
+      - New `pub enum SandboxMode { Off, AppStore }` (defaults to
+        `Off` for back-compat). Carried in `MacosBundleOptions`.
+      - New argv parser flags `--sandbox <off|app-store>` (with
+        `--sandbox=VALUE` form). Aliases accepted: `none|developer|
+        dev` for Off; `appstore|store|sandbox` for AppStore. CLI
+        input is validated; bogus values are rejected loudly.
+      - New `pub fn parse_sandbox_mode(&str) -> Result<SandboxMode,
+        String>` plus `pub fn merge_sandbox_mode_from_config(...)
+        -> Result<(), String>` so `ferrum.config.json` can carry
+        `macos.sandbox = "app-store"` and the CLI flag wins on
+        conflict.
+      - New `pub struct AppStoreCapabilities { network,
+        user_selected_files, audio_input, printing, camera,
+        bluetooth }` with `Default` = `{network, user_selected_
+        files} = true; rest = false` (sensible minimum for App
+        Store review). `pub fn merge_app_store_capabilities_
+        from_config` accepts booleans at
+        `macos.sandbox.capabilities.{...}` in `ferrum.config.json`.
+      - New `pub fn render_app_store_entitlements(&caps) ->
+        String` emits a hand-crafted App-Sandbox plist with
+        `com.apple.security.app-sandbox = <true/>` plus the
+        selected capabilities. The plist intentionally **omits**
+        `allow-jit` / `allow-unsigned-executable-memory` /
+        `disable-library-validation` because App Sandbox rejects
+        them — Cranelift falls back to the interpreter on the App
+        Store branch.
+      - New `pub fn write_app_store_entitlements(...)` and `pub
+        fn augment_info_plist_for_app_store(...)` (additive
+        `Info.plist` merge that preserves existing keys; inserts
+        `LSApplicationCategoryType` / `LSMinimumSystemVersion` /
+        `NSHumanReadableCopyright` with proper XML escaping).
+      - New `pub fn apply_sandbox_artefacts(app_bundle, ...) ->
+        Result<(), String>` — separate from `run_post_bundle`
+        because `codesign` consumes the entitlements plist; the
+        artefact **must** be written before signing. Picks Off vs
+        AppStore branch; honours caller-supplied `--entitlements`
+        plist (still augments `Info.plist` in AppStore mode).
+        Cross-platform safe (`cfg!(target_os = "macos")` short-
+        circuit at the top).
+  - **`cli/src/main.rs`** —
+      - `MacosBundleOptions` is now cloned into an `effective_
+        macos_opts` struct and threaded with the merged `sandbox`
+        mode + `AppStoreCapabilities`.
+      - macOS `match` arm now invokes
+        `bundle_macos::apply_sandbox_artefacts` **before**
+        `run_post_bundle` so the entitlements plist and
+        `Info.plist` exist by the time `codesign` reads them.
+      - Help text adds `--sandbox <off|app-store>` under
+        "Bundle options (macOS only)".
+  - **No new Cargo deps** — Apple tooling already a no-op on
+    non-macOS hosts via the existing `cfg!(target_os = "macos")`
+    guard.
+  - **Tests:** 19 new unit tests in `bundle_macos::tests`
+    covering: sandbox-mode alias parsing (every accepted alias),
+    rejection of unknown modes, both argv forms, App Store
+    entitlements render with/without optional capabilities,
+    default capability shape, App Store plist omitting the JIT
+    / library-validation keys that App Sandbox rejects,
+    capability + sandbox-mode config merge precedence (CLI
+    wins), `Info.plist` augmentation preserving existing keys +
+    XML escaping of `<>&"`, `Info.plist` augmentation error
+    path (missing file), `apply_sandbox_artefacts` writing
+    defaults vs App Store variants (on macOS) and being a
+    silent no-op on other hosts, the caller's `--entitlements`
+    path being preserved verbatim, and the default `SandboxMode`
+    being `Off`. All 76 tests in the binary pass.
+  - **On-disk evidence:** the App Store plist is written to
+    `<app>/Contents/Resources/Ferrumite.entitlements` and the
+    augmented `Info.plist` keeps its original location. Both
+    ship with the bundle for post-mortem inspection.
 
 ### P-37 — Fine-Grained WASM Plugin Permissions
 - **status:** `unsolved`

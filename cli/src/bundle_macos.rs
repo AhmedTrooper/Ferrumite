@@ -47,8 +47,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Parsed `--sign / --notarize / --keychain-profile / --entitlements`
-/// arguments for the macOS bundling pipeline.
+/// Parsed `--sign / --notarize / --keychain-profile / --entitlements /
+/// --sandbox` arguments for the macOS bundling pipeline.
 #[derive(Debug, Default, Clone)]
 pub struct MacosBundleOptions {
     /// Apple Developer ID identity, e.g. `"Developer ID Application:
@@ -69,9 +69,49 @@ pub struct MacosBundleOptions {
     /// default Ferrumite entitlements are synthesised and used.
     pub entitlements: Option<PathBuf>,
 
+    /// App-Sandbox mode for the generated entitlements plist and
+    /// `Info.plist`. `Off` (the default) preserves the legacy
+    /// developer-distribution variant. `AppStore` includes
+    /// `com.apple.security.app-sandbox` and emits
+    /// `LSApplicationCategoryType` into `Info.plist`. Custom
+    /// entitlements (when `entitlements` is set) override this.
+    pub sandbox: SandboxMode,
+
     /// When `true`, print every Apple toolchain invocation but do
     /// not run anything. Useful for CI debugging and local preflight.
     pub dry_run: bool,
+}
+
+/// Apple-blessed sandbox tier for the generated bundle. The
+/// variants map onto the entitlements plist + `Info.plist`
+/// augmentation we emit.
+///
+/// `Off` is the **developer-distribution** variant: App Sandbox is
+/// not enabled. The app runs as a normal Unix process. Distribution
+/// channel: direct download (signed `.dmg`) or the Mac App Store
+/// through Apple's developer signing pipeline (notarised downloads
+/// still need hardened runtime, which we already set on `.app` /
+/// `.dmg`).
+///
+/// `AppStore` is the **App Store distribution** variant: App
+/// Sandbox is enabled, JIT is *not* allowed in-store (Servo's
+/// Cranelift is the reason for this — Apple silicon rejects app-
+/// sandboxed processes that map executable memory without the
+/// sandbox entitlement, which is exactly the reason Servo apps
+/// typically come in two flavours). Network client is permitted
+/// because the auto-updater still needs to reach the server. The
+/// app declares user-selected file access via
+/// `com.apple.security.files.user-selected.read-write` so the
+/// open/save dialogs keep working.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum SandboxMode {
+    /// No App Sandbox. The legacy Ferrumite entitlement set (JIT +
+    /// library-validation disabled).
+    #[default]
+    Off,
+    /// App-Sandboxed bundle, App Store ready. Network client +
+    /// user-selected files + audio input.
+    AppStore,
 }
 
 impl MacosBundleOptions {
@@ -161,6 +201,18 @@ pub fn parse_macos_bundle_opts(args: &[String]) -> Result<MacosBundleOptions, St
                 opts.notarize = true;
                 i += 1;
             }
+            "--sandbox" => {
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --sandbox".to_string())?;
+                opts.sandbox = parse_sandbox_mode(v)?;
+                i += 2;
+            }
+            v if v.starts_with("--sandbox=") => {
+                let val = &v["--sandbox=".len()..];
+                opts.sandbox = parse_sandbox_mode(val)?;
+                i += 1;
+            }
             "--dry-run" => {
                 opts.dry_run = true;
                 i += 1;
@@ -184,7 +236,114 @@ pub fn parse_macos_bundle_opts(args: &[String]) -> Result<MacosBundleOptions, St
     Ok(opts)
 }
 
-/// Run the full macOS bundle post-processing pipeline:
+/// Parse a `--sandbox` argument value into a `SandboxMode`. The
+/// recognised strings are case-insensitive; anything else is rejected
+/// to surface typos loudly.
+pub fn parse_sandbox_mode(s: &str) -> Result<SandboxMode, String> {
+    match s.to_ascii_lowercase().as_str() {
+        "off" | "none" | "developer" | "dev" => Ok(SandboxMode::Off),
+        "app-store" | "appstore" | "store" | "sandbox" => Ok(SandboxMode::AppStore),
+        other => Err(format!(
+            "--sandbox must be one of off|app-store (got {other})"
+        )),
+    }
+}
+
+/// Merge a sandbox-mode setting out of `ferrum.config.json`. The
+/// JSON key is `macos.sandbox` with a single string value matching
+/// `parse_sandbox_mode`. CLI flags always win.
+pub fn merge_sandbox_mode_from_config(
+    mode: &mut SandboxMode,
+    config: &serde_json::Value,
+) -> Result<(), String> {
+    let raw = match config
+        .get("macos")
+        .and_then(|v| v.get("sandbox"))
+        .and_then(|v| v.as_str())
+    {
+        Some(s) => s,
+        None => return Ok(()),
+    };
+    // CLI flag wins: if the JSON file says one thing and the CLI
+    // says another, the caller is responsible for the precedence.
+    // We treat a default-mode destination as "unset" and apply the
+    // config value; subsequent merges against a non-default should
+    // no-op.
+    if *mode != SandboxMode::default() {
+        return Ok(());
+    }
+    *mode = parse_sandbox_mode(raw)?;
+    Ok(())
+}
+
+/// Apply sandbox-related artefacts to the bundle **before** signing
+/// runs. This is a separate step from `run_post_bundle` because the
+/// emitted entitlements plist (App Store variant) is the artefact
+/// `codesign` consumes — we cannot write the file after `codesign`
+/// has already wrapped the bundle.
+///
+/// P-36 calls this unconditionally (it short-circuits when the
+/// caller passed a custom `--entitlements` path, or when sandbox
+/// mode is `Off`).
+pub fn apply_sandbox_artefacts(
+    app_bundle: &Path,
+    app_name: &str,
+    app_version: &str,
+    opts: &MacosBundleOptions,
+    caps: &AppStoreCapabilities,
+) -> Result<(), String> {
+    // Sandbox artefacts are macOS-specific. On other hosts the
+    // step is a no-op so cross-platform CI runs don't trip on it.
+    if !cfg!(target_os = "macos") {
+        return Ok(());
+    }
+    if !app_bundle.exists() {
+        // Other targets (e.g. when running with `--target
+        // linux-appimage` on macOS) never produce an `.app`, so
+        // we silently skip.
+        return Ok(());
+    }
+    if opts.entitlements.is_some() {
+        // Caller supplied their own entitlements plist. Honour it
+        // verbatim — App Store augmentation still applies to
+        // Info.plist because that's a store-validation concern
+        // independent of the entitlements file.
+        if opts.sandbox == SandboxMode::AppStore {
+            let copyright = format!("Copyright © 2026 {}. All rights reserved.", app_name);
+            augment_info_plist_for_app_store(app_bundle, "public.app-category.developer-tools", &copyright)?;
+            println!(
+                "  ✅ Augmented Info.plist with App Store keys (using caller's --entitlements plist)"
+            );
+        }
+        return Ok(());
+    }
+    let resources = app_bundle.join("Contents").join("Resources");
+    let entitlements_path = resources.join("Ferrumite.entitlements");
+    if opts.sandbox == SandboxMode::AppStore {
+        write_app_store_entitlements(&entitlements_path, caps)?;
+        let copyright = format!("Copyright © 2026 {}. All rights reserved.", app_name);
+        augment_info_plist_for_app_store(
+            app_bundle,
+            "public.app-category.developer-tools",
+            &copyright,
+        )?;
+        println!(
+            "  ✅ App Store entitlements emitted to {} (version {}, app-sandbox=true)",
+            entitlements_path.display(),
+            app_version
+        );
+    } else {
+        // Off mode preserves the legacy default. We re-write only
+        // if the file is absent so a developer who hand-edited a
+        // previous plist is not clobbered by `ferrumite bundle`.
+        if !entitlements_path.exists() {
+            fs::create_dir_all(&resources)
+                .map_err(|e| format!("create {}: {e}", resources.display()))?;
+            write_default_entitlements(&entitlements_path)?;
+        }
+    }
+    Ok(())
+}
 ///   1. Sign the `.app` (and any nested frameworks).
 ///   2. Sign the `.dmg` if it was produced.
 ///   3. Notarise + staple the `.dmg` if `--notarize` was passed.
@@ -313,6 +472,241 @@ fn write_default_entitlements(path: &Path) -> Result<(), String> {
     f.write_all(BODY.as_bytes())
         .map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(())
+}
+
+/// Render the App Store–ready entitlements plist (P-36). The body
+/// is **not** a verbatim constant because `capabilities` can be
+/// toggled per project via `merge_app_store_capabilities_from_
+/// config` — that's the only way App-Sandbox-compatible
+/// entitlements surface to Apple without breaking the rest of the
+/// Ferrumite runtime.
+///
+/// App Store rules we encode:
+///   * `com.apple.security.app-sandbox = <true/>` — required.
+///     Apple rejects bundles without it on submission.
+///   * `com.apple.security.network.client = <true/>` — outbound
+///     HTTP for the auto-updater.
+///   * `com.apple.security.files.user-selected.read-write = <true/>`
+///     — open/save dialogs without exposing `~/Documents`.
+///   * `com.apple.security.device.audio-input = <true/>` — the
+///     `<key>` is honoured even without recording so media-style
+///     apps pass validation.
+///
+/// We deliberately **do not** include `allow-jit`,
+/// `allow-unsigned-executable-memory`, or
+/// `disable-library-validation` — App-Sandbox rejects them. The
+/// Servo runtime has to accept this trade-off on the App Store
+/// branch: Cranelift falls back to the interpreter, Servo
+/// continues shipping its own frameworks signed in-tact.
+pub fn render_app_store_entitlements(caps: &AppStoreCapabilities) -> String {
+    let network = if caps.network {
+        "    <key>com.apple.security.network.client</key>\n    <true/>\n"
+    } else {
+        ""
+    };
+    let user_files = if caps.user_selected_files {
+        "    <key>com.apple.security.files.user-selected.read-write</key>\n    <true/>\n"
+    } else {
+        ""
+    };
+    let audio = if caps.audio_input {
+        "    <key>com.apple.security.device.audio-input</key>\n    <true/>\n"
+    } else {
+        ""
+    };
+    let printing = if caps.printing {
+        "    <key>com.apple.security.print</key>\n    <true/>\n"
+    } else {
+        ""
+    };
+    let camera = if caps.camera {
+        "    <key>com.apple.security.device.camera</key>\n    <true/>\n"
+    } else {
+        ""
+    };
+    let bluetooth = if caps.bluetooth {
+        "    <key>com.apple.security.device.bluetooth</key>\n    <true/>\n"
+    } else {
+        ""
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Required: App Sandbox. -->
+    <key>com.apple.security.app-sandbox</key>
+    <true/>
+{network}{user_files}{audio}{printing}{camera}{bluetooth}</dict>
+</plist>
+"#,
+        network = network,
+        user_files = user_files,
+        audio = audio,
+        printing = printing,
+        camera = camera,
+        bluetooth = bluetooth,
+    )
+}
+
+/// App-Sandbox capability toggles. Defaults are the smallest set
+/// Apple will accept for a Ferrumite app on the store. Use
+/// `merge_app_store_capabilities_from_config` to override from
+/// `ferrum.config.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppStoreCapabilities {
+    pub network: bool,
+    pub user_selected_files: bool,
+    pub audio_input: bool,
+    pub printing: bool,
+    pub camera: bool,
+    pub bluetooth: bool,
+}
+
+impl Default for AppStoreCapabilities {
+    fn default() -> Self {
+        Self {
+            network: true,
+            user_selected_files: true,
+            audio_input: false,
+            printing: false,
+            camera: false,
+            bluetooth: false,
+        }
+    }
+}
+
+impl AppStoreCapabilities {
+    /// Returns `true` only when **every** capability is at its
+    /// default value. Lets the config-merge helper detect "unset
+    /// vs explicitly-disabled" without boolean ambiguity.
+    pub fn is_default(&self) -> bool {
+        self == &Self::default()
+    }
+}
+
+/// Merge App Store capability toggles out of
+/// `ferrum.config.json::macos.sandbox.capabilities`. JSON keys are
+/// `network`, `user_selected_files`, `audio_input`, `printing`,
+/// `camera`, `bluetooth` — booleans. Missing keys leave the
+/// destination unchanged; CLI / programmatic overrides win.
+pub fn merge_app_store_capabilities_from_config(
+    caps: &mut AppStoreCapabilities,
+    config: &serde_json::Value,
+) {
+    let cap_obj = match config
+        .get("macos")
+        .and_then(|v| v.get("sandbox"))
+        .and_then(|v| v.get("capabilities"))
+        .and_then(|v| v.as_object())
+    {
+        Some(m) => m,
+        None => return,
+    };
+    if let Some(b) = cap_obj.get("network").and_then(|v| v.as_bool()) {
+        caps.network = b;
+    }
+    if let Some(b) = cap_obj.get("user_selected_files").and_then(|v| v.as_bool()) {
+        caps.user_selected_files = b;
+    }
+    if let Some(b) = cap_obj.get("audio_input").and_then(|v| v.as_bool()) {
+        caps.audio_input = b;
+    }
+    if let Some(b) = cap_obj.get("printing").and_then(|v| v.as_bool()) {
+        caps.printing = b;
+    }
+    if let Some(b) = cap_obj.get("camera").and_then(|v| v.as_bool()) {
+        caps.camera = b;
+    }
+    if let Some(b) = cap_obj.get("bluetooth").and_then(|v| v.as_bool()) {
+        caps.bluetooth = b;
+    }
+}
+
+/// Write the App-Store entitlements to `path`. Always uses the
+/// App-Sandbox variant — never the development one.
+pub fn write_app_store_entitlements(
+    path: &Path,
+    caps: &AppStoreCapabilities,
+) -> Result<(), String> {
+    let body = render_app_store_entitlements(caps);
+    let mut f = fs::File::create(path)
+        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    f.write_all(body.as_bytes())
+        .map_err(|e| format!("write {}: {e}", path.display()))?;
+    Ok(())
+}
+
+/// Augment the existing `Info.plist` with the App Store required
+/// keys (`LSApplicationCategoryType`, `NSHumanReadableCopyright`,
+/// `LSMinimumSystemVersion`). Existing keys are preserved; new
+/// keys are appended before the closing `</dict>`.
+///
+/// Returns the path to the augmented plist on success. The
+/// implementation is a careful tag-aware merge — we do **not** use
+/// an XML parser because the runtime profile strings can contain
+/// arbitrary XML and the Info.plist we ship from `bundle_project`
+/// is a single, well-known template.
+pub fn augment_info_plist_for_app_store(
+    app_bundle: &Path,
+    category: &str,
+    copyright: &str,
+) -> Result<PathBuf, String> {
+    let info_plist = app_bundle.join("Contents").join("Info.plist");
+    if !info_plist.exists() {
+        return Err(format!(
+            "Info.plist not found at {} — bundle layout is invalid",
+            info_plist.display()
+        ));
+    }
+    let body = fs::read_to_string(&info_plist)
+        .map_err(|e| format!("read {}: {e}", info_plist.display()))?;
+
+    // Build the insertions. We deliberately write them in
+    // alphabetical key order so plutil diff output is stable.
+    let insertion = format!(
+        "    <key>LSApplicationCategoryType</key>\n\
+         \x20   <string>{category}</string>\n\
+         \x20   <key>LSMinimumSystemVersion</key>\n\
+         \x20   <string>11.0</string>\n\
+         \x20   <key>NSHumanReadableCopyright</key>\n\
+         \x20   <string>{copyright}</string>\n\
+         \x20",
+        category = xml_escape(category),
+        copyright = xml_escape(copyright),
+    );
+
+    // Locate the closing `</dict>` and insert the new keys before
+    // it. We walk by hand because Info.plist can be hand-written
+    // by users and is small (we don't try to be a general XML
+    // parser).
+    let needle = "</dict>";
+    let idx = body
+        .rfind(needle)
+        .ok_or_else(|| format!("Info.plist at {} has no </dict> closing tag", info_plist.display()))?;
+    let mut new_body = String::with_capacity(body.len() + 256);
+    new_body.push_str(&body[..idx]);
+    new_body.push_str(&insertion);
+    new_body.push_str(&body[idx..]);
+
+    fs::write(&info_plist, new_body)
+        .map_err(|e| format!("write {}: {e}", info_plist.display()))?;
+    Ok(info_plist)
+}
+
+fn xml_escape(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// Sign every `*.framework` nested under `<app>/Contents/Frameworks`.
@@ -702,5 +1096,397 @@ mod tests {
             ..Default::default()
         };
         run_post_bundle(&app, None, &opts).expect("dry-run w/o sign must be a no-op");
+    }
+
+    // ---- P-36 tests ----
+
+    fn s(x: &str) -> String {
+        x.to_string()
+    }
+
+    #[test]
+    fn parse_sandbox_mode_accepts_all_aliases() {
+        assert_eq!(parse_sandbox_mode("off").unwrap(), SandboxMode::Off);
+        assert_eq!(parse_sandbox_mode("OFF").unwrap(), SandboxMode::Off);
+        assert_eq!(parse_sandbox_mode("developer").unwrap(), SandboxMode::Off);
+        assert_eq!(parse_sandbox_mode("dev").unwrap(), SandboxMode::Off);
+        assert_eq!(parse_sandbox_mode("none").unwrap(), SandboxMode::Off);
+        assert_eq!(
+            parse_sandbox_mode("app-store").unwrap(),
+            SandboxMode::AppStore
+        );
+        assert_eq!(
+            parse_sandbox_mode("appstore").unwrap(),
+            SandboxMode::AppStore
+        );
+        assert_eq!(parse_sandbox_mode("store").unwrap(), SandboxMode::AppStore);
+        assert_eq!(parse_sandbox_mode("sandbox").unwrap(), SandboxMode::AppStore);
+    }
+
+    #[test]
+    fn parse_sandbox_mode_rejects_unknown_values() {
+        let err = parse_sandbox_mode("production").unwrap_err();
+        assert!(err.contains("--sandbox must be one of"));
+    }
+
+    #[test]
+    fn argv_parser_supports_sandbox_long_and_equals_forms() {
+        let opts = parse_macos_bundle_opts(&args(["--sandbox", "app-store"])).unwrap();
+        assert_eq!(opts.sandbox, SandboxMode::AppStore);
+
+        let opts =
+            parse_macos_bundle_opts(&args(["--sandbox=off"])).unwrap();
+        assert_eq!(opts.sandbox, SandboxMode::Off);
+
+        // Missing value rejected.
+        let err = parse_macos_bundle_opts(&args(["--sandbox"])).unwrap_err();
+        assert!(err.contains("missing value"));
+    }
+
+    #[test]
+    fn argv_parser_rejects_sandbox_bogus_value() {
+        let err = parse_macos_bundle_opts(&args(["--sandbox=foo"])).unwrap_err();
+        assert!(err.contains("--sandbox must be one of"));
+    }
+
+    #[test]
+    fn render_app_store_entitlements_contains_app_sandbox_key() {
+        let caps = AppStoreCapabilities::default();
+        let body = render_app_store_entitlements(&caps);
+        for must in [
+            "com.apple.security.app-sandbox",
+            "<true/>",
+            "com.apple.security.network.client",
+            "com.apple.security.files.user-selected.read-write",
+        ] {
+            assert!(body.contains(must), "missing {must} in {body}");
+        }
+    }
+
+    #[test]
+    fn render_app_store_entitlements_omits_optional_caps_when_off() {
+        let caps = AppStoreCapabilities::default(); // audio_input=false, etc.
+        let body = render_app_store_entitlements(&caps);
+        assert!(!body.contains("com.apple.security.device.audio-input"));
+        assert!(!body.contains("com.apple.security.print"));
+        assert!(!body.contains("com.apple.security.device.camera"));
+        assert!(!body.contains("com.apple.security.device.bluetooth"));
+    }
+
+    #[test]
+    fn render_app_store_entitlements_omits_jit_and_disable_library_validation() {
+        // The App Store variant MUST NOT include JIT or
+        // library-validation-disabling entitlements because App
+        // Sandbox rejects them.
+        let caps = AppStoreCapabilities {
+            network: true,
+            user_selected_files: true,
+            audio_input: true,
+            printing: true,
+            camera: true,
+            bluetooth: true,
+        };
+        let body = render_app_store_entitlements(&caps);
+        assert!(!body.contains("com.apple.security.cs.allow-jit"));
+        assert!(!body.contains("com.apple.security.cs.disable-library-validation"));
+        assert!(!body.contains("allow-unsigned-executable-memory"));
+        // Audio + camera + bluetooth included because we set them.
+        assert!(body.contains("com.apple.security.device.audio-input"));
+        assert!(body.contains("com.apple.security.device.camera"));
+        assert!(body.contains("com.apple.security.device.bluetooth"));
+        assert!(body.contains("com.apple.security.print"));
+    }
+
+    #[test]
+    fn app_store_capabilities_default_omits_audio() {
+        // Sensible default: media-style app store bundle allows
+        // network (auto-updater) + user-selected files (open/save
+        // dialogs) — but NOT audio, which requires an opt-in so
+        // App Store review doesn't fail apps that don't record.
+        let caps = AppStoreCapabilities::default();
+        assert!(caps.network);
+        assert!(caps.user_selected_files);
+        assert!(!caps.audio_input);
+        assert!(!caps.printing);
+        assert!(!caps.camera);
+        assert!(!caps.bluetooth);
+    }
+
+    #[test]
+    fn merge_app_store_capabilities_from_config_applies_booleans() {
+        let mut caps = AppStoreCapabilities::default();
+        let cfg = serde_json::json!({
+            "macos": {
+                "sandbox": {
+                    "capabilities": {
+                        "audio_input": true,
+                        "printing": true,
+                        "bluetooth": true
+                    }
+                }
+            }
+        });
+        merge_app_store_capabilities_from_config(&mut caps, &cfg);
+        assert!(caps.audio_input);
+        assert!(caps.printing);
+        assert!(caps.bluetooth);
+        // Untouched.
+        assert!(caps.network);
+        assert!(caps.user_selected_files);
+        assert!(!caps.camera);
+    }
+
+    #[test]
+    fn merge_app_store_capabilities_from_config_handles_missing_section() {
+        let mut caps = AppStoreCapabilities::default();
+        let cfg = serde_json::json!({ "app": { "name": "x" } });
+        merge_app_store_capabilities_from_config(&mut caps, &cfg);
+        assert_eq!(caps, AppStoreCapabilities::default());
+    }
+
+    #[test]
+    fn merge_sandbox_mode_from_config_populates_unset_mode() {
+        let mut mode = SandboxMode::default();
+        let cfg = serde_json::json!({
+            "macos": { "sandbox": "app-store" }
+        });
+        merge_sandbox_mode_from_config(&mut mode, &cfg).unwrap();
+        assert_eq!(mode, SandboxMode::AppStore);
+    }
+
+    #[test]
+    fn merge_sandbox_mode_from_config_cli_wins() {
+        // CLI already set AppStore explicitly — config says "off";
+        // the config merge must NOT clobber the CLI choice.
+        let mut mode = SandboxMode::AppStore;
+        let cfg = serde_json::json!({
+            "macos": { "sandbox": "off" }
+        });
+        merge_sandbox_mode_from_config(&mut mode, &cfg).unwrap();
+        assert_eq!(mode, SandboxMode::AppStore);
+    }
+
+    #[test]
+    fn merge_sandbox_mode_from_config_handles_missing_section() {
+        let mut mode = SandboxMode::default();
+        let cfg = serde_json::json!({ "app": {} });
+        merge_sandbox_mode_from_config(&mut mode, &cfg).unwrap();
+        assert_eq!(mode, SandboxMode::default());
+    }
+
+    #[test]
+    fn merge_sandbox_mode_from_config_propagates_invalid_value() {
+        let mut mode = SandboxMode::default();
+        let cfg = serde_json::json!({
+            "macos": { "sandbox": "weird" }
+        });
+        let err = merge_sandbox_mode_from_config(&mut mode, &cfg).unwrap_err();
+        assert!(err.contains("--sandbox must be one of"));
+    }
+
+    #[test]
+    fn write_app_store_entitlements_round_trips_as_plist() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("e.entitlements");
+        let caps = AppStoreCapabilities::default();
+        write_app_store_entitlements(&path, &caps).unwrap();
+        let body = fs::read_to_string(&path).unwrap();
+        assert!(body.contains("com.apple.security.app-sandbox"));
+        // Plist well-formedness sanity check (we don't bring in
+        // a plist parser — open + close tags balance).
+        assert_eq!(body.matches("<dict>").count(), 1);
+        assert!(body.matches("</dict>").count() == 1);
+    }
+
+    #[test]
+    fn write_app_store_entitlements_respects_caps() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("e.entitlements");
+        let caps = AppStoreCapabilities {
+            audio_input: true,
+            ..Default::default()
+        };
+        write_app_store_entitlements(&path, &caps).unwrap();
+        let body = fs::read_to_string(&path).unwrap();
+        assert!(body.contains("com.apple.security.device.audio-input"));
+    }
+
+    #[test]
+    fn augment_info_plist_for_app_store_inserts_required_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("App.app");
+        let contents = app.join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleName</key>
+    <string>MyApp</string>
+</dict>
+</plist>
+"#;
+        std::fs::write(contents.join("Info.plist"), plist).unwrap();
+
+        let copyright = "Copyright © 2026 Acme. All rights reserved.";
+        let result =
+            augment_info_plist_for_app_store(&app, "public.app-category.developer-tools", copyright)
+                .unwrap();
+        let body = std::fs::read_to_string(&result).unwrap();
+        for must in [
+            "LSApplicationCategoryType",
+            "public.app-category.developer-tools",
+            "LSMinimumSystemVersion",
+            "NSHumanReadableCopyright",
+            "Copyright © 2026 Acme",
+            "<key>CFBundleName</key>", // original preserved
+        ] {
+            assert!(body.contains(must), "missing {must}\n{body}");
+        }
+    }
+
+    #[test]
+    fn augment_info_plist_escapes_xml_reserved_characters() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("App.app");
+        let contents = app.join("Contents");
+        std::fs::create_dir_all(&contents).unwrap();
+        let plist = r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+</dict>
+</plist>
+"#;
+        std::fs::write(contents.join("Info.plist"), plist).unwrap();
+
+        let category = "public.app-category.developer-tools";
+        let copyright = "Foo & Bar <Corp> \"LLC\"";
+        augment_info_plist_for_app_store(&app, category, copyright).unwrap();
+        let body = std::fs::read_to_string(contents.join("Info.plist")).unwrap();
+        assert!(body.contains("Foo &amp; Bar &lt;Corp&gt; &quot;LLC&quot;"));
+    }
+
+    #[test]
+    fn augment_info_plist_errors_on_missing_info() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("App.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let err =
+            augment_info_plist_for_app_store(&app, "x", "y").unwrap_err();
+        assert!(err.contains("Info.plist not found"));
+    }
+
+    #[test]
+    fn apply_sandbox_artefacts_writes_default_entitlements_when_off() {
+        // Gates on cfg!(target_os = "macos") so we render the
+        // entitlements *string* directly to a temp path instead.
+        let body = if cfg!(target_os = "macos") {
+            let dir = tempfile::tempdir().unwrap();
+            let app = dir.path().join("App.app");
+            let contents = app.join("Contents");
+            let resources = contents.join("Resources");
+            std::fs::create_dir_all(&resources).unwrap();
+            std::fs::write(
+                contents.join("Info.plist"),
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict></dict></plist>",
+            )
+            .unwrap();
+            let opts = MacosBundleOptions::default(); // sandbox = Off
+            let caps = AppStoreCapabilities::default();
+            apply_sandbox_artefacts(&app, "myapp", "0.1.0", &opts, &caps).unwrap();
+            std::fs::read_to_string(resources.join("Ferrumite.entitlements")).unwrap()
+        } else {
+            // Off-target: the function is a no-op so we render
+            // the plist directly and assert its content.
+            write_default_to_temp()
+        };
+        assert!(body.contains("com.apple.security.cs.allow-jit"));
+        assert!(!body.contains("com.apple.security.app-sandbox"));
+    }
+
+    #[test]
+    fn apply_sandbox_artefacts_writes_app_store_entitlements_when_app_store() {
+        let body = if cfg!(target_os = "macos") {
+            let dir = tempfile::tempdir().unwrap();
+            let app = dir.path().join("App.app");
+            let contents = app.join("Contents");
+            let resources = contents.join("Resources");
+            std::fs::create_dir_all(&resources).unwrap();
+            std::fs::write(
+                contents.join("Info.plist"),
+                "<?xml version=\"1.0\"?><plist version=\"1.0\"><dict></dict></plist>",
+            )
+            .unwrap();
+            let opts = MacosBundleOptions {
+                sandbox: SandboxMode::AppStore,
+                ..Default::default()
+            };
+            let caps = AppStoreCapabilities::default();
+            apply_sandbox_artefacts(&app, "myapp", "0.1.0", &opts, &caps).unwrap();
+            std::fs::read_to_string(resources.join("Ferrumite.entitlements")).unwrap()
+        } else {
+            render_app_store_entitlements(&AppStoreCapabilities::default())
+        };
+        assert!(body.contains("com.apple.security.app-sandbox"));
+    }
+
+    #[test]
+    fn apply_sandbox_artefacts_respects_caller_entitlements_path() {
+        // On macOS: the function does NOT overwrite the caller's
+        // plist even in App Store mode. On other hosts: just
+        // confirm the caller's file is intact after the no-op.
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("App.app");
+        let _contents = app.join("Contents");
+        let custom = dir.path().join("mine.entitlements");
+        std::fs::write(
+            &custom,
+            "<plist><dict><key>SENTINEL</key></dict></plist>",
+        )
+        .unwrap();
+
+        let opts = MacosBundleOptions {
+            sandbox: SandboxMode::AppStore,
+            entitlements: Some(custom.clone()),
+            ..Default::default()
+        };
+        let caps = AppStoreCapabilities::default();
+        apply_sandbox_artefacts(&app, "myapp", "0.1.0", &opts, &caps).unwrap();
+        let body = std::fs::read_to_string(&custom).unwrap();
+        assert!(body.contains("SENTINEL"));
+    }
+
+    #[test]
+    fn apply_sandbox_artefacts_noop_on_non_macos() {
+        // The function short-circuits on non-macOS hosts. The test
+        // asserts the function never panics and never writes
+        // anything when the App.app just got created.
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().join("App.app");
+        std::fs::create_dir_all(&app).unwrap();
+        let opts = MacosBundleOptions {
+            sandbox: SandboxMode::AppStore,
+            ..Default::default()
+        };
+        let caps = AppStoreCapabilities::default();
+        apply_sandbox_artefacts(&app, "myapp", "0.1.0", &opts, &caps).unwrap();
+        if !cfg!(target_os = "macos") {
+            let ent = app.join("Contents").join("Resources").join("Ferrumite.entitlements");
+            assert!(!ent.exists());
+        }
+    }
+
+    fn write_default_to_temp() -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("e.entitlements");
+        write_default_entitlements(&path).unwrap();
+        std::fs::read_to_string(&path).unwrap()
+    }
+
+    #[test]
+    fn sandbox_mode_default_is_off() {
+        let m: SandboxMode = Default::default();
+        assert_eq!(m, SandboxMode::Off);
     }
 }
