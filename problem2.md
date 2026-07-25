@@ -357,10 +357,33 @@
   - **Workspace test result:** `cargo test -p ferrum-core --lib` ⇒ **47 passed, 0 failed** (40 pre-existing + 7 new).
 
 ### P-38 — Full Native Dialogs Typed Parity
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar Q)
 - **evidence:** `os.ts` types are currently `unknown`.
 - **Done when:** `@ferrumite/api` exports strict TypeScript interfaces for all dialogs (open, save, message), matching the Rust `DialogFilter` and `MessageOpts` structures exactly.
+- **What landed:**
+  - **`packages/api/src/os.ts`** — every dialog method now uses a strict, exported TypeScript interface (no more `unknown`):
+    - `DialogFilter { name: string; extensions: string[] }` — matches the Rust `DialogFilter` 1:1.
+    - `OpenFileOptions { title?, initialDirectory?, initialFileName?, filters? }` — single- and multi-select share this shape; `multiple` is set by the called method, not the caller.
+    - `OpenFolderOptions { title?, initialDirectory? }` — folder picker.
+    - `SaveFileOptions { title?, initialDirectory?, initialFileName?, filters?, defaultExtension? }` — `defaultExtension` is appended when the user omits one.
+    - `MessageLevel = 'info' | 'warning' | 'error'` — the JS mirror of the wire `DialogLevel` enum (kebab-case serde).
+    - `MessageOptions { title?, message (required), level?, buttons?, defaultButton?, cancelButton? }` — `message` is required; `defaultButton` / `cancelButton` are platform-advisory (logged on platforms whose native dialog doesn't expose the knob).
+    - `MessageResponse = 'ok' | 'cancel' | { custom: string }` — discriminated union: `'ok'` / `'cancel'` are sentinels; `custom` carries the user-clicked button label.
+    - `DialogPathResult = string | null`, `DialogPathsResult = string[] | null` — file/folder picker return shapes (null = user cancelled).
+    - `NotificationSpec` — strict typed shape for the sibling `notification` API (kept in the same module for ergonomic co-import).
+  - **Return types** — every dialog method is now explicitly typed: `openFile` / `openFolder` / `saveFile` resolve to `Promise<DialogPathResult>`, `openFiles` to `Promise<DialogPathsResult>`, `message` to `Promise<MessageResponse>`. `notification` resolves to `Promise<void>`; `clipboard` / `shell` are typed as well (`unknown` removed everywhere).
+  - **`packages/api/src/os_types_test.ts`** — new compile-time test pinning every strictness invariant with `@ts-expect-error`:
+    - `DialogFilter.extensions` rejects non-string arrays.
+    - `OpenFileOptions.initialDirectory` rejects non-strings.
+    - `SaveFileOptions.defaultExtension` rejects booleans.
+    - `MessageOptions.message` is required (omitting is an error).
+    - `MessageOptions.level` rejects values outside the union.
+    - `MessageResponse` narrowing works: the `custom` branch is narrowed to `{ custom: string }`.
+    - All five dialog methods accept their typed options and resolve to the documented return types.
+    - Any future relaxation of these guarantees makes `bunx tsc --noEmit` fail loudly in CI.
+  - **No Rust changes** — the IPC structs in `crates/ferrum-ipc-protocol/src/messages.rs` and the Rust types in `crates/ferrum-os/src/dialogs.rs` were already 1:1 with the new TS shapes. P-38 was a pure JS-side typing fix; the wire format is unchanged (shim still translates camelCase ↔ snake_case).
+  - **CI** — `bunx tsc --noEmit` and `bun run test` (the existing `test_drift.js` shim-vs-manifest check) both pass on the new surface.
 
 ### P-39 — Node-like FS & OS Parity
 - **status:** `unsolved`
