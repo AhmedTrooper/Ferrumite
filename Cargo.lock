@@ -2991,6 +2991,7 @@ name = "ferrumite-cli"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "ferrum-single-instance",
  "futures-util",
  "hyper",
  "reqwest",

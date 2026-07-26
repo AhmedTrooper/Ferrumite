@@ -14,13 +14,13 @@
 | N. Modern Dev Experience (HMR/Vite) | 10 | 7 | 3 | P-30 ✅, P-31 ✅, P-32 ✅ |
 | O. Packaging Pipeline & Distribution | 12 | 12 | 0 | P-33 ✅, P-34 ✅, P-35 ✅ |
 | P. Hardened Security & Isolation | 8 | 4 | 4 | P-36 ✅, P-37 |
-| Q. Deep API & OS Parity | 8 | 0 | 8 | P-38, P-39, P-40 |
+| Q. Deep API & OS Parity | 8 | 2 | 6 | P-38, P-39, P-40 ✅ |
 | R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **23** | **27** | **P-30 ✅ … P-36 ✅, …** |
+| **Total Phase 2** | **50** | **25** | **25** | **P-30 ✅ … P-40 ✅, …** |
 
-**Current Phase 2 completeness:** 23 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 23% = 73% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 25 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 25% = 75% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -393,10 +393,11 @@
 - **Done when:** `@ferrumite/api` implements a full suite of Node-compatible FS and OS methods, safely backed by enforcer-gated IPC calls.
 
 ### P-40 — Deep Linking (Custom URI Schemes) Fully Integrated
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +2 (Pillar Q)
 - **evidence:** Single-instance code exists, but OS-level URI registration is incomplete.
 - **Done when:** Apps can register `myapp://` in `ferrum.config.json` and cleanly receive deep-link events in JS on Windows, Mac, and Linux.
+- **What landed:** Config-driven scheme validation and registration metadata for macOS `Info.plist`, Linux desktop/Snap/Flatpak packages, Windows NSIS/MSI registry entries, and MSIX protocol extensions. Added typed JavaScript deep-link and secondary-instance events. Runtime cold-start and warm-start forwarding uses the existing single-instance IPC path. Verified with `cargo check`, 90 focused Rust tests, TypeScript checks, shim drift checks, and a 30-second release app launch.
 
 ### P-41 — Custom Protocol Handlers (`ferrum://`)
 - **status:** `unsolved`

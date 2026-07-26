@@ -6,6 +6,7 @@ use std::process::{Command, exit};
 mod bundle_linux;
 mod bundle_macos;
 mod bundle_windows;
+mod deep_links;
 mod dev;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -769,6 +770,7 @@ fn bundle_project(
     if let Some(cfg) = raw_config.as_ref() {
         bundle_linux::merge_from_config(&mut effective_linux_opts, cfg);
     }
+    let deep_links = deep_links::from_config(raw_config.as_ref(), &app_name)?;
 
     println!("   App Name: {}", app_name);
     println!("   App Version: {}", app_version);
@@ -862,9 +864,11 @@ fn bundle_project(
     // Generate OS-specific distribution packages (AppImage, DMG, NSIS)
     match target {
         "linux-appimage" | "linux" => {
-            let desktop_content = format!(
-                "[Desktop Entry]\nType=Application\nName={}\nExec={}\nIcon={}\nCategories=Utility;\nTerminal=false\n",
-                app_name, exe_name, app_name
+            let desktop_content = bundle_linux::render_desktop_entry(
+                &app_name,
+                &exe_name,
+                &app_name,
+                &deep_links.schemes,
             );
             let desktop_path = stage_dir.join(format!("{}.desktop", app_name));
             fs::write(&desktop_path, desktop_content)?;
@@ -927,6 +931,7 @@ fn bundle_project(
                 &app_version,
                 &effective_linux_opts,
                 &default_plugs,
+                &deep_links.schemes,
             )?;
             let snap_path = bundle_dir.join(format!("{}_{}.snap", app_name, app_version));
             bundle_linux::run_snapcraft(&project_dir, &snap_path, effective_linux_opts.dry_run)?;
@@ -951,6 +956,8 @@ fn bundle_project(
                 &app_version,
                 &effective_linux_opts,
                 &default_finish_args,
+                &deep_links.bundle_id,
+                &deep_links.schemes,
             )?;
             let repo_dir = bundle_dir.join("flatpak-repo");
             let build_dir = bundle_dir.join("flatpak-build");
@@ -1011,6 +1018,13 @@ fn bundle_project(
                 exe_name, app_name.to_lowercase(), app_name, app_version
             );
             fs::write(contents_dir.join("Info.plist"), info_plist)?;
+            if !deep_links.schemes.is_empty() {
+                ferrum_single_instance::bundle::write_macos_info_plist(
+                    &contents_dir.join("Info.plist"),
+                    &deep_links.bundle_id,
+                    &deep_links.schemes,
+                )?;
+            }
             println!("✅ Created macOS .app bundle: {}", app_bundle_dir.display());
 
             // DMG path declared up-front so the post-bundle signing
@@ -1070,6 +1084,10 @@ fn bundle_project(
             }
         }
         "windows-nsis" | "windows" => {
+            let protocol_install = bundle_windows::render_nsis_protocol_install(
+                &exe_name,
+                &deep_links.schemes,
+            );
             let nsi_content = format!(
                 r#"; NSIS Installer script for {app_name}
 OutFile "{app_name}-{app_version}-setup.exe"
@@ -1081,10 +1099,12 @@ Section "MainSection" SEC01
   File /r "ui\*.*"
   SetOutPath "$INSTDIR"
   File "ferrum.config.json"
+{protocol_install}
 SectionEnd
 "#,
                 app_name = app_name,
-                app_version = app_version
+                app_version = app_version,
+                protocol_install = protocol_install,
             );
             let nsi_path = stage_dir.join("installer.nsi");
             fs::write(&nsi_path, nsi_content)?;
@@ -1123,6 +1143,7 @@ SectionEnd
                 &app_version,
                 &effective_win_opts,
                 &publisher_display_name,
+                &deep_links.schemes,
             )?;
             let msix_path =
                 bundle_dir.join(format!("{}-{}.msix", app_name, app_version));
@@ -1138,6 +1159,7 @@ SectionEnd
                 &app_name,
                 &app_version,
                 &exe_name,
+                &deep_links.schemes,
             )?;
             let wxs = wix_dir.join(format!("{}.wxs", app_name));
             let _wixobj = bundle_windows::run_candle(&wxs, &wix_dir, effective_win_opts.dry_run)?;
@@ -1154,4 +1176,3 @@ SectionEnd
     println!("🎉 Bundling complete! Output directory: {}", bundle_dir.display());
     Ok(())
 }
-

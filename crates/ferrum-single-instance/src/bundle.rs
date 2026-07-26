@@ -49,9 +49,10 @@ pub fn write_macos_info_plist(
         "\n<!-- FERRUMITE_URL_TYPES_BEGIN -->\n{}\n<!-- FERRUMITE_URL_TYPES_END -->\n",
         url_types
     );
-    // Insert before closing </plist>.
-    let close = "</plist>";
-    let pos = xml.rfind(close).ok_or_else(|| BundleError::Io("missing </plist>".into()))?;
+    // URL types are dictionary keys and must live inside the root
+    // plist dictionary, not between `</dict>` and `</plist>`.
+    let close = "</dict>";
+    let pos = xml.rfind(close).ok_or_else(|| BundleError::Io("missing </dict>".into()))?;
     xml.insert_str(pos, &block);
     fs::write(info_plist_path, xml)
         .map_err(|e| BundleError::Io(format!("write {}: {e}", info_plist_path.display())))?;
@@ -64,9 +65,9 @@ fn render_macos_url_types(bundle_id: &str, schemes: &[String]) -> String {
     out.push_str("<key>CFBundleURLTypes</key>\n<array>\n");
     for s in schemes {
         let _ = writeln!(out, "  <dict>");
-        let _ = writeln!(out, "    <key>CFBundleURLName</key>\n    <string>{}</string>", bundle_id);
+        let _ = writeln!(out, "    <key>CFBundleURLName</key>\n    <string>{}</string>", escape_xml(bundle_id));
         let _ = writeln!(out, "    <key>CFBundleURLSchemes</key>\n    <array>");
-        let _ = writeln!(out, "      <string>{}</string>", s);
+        let _ = writeln!(out, "      <string>{}</string>", escape_xml(s));
         let _ = writeln!(out, "    </array>");
         let _ = writeln!(out, "  </dict>");
     }
@@ -179,7 +180,7 @@ pub fn write_windows_registry(
     Ok(())
 }
 
-fn validate_schemes(schemes: &[String]) -> Result<(), BundleError> {
+pub fn validate_schemes(schemes: &[String]) -> Result<(), BundleError> {
     for s in schemes {
         if s.is_empty() {
             return Err(BundleError::BadScheme("<empty>".into()));
@@ -195,6 +196,15 @@ fn validate_schemes(schemes: &[String]) -> Result<(), BundleError> {
         }
     }
     Ok(())
+}
+
+fn escape_xml(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 /// Suggested path for the macOS Info.plist within a built `.app`.
@@ -236,5 +246,20 @@ mod tests {
         // Has matching open/close tags.
         assert_eq!(xml.matches("<array>").count(), xml.matches("</array>").count());
         assert_eq!(xml.matches("<dict>").count(), xml.matches("</dict>").count());
+    }
+
+    #[test]
+    fn macos_registration_is_inserted_inside_root_dictionary() {
+        let directory = std::env::temp_dir().join(format!(
+            "ferrumite-plist-test-{}",
+            std::process::id()
+        ));
+        let path = directory.join("Info.plist");
+        fs::create_dir_all(&directory).unwrap();
+        fs::write(&path, "<plist><dict><key>Name</key><string>x</string></dict></plist>").unwrap();
+        write_macos_info_plist(&path, "com.example.app", &["myapp".into()]).unwrap();
+        let body = fs::read_to_string(&path).unwrap();
+        assert!(body.find("CFBundleURLTypes").unwrap() < body.rfind("</dict>").unwrap());
+        let _ = fs::remove_dir_all(directory);
     }
 }

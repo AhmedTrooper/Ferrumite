@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["ws"] }
+ferrum-single-instance = { version = "0.1.0", path = "../crates/ferrum-single-instance" }
 futures-util = "0.3.33"
 hyper = "1.11.0"
 reqwest = { version = "0.13.4", features = ["stream"] }

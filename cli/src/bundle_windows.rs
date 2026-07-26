@@ -381,6 +381,7 @@ pub fn build_msix_layout(
     app_version: &str,
     opts: &WindowsBundleOptions,
     publisher_display_name: &str,
+    schemes: &[String],
 ) -> Result<PathBuf, String> {
     let layout = stage_dir.join("msix_layout");
     if layout.exists() {
@@ -397,7 +398,7 @@ pub fn build_msix_layout(
     // paranoid).
     copy_dir_skipping(stage_dir, &layout, &["msix_layout"])?;
 
-    let manifest = render_appx_manifest(app_name, app_version, opts, publisher_display_name);
+    let manifest = render_appx_manifest(app_name, app_version, opts, publisher_display_name, schemes);
     fs::write(layout.join("AppxManifest.xml"), manifest)
         .map_err(|e| format!("write AppxManifest.xml: {e}"))?;
 
@@ -413,6 +414,7 @@ pub fn render_appx_manifest(
     app_version: &str,
     opts: &WindowsBundleOptions,
     publisher_display_name: &str,
+    schemes: &[String],
 ) -> String {
     let publisher = opts
         .publisher
@@ -422,6 +424,21 @@ pub fn render_appx_manifest(
     // Accept either `0.1.0` (append `.0`) or `1.2.3.4` already.
     let version_quad = to_msix_version(app_version);
     let exe_name = format!("{}.exe", app_name);
+    let protocol_extensions = schemes
+        .iter()
+        .map(|scheme| {
+            format!(
+                "      <uap:Extension Category=\"windows.protocol\" Executable=\"bin\\{exe}\" EntryPoint=\"Windows.FullTrustApplication\">\n        <uap:Protocol Name=\"{scheme}\" />\n      </uap:Extension>\n",
+                exe = escape_xml(&exe_name),
+                scheme = escape_xml(scheme),
+            )
+        })
+        .collect::<String>();
+    let extensions = if protocol_extensions.is_empty() {
+        String::new()
+    } else {
+        format!("      <Extensions>\n{protocol_extensions}      </Extensions>\n")
+    };
 
     format!(
         r#"<?xml version="1.0" encoding="utf-8"?>
@@ -460,6 +477,7 @@ pub fn render_appx_manifest(
         Square44x44Logo="Assets\Square44x44Logo.png">
         <uap:DefaultTile Wide310x150Logo="Assets\Wide310x150Logo.png" />
       </uap:VisualElements>
+{extensions}
     </Application>
   </Applications>
 
@@ -475,6 +493,7 @@ pub fn render_appx_manifest(
         display_name = escape_xml(app_name),
         publisher_display_name = escape_xml(publisher_display_name),
         exe_name = escape_xml(&exe_name),
+        extensions = extensions,
     )
 }
 
@@ -557,6 +576,7 @@ pub fn build_wix_source(
     app_name: &str,
     app_version: &str,
     app_exe: &str,
+    schemes: &[String],
 ) -> Result<PathBuf, String> {
     let wix_dir = stage_dir.join("wix");
     if wix_dir.exists() {
@@ -566,7 +586,7 @@ pub fn build_wix_source(
     fs::create_dir_all(&wix_dir)
         .map_err(|e| format!("create {}: {e}", wix_dir.display()))?;
 
-    let wxs = render_wix_product(app_name, app_version, app_exe);
+    let wxs = render_wix_product(app_name, app_version, app_exe, schemes);
     let wxs_path = wix_dir.join(format!("{}.wxs", app_name));
     fs::write(&wxs_path, wxs)
         .map_err(|e| format!("write {}: {e}", wxs_path.display()))?;
@@ -578,9 +598,25 @@ pub fn build_wix_source(
 /// `<Package>` (per-machine) so the MSI can install without a
 /// per-user elevation prompt. `<MediaTemplate>` produces a single
 /// `.cab`.
-pub fn render_wix_product(app_name: &str, app_version: &str, app_exe: &str) -> String {
+pub fn render_wix_product(
+    app_name: &str,
+    app_version: &str,
+    app_exe: &str,
+    schemes: &[String],
+) -> String {
     // WiX requires `Manufacturer` to be a literal string; we keep it
     // generic.
+    let protocol_registry = schemes
+        .iter()
+        .enumerate()
+        .map(|(index, scheme)| {
+            format!(
+                "              <RegistryKey Root=\"HKCR\" Key=\"{scheme}\" Action=\"createAndRemoveOnUninstall\">\n                <RegistryValue Type=\"string\" Value=\"URL:{scheme} Protocol\" />\n                <RegistryValue Name=\"URL Protocol\" Type=\"string\" Value=\"\" />\n                <RegistryKey Key=\"DefaultIcon\"><RegistryValue Type=\"string\" Value=\"[INSTALLDIR]bin\\{app_exe},0\" /></RegistryKey>\n                <RegistryKey Key=\"shell\\open\\command\"><RegistryValue Type=\"string\" Value=\"&quot;[INSTALLDIR]bin\\{app_exe}&quot; &quot;%1&quot;\" /></RegistryKey>\n              </RegistryKey><!-- Protocol{index} -->\n",
+                scheme = escape_xml(scheme),
+                app_exe = escape_xml(app_exe),
+            )
+        })
+        .collect::<String>();
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
@@ -616,6 +652,7 @@ pub fn render_wix_product(app_name: &str, app_version: &str, app_exe: &str) -> S
           <Directory Id="BinDir" Name="bin">
             <Component Id="AppExe" Guid="CD1A4E11-0E2F-4D9F-9C8B-FE111FB6ABCD">
               <File Id="AppExeFile" Name="{app_exe}" Source="bin\{app_exe}" KeyPath="yes" />
+{protocol_registry}
             </Component>
           </Directory>
           <Directory Id="UiDir" Name="ui">
@@ -643,7 +680,19 @@ pub fn render_wix_product(app_name: &str, app_version: &str, app_exe: &str) -> S
         app_name = escape_xml(app_name),
         app_exe = escape_xml(app_exe),
         app_version = escape_xml(app_version),
+        protocol_registry = protocol_registry,
     )
+}
+
+pub fn render_nsis_protocol_install(app_exe: &str, schemes: &[String]) -> String {
+    schemes
+        .iter()
+        .map(|scheme| {
+            format!(
+                "  WriteRegStr HKCR \"{scheme}\" \"\" \"URL:{scheme} Protocol\"\n  WriteRegStr HKCR \"{scheme}\" \"URL Protocol\" \"\"\n  WriteRegStr HKCR \"{scheme}\\DefaultIcon\" \"\" '$INSTDIR\\bin\\{app_exe},0'\n  WriteRegStr HKCR \"{scheme}\\shell\\open\\command\" \"\" '$\\\"$INSTDIR\\bin\\{app_exe}$\\\" $\\\"%1$\\\"'\n"
+            )
+        })
+        .collect()
 }
 
 /// Run `candle.exe -out <wixobj> <wxs>`.
@@ -976,7 +1025,7 @@ mod tests {
             publisher_display_name: Some(s("Acme Software")),
             ..Default::default()
         };
-        let xml = render_appx_manifest("myapp", "0.1.0", &opts, "Acme Software");
+        let xml = render_appx_manifest("myapp", "0.1.0", &opts, "Acme Software", &[]);
         // Sanity-check structural pieces. We don't test XML well-
         // formedness because we emit a single root element by
         // construction.
@@ -996,9 +1045,23 @@ mod tests {
     }
 
     #[test]
+    fn appx_manifest_registers_protocol_extensions() {
+        let opts = WindowsBundleOptions::default();
+        let xml = render_appx_manifest(
+            "myapp",
+            "1.0.0",
+            &opts,
+            "My App",
+            &["myapp".to_string()],
+        );
+        assert!(xml.contains("Category=\"windows.protocol\""));
+        assert!(xml.contains("<uap:Protocol Name=\"myapp\" />"));
+    }
+
+    #[test]
     fn render_appx_manifest_default_publisher_used_when_absent() {
         let opts = WindowsBundleOptions::default();
-        let xml = render_appx_manifest("k", "1.2.3", &opts, "k display");
+        let xml = render_appx_manifest("k", "1.2.3", &opts, "k display", &[]);
         assert!(xml.contains("Publisher=\"CN=Ferrumite\""));
         assert!(xml.contains("Version=\"1.2.3.0\""));
     }
@@ -1027,7 +1090,7 @@ mod tests {
 
     #[test]
     fn render_wix_product_contains_product_and_components() {
-        let wxs = render_wix_product("myapp", "0.1.0", "myapp.exe");
+        let wxs = render_wix_product("myapp", "0.1.0", "myapp.exe", &[]);
         for must in [
             "<Product",
             "Manufacturer=\"Ferrumite\"",
@@ -1040,6 +1103,19 @@ mod tests {
         ] {
             assert!(wxs.contains(must), "wxs missing {must}\n{wxs}");
         }
+    }
+
+    #[test]
+    fn windows_installers_register_protocol_commands() {
+        let schemes = ["myapp".to_string()];
+        let wxs = render_wix_product("myapp", "1.0.0", "myapp.exe", &schemes);
+        assert!(wxs.contains("Key=\"myapp\""));
+        assert!(wxs.contains("URL Protocol"));
+        assert!(wxs.contains("&quot;%1&quot;"));
+
+        let nsis = render_nsis_protocol_install("myapp.exe", &schemes);
+        assert!(nsis.contains("WriteRegStr HKCR \"myapp\""));
+        assert!(nsis.contains("%1"));
     }
 
     #[test]

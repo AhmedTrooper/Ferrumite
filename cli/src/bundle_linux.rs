@@ -252,6 +252,7 @@ pub fn build_snap_layout(
     app_version: &str,
     opts: &LinuxBundleOptions,
     plugs: &[String],
+    schemes: &[String],
 ) -> Result<PathBuf, String> {
     let snap_dir = stage_dir.join("snap").join(app_name);
     if snap_dir.exists() {
@@ -277,7 +278,7 @@ pub fn build_snap_layout(
         .map_err(|e| format!("write wrapper.sh: {e}"))?;
     set_unix_mode(&snap_dir.join("command-chain").join("wrapper.sh"), 0o755)?;
 
-    let desktop = render_snap_desktop(app_name);
+    let desktop = render_desktop_entry(app_name, app_name, app_name, schemes);
     fs::write(snap_dir.join("gui").join(format!("{}.desktop", app_name)), desktop)
         .map_err(|e| format!("write desktop: {e}"))?;
 
@@ -373,17 +374,32 @@ exec "$@"
     .to_string()
 }
 
-fn render_snap_desktop(app_name: &str) -> String {
+pub fn render_desktop_entry(
+    app_name: &str,
+    executable: &str,
+    icon: &str,
+    schemes: &[String],
+) -> String {
+    let mime_types = schemes
+        .iter()
+        .map(|scheme| format!("x-scheme-handler/{scheme};"))
+        .collect::<String>();
+    let url_argument = if schemes.is_empty() { "" } else { " %u" };
     format!(
         r#"[Desktop Entry]
 Type=Application
 Name={app_name}
-Exec={app_name}
-Icon={app_name}
+Exec={executable}{url_argument}
+Icon={icon}
 Categories=Utility;
 Terminal=false
+MimeType={mime_types}
 "#,
         app_name = app_name,
+        executable = executable,
+        url_argument = url_argument,
+        icon = icon,
+        mime_types = mime_types,
     )
 }
 
@@ -427,6 +443,8 @@ pub fn build_flatpak_layout(
     app_version: &str,
     opts: &LinuxBundleOptions,
     finish_args: &[String],
+    bundle_id: &str,
+    schemes: &[String],
 ) -> Result<(PathBuf, PathBuf), String> {
     let flatpak_dir = stage_dir.join("flatpak");
     if flatpak_dir.exists() {
@@ -436,7 +454,11 @@ pub fn build_flatpak_layout(
     fs::create_dir_all(&flatpak_dir)
         .map_err(|e| format!("create {}: {e}", flatpak_dir.display()))?;
 
-    let app_id = format!("com.ferrumite.{}", app_name.to_lowercase());
+    let app_id = if bundle_id.is_empty() {
+        format!("com.ferrumite.{}", app_name.to_lowercase())
+    } else {
+        bundle_id.to_string()
+    };
     let runtime = opts
         .flatpak_runtime
         .clone()
@@ -457,6 +479,11 @@ pub fn build_flatpak_layout(
     let manifest_path = flatpak_dir.join(format!("{}.json", app_id));
     fs::write(&manifest_path, manifest_json)
         .map_err(|e| format!("write manifest: {e}"))?;
+    fs::write(
+        flatpak_dir.join(format!("{app_id}.desktop")),
+        render_desktop_entry(app_name, app_name, app_name, schemes),
+    )
+    .map_err(|e| format!("write Flatpak desktop entry: {e}"))?;
 
     Ok((flatpak_dir, manifest_path))
 }
@@ -832,6 +859,20 @@ mod tests {
         ] {
             assert!(y.contains(must), "snap.yaml missing {must}\n{y}");
         }
+    }
+
+    #[test]
+    fn desktop_entry_registers_uri_schemes() {
+        let desktop = render_desktop_entry(
+            "My App",
+            "my-app",
+            "my-app",
+            &[s("myapp"), s("myapp-beta")],
+        );
+        assert!(desktop.contains("Exec=my-app %u"));
+        assert!(desktop.contains(
+            "MimeType=x-scheme-handler/myapp;x-scheme-handler/myapp-beta;"
+        ));
     }
 
     #[test]
