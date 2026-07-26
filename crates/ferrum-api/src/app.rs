@@ -520,19 +520,28 @@ impl App {
         // ── Embedded Asset Server ────────────────────────────────────────
         let build_config = self.core.config().build.clone();
         let security_csp = self.core.config().security.csp.clone();
-        tokio::spawn(async move {
-            let csp_opt = if security_csp.is_empty() { None } else { Some(security_csp) };
-            let dev_server = std::env::var("FERRUM_DEV_SERVER").ok().or(build_config.dev_server);
-            asset_server::start_asset_server(&build_config.serve_dir, dev_server, csp_opt)
-                .await;
-        });
+        let dev_server = std::env::var("FERRUM_DEV_SERVER").ok().or(build_config.dev_server.clone());
+        let use_ferrum_protocol = dev_server.is_none()
+            && build_config.asset_protocol.as_deref() == Some("ferrum");
+        if use_ferrum_protocol {
+            unsafe {
+                std::env::set_var("FERRUM_ASSET_PROTOCOL", "ferrum");
+            }
+        } else {
+            let serve_dir = build_config.serve_dir.clone();
+            tokio::spawn(async move {
+                let csp_opt = if security_csp.is_empty() { None } else { Some(security_csp) };
+                asset_server::start_asset_server(&serve_dir, dev_server, csp_opt)
+                    .await;
+            });
+        }
         // Wait for the asset server to bind its ephemeral port. We
         // poll `OnceLock::get()` for up to 5 seconds — `start_asset_server`
         // is async and we can't `await` it directly because `App::run`
         // is sync. The previous `std::thread::sleep(50ms)` was a
         // race-condition smell; this replaces it with a real wait.
         let mut waited_ms = 0u64;
-        while asset_server::port().is_none() && waited_ms < 5000 {
+        while !use_ferrum_protocol && asset_server::port().is_none() && waited_ms < 5000 {
             std::thread::sleep(std::time::Duration::from_millis(10));
             waited_ms += 10;
         }
@@ -641,13 +650,23 @@ impl App {
         let app_name = self.core.config().app.name.clone();
         let app_name_kebab = app_name.to_lowercase().replace(" ", "-");
 
-        let mut child = std::process::Command::new(helper_str_path)
+        let mut child_command = std::process::Command::new(helper_str_path);
+        child_command
             .arg("--type=app")
             .arg(format!("--bootstrap-channel={}", server_name))
-            .env("FERRUM_LOCAL_ASSET_URL", crate::asset_server::get_internal_asset_base_url())
             .env("FERRUM_APP_NAME", app_name_kebab)
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        if use_ferrum_protocol {
+            let asset_root = resolve_serve_dir_for_helper(&build_config.serve_dir)?;
+            child_command.env("FERRUM_ASSET_ROOT", asset_root);
+        } else {
+            child_command.env(
+                "FERRUM_LOCAL_ASSET_URL",
+                crate::asset_server::get_internal_asset_base_url(),
+            );
+        }
+        let mut child = child_command
             .spawn()
             .map_err(|e| {
                 FerrumError::BootstrapError(format!(
@@ -1170,6 +1189,23 @@ impl App {
         // Fallback to next to exe if all fails (it will error later on spawn)
         next_to_exe
     }
+}
+
+fn resolve_serve_dir_for_helper(serve_dir: &str) -> Result<std::path::PathBuf> {
+    let path = std::path::PathBuf::from(serve_dir);
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir()
+            .map_err(|error| FerrumError::BootstrapError(error.to_string()))?
+            .join(path)
+    };
+    path.canonicalize().map_err(|error| {
+        FerrumError::BootstrapError(format!(
+            "asset directory {} is unavailable: {error}",
+            path.display()
+        ))
+    })
 }
 
 /// Dispatch a `WindowCommand` IPC packet from Main's router to the

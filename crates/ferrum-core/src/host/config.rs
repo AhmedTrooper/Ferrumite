@@ -55,6 +55,11 @@ pub struct BuildConfig {
     /// WebView windows directly to this URL (e.g. Vite HMR dev server).
     #[serde(default)]
     pub dev_server: Option<String>,
+    /// Optional production asset transport. Set to `"ferrum"` to
+    /// load bundle assets through Servo's native protocol registry
+    /// instead of the localhost HTTP asset server.
+    #[serde(default)]
+    pub asset_protocol: Option<String>,
 }
 
 impl Default for BuildConfig {
@@ -62,6 +67,7 @@ impl Default for BuildConfig {
         Self {
             serve_dir: default_serve_dir(),
             dev_server: None,
+            asset_protocol: None,
         }
     }
 }

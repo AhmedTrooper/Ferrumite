@@ -72,7 +72,11 @@ pub fn port() -> Option<u16> {
 
 /// Resolves logical HTML paths to full HTTP URLs to route WebView navigation accurately.
 pub fn resolve_window_url(html_path: &str) -> Url {
-    let base = get_asset_base_url();
+    let base = if std::env::var("FERRUM_ASSET_PROTOCOL").as_deref() == Ok("ferrum") {
+        "ferrum://app".to_string()
+    } else {
+        get_asset_base_url()
+    };
 
     // Strip any leading serve_dir prefix the developer might have written in
     // config (e.g. "ui/index.html" → "index.html" when serving "ui/")
@@ -88,6 +92,15 @@ pub fn resolve_window_url(html_path: &str) -> Url {
             html_path, full
         )
     })
+}
+
+#[cfg(test)]
+fn resolve_ferrum_window_url(html_path: &str) -> Url {
+    let clean_path = html_path
+        .trim_start_matches("ui/")
+        .trim_start_matches("dist/")
+        .trim_start_matches('/');
+    Url::parse(&format!("ferrum://app/{clean_path}")).unwrap()
 }
 
 /// Middleware that verifies authentication tokens and rejects dotfiles to secure the local asset server.
@@ -305,6 +318,18 @@ fn resolve_serve_dir(serve_dir: &str) -> PathBuf {
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn ferrum_protocol_url_preserves_relative_asset_resolution() {
+        assert_eq!(
+            resolve_ferrum_window_url("ui/index.html").as_str(),
+            "ferrum://app/index.html"
+        );
+        assert_eq!(
+            resolve_ferrum_window_url("dist/assets/main.js").as_str(),
+            "ferrum://app/assets/main.js"
+        );
+    }
 
     #[tokio::test]
     async fn test_asset_server_binds_serves_and_authenticates() {

@@ -33,6 +33,7 @@ use servo::{
     UserContentManager, UserScript, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
     WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
 };
+use servo::protocol_handler::ProtocolRegistry;
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent as WinitWindowEvent};
@@ -1432,9 +1433,17 @@ impl AppProcess {
         let mut preferences = Preferences::default();
         preferences.layout_grid_enabled = true;
         preferences.layout_variable_fonts_enabled = true;
+        let mut protocol_registry = ProtocolRegistry::with_internal_protocols();
+        if let Some(asset_root) = std::env::var_os("FERRUM_ASSET_ROOT") {
+            let handler = crate::ferrum_protocol::FerrumProtocolHandler::new(asset_root.into())?;
+            protocol_registry
+                .register(crate::ferrum_protocol::FERRUM_SCHEME, handler)
+                .map_err(|error| format!("register ferrum protocol: {error:?}"))?;
+        }
         let servo = ServoBuilder::default()
             .preferences(preferences)
             .event_loop_waker(Box::new(waker))
+            .protocol_registry(protocol_registry)
             .build();
         servo.setup_logging();
         let user_content_manager = Rc::new(UserContentManager::new(&servo));

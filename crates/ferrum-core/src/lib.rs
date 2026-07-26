@@ -2,6 +2,7 @@
 
 pub mod app_process;
 pub mod fs_watcher;
+pub mod ferrum_protocol;
 pub mod host;
 pub mod ipc;
 pub mod menu;

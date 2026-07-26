@@ -23,6 +23,21 @@ The following web technologies are tested and officially supported for building 
    - Production builds (`vite build`) are supported.
    - Core Vue 3 reactivity and components.
 
+## Native Bundle Asset Protocol
+
+Production bundles can load local HTML, CSS, JavaScript, images, and other static files directly through Servo without opening a localhost HTTP listener:
+
+```json
+{
+  "build": {
+    "serve_dir": "dist/",
+    "asset_protocol": "ferrum"
+  }
+}
+```
+
+With this opt-in mode, window paths such as `dist/index.html` resolve to `ferrum://app/index.html`. Ferrumite registers the scheme through Servo's native protocol registry, serves MIME-typed responses from the canonical `serve_dir`, and rejects path traversal outside that directory. A configured development server still takes precedence so Vite HMR continues to use HTTP/WebSocket transport.
+
 ## Known Unsupported or Broken APIs (Engine Limitations)
 
 Because Servo is actively developing its web platform support, certain APIs common in Electron/Chromium apps are currently **unsupported** or **partially broken**:

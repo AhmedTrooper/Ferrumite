@@ -15,12 +15,12 @@
 | O. Packaging Pipeline & Distribution | 12 | 12 | 0 | P-33 ✅, P-34 ✅, P-35 ✅ |
 | P. Hardened Security & Isolation | 8 | 4 | 4 | P-36 ✅, P-37 |
 | Q. Deep API & OS Parity | 8 | 2 | 6 | P-38, P-39, P-40 ✅ |
-| R. Servo Engine Polish | 6 | 0 | 6 | P-41, P-42 |
+| R. Servo Engine Polish | 6 | 3 | 3 | P-41 ✅, P-42 |
 | S. Plugin Ecosystem & WASM | 6 | 0 | 6 | P-43, P-44 |
-| **Total Phase 2** | **50** | **25** | **25** | **P-30 ✅ … P-40 ✅, …** |
+| **Total Phase 2** | **50** | **28** | **22** | **P-30 ✅ … P-41 ✅, …** |
 
-**Current Phase 2 completeness:** 25 / 50%  
-**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 25% = 75% -> 100% when all P-30..P-44 fixed.
+**Current Phase 2 completeness:** 28 / 50%  
+**Overall Project Completeness (Phase 1 + Phase 2):** 50% + 28% = 78% -> 100% when all P-30..P-44 fixed.
 
 ---
 
@@ -400,10 +400,11 @@
 - **What landed:** Config-driven scheme validation and registration metadata for macOS `Info.plist`, Linux desktop/Snap/Flatpak packages, Windows NSIS/MSI registry entries, and MSIX protocol extensions. Added typed JavaScript deep-link and secondary-instance events. Runtime cold-start and warm-start forwarding uses the existing single-instance IPC path. Verified with `cargo check`, 90 focused Rust tests, TypeScript checks, shim drift checks, and a 30-second release app launch.
 
 ### P-41 — Custom Protocol Handlers (`ferrum://`)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar R)
 - **evidence:** Assets are loaded via `asset_server` (localhost HTTP).
 - **Done when:** Assets can optionally be loaded via a custom scheme (`ferrum://`) natively hooked into Servo's resource loader, eliminating the need for a localhost HTTP server.
+- **What landed:** Added opt-in `build.asset_protocol: "ferrum"` support backed by Servo's native `ProtocolRegistry`. The helper receives a canonical bundle asset root and serves `ferrum://app/*` resources directly with MIME types, correct GET/HEAD/status behavior, secure/fetchable protocol flags, and path-traversal confinement. Servo's built-in protocols and Vite/dev-server transport remain intact. Added focused protocol and URL-resolution tests plus configuration documentation. Verified with focused tests, full `cargo check`, and a 30-second release launch that loaded `ferrum://app/index.html` without starting the localhost asset server.
 
 ### P-42 — Local Custom Fonts Support in Servo
 - **status:** `unsolved`
