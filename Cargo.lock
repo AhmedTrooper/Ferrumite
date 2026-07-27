@@ -2894,6 +2894,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrum-plugin-kv"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
+name = "ferrum-plugin-sqlite"
+version = "0.1.0"
+dependencies = [
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "ferrum-process-registry"
 version = "0.1.0"
 dependencies = [

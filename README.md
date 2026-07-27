@@ -339,7 +339,7 @@ Rendering is **the same engine version** on every machine because Servo ships wi
 - Tray runtime `set-icon` still limited (procedural icon path)
 - Packaging: not a full Electron Builder / `tauri-cli` equivalent
 - macOS App Sandbox via entitlements (SBPL path first)
-- Plugin ecosystem: essentially one sample plugin
+- First-party persistence plugins: SQLite and persistent JSON key-value storage
 - Servo web-compat for heavy modern SPAs / WebRTC / media — **engine-limited**
 
 ### Future scope
@@ -440,7 +440,7 @@ Aligned with architecture reality and [table.md](table.md) milestones.
 - GPU process split (optional)
 - Stronger native invoke channel (replace console bridge)
 - Vite / HMR workflow against running host
-- Broader first-party plugins (fs, dialog, store — beyond sample)
+- Broader first-party plugins beyond FS, SQLite, and KV
 - Apple entitlements path alongside SBPL
 
 ### Longer term (category depth)

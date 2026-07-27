@@ -187,10 +187,18 @@ pub fn run_plugin_worker(
         broker_sender: broker_sender.clone(),
     };
     
-    // We add WASI so the WASM plugin can use std::fs
+    // Give each plugin a durable, isolated data directory. The guest
+    // sees it as `/tmp` for ABI compatibility and receives the same
+    // path through `FERRUM_APP_DATA`.
+    let plugin_data_dir = crate::window_state::app_data_dir()
+        .join("plugins")
+        .join(format!("{:016x}", stable_hash(plugin_id)));
+    std::fs::create_dir_all(&plugin_data_dir)?;
     let mut builder = WasiCtxBuilder::new();
-    builder.inherit_stdio().inherit_env();
-    let _ = builder.preopened_dir(std::env::temp_dir(), "/tmp", DirPerms::all(), FilePerms::all());
+    builder
+        .inherit_stdio()
+        .env("FERRUM_APP_DATA", "/tmp")
+        .preopened_dir(&plugin_data_dir, "/tmp", DirPerms::all(), FilePerms::all())?;
     let wasi_ctx = builder.build_p1();
 
     let mut store = Store::new(&engine, (store_data, wasi_ctx));

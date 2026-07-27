@@ -1,0 +1,15 @@
+{
+  "name": "@ferrumite/plugin-sqlite",
+  "version": "0.1.0",
+  "description": "Official SQLite WASM plugin for Ferrumite",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "dist/ferrum_plugin_sqlite.wasm",
+    "README.md"
+  ],
+  "ferrumite": {
+    "plugin": {
+      "wasm": "dist/ferrum_plugin_sqlite.wasm"
+    }
+  }
+}

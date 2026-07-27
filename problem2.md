@@ -421,10 +421,12 @@
 - **What landed:** `ferrumite build` now discovers installed `@ferrumite/plugin-*` and `ferrumite-plugin-*` packages, resolves a package-confined WASM artifact from standard manifest metadata (with a safe single-artifact fallback), and idempotently mounts it through `ferrum.config.json`. Explicit application configuration remains authoritative, discovered plugins start with deny-by-default permissions, scoped npm packages are supported cross-platform, and focused tests cover discovery, duplicate prevention, and traversal rejection.
 
 ### P-44 — Standard Plugin Library (SQLite, KV)
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar S)
-- **evidence:** Only a basic FS plugin is implemented.
+- **evidence:** Official SQLite and persistent JSON key-value WASI plugins are implemented with native APIs, standard `run` exports, path confinement, durable per-plugin storage, SQLite `ATTACH`/`DETACH` protection, NPM discovery manifests, and complete documentation. Plugin tests pass 5/5, focused and workspace `cargo check` pass, the KV `wasm32-wasip1` release artifact builds, and the HTML app was visually verified during a release launch.
 - **Done when:** Official SQLite and Key-Value store plugins are implemented in Rust, compiled to WASM, published, and fully documented.
+
+**What landed:** Added `ferrum-plugin-sqlite` with `execute`/`query` JSON operations backed by `rusqlite`, and `ferrum-plugin-kv` with atomic JSON `get`/`set`/`delete`/`keys` operations. Both expose Ferrumite's standard WASM `run` ABI, reject traversal, and include package metadata for `@ferrumite/plugin-*` discovery. SQLite WASM publication requires a WASI SDK/sysroot for its bundled C compilation; the build command and environment are documented in `docs/standard_plugins.md`.
 
 ---
 

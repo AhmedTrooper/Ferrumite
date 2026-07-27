@@ -19,6 +19,8 @@ members = [
     "crates/ferrum-shm",
     "crates/ferrum-shm-bridge",
     "plugins/ferrum-plugin-fs",
+    "plugins/ferrum-plugin-sqlite",
+    "plugins/ferrum-plugin-kv",
     "demo-app"
 ]
 
