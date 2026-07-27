@@ -500,6 +500,24 @@ cargo run -p ferrum-api --release   # boots the demo window
 Plugins are WASM modules under `plugins/<name>/`:
 
 1. Build a `.wasm` loadable by `ferrum-helper --type=plugin-worker`.
+
+Published npm plugins are mounted automatically during `ferrumite build`. Packages named
+`@ferrumite/plugin-*` or `ferrumite-plugin-*` can declare their artifact in `package.json`:
+
+```json
+{
+  "name": "@ferrumite/plugin-sql",
+  "ferrumite": {
+    "plugin": {
+      "wasm": "dist/plugin_sql.wasm"
+    }
+  }
+}
+```
+
+Ferrumite discovers the installed package in `node_modules`, confines the resolved `.wasm`
+path to that package, and adds an idempotent plugin instance to `ferrum.config.json`. Newly
+discovered plugins receive no permissions by default; applications must grant explicit scopes.
 2. Use the host ABI (`__ferrum_abi_invoke` / documented plugin API)—no free host imports.
 3. Declare capabilities; exercise a broker round-trip in tests when possible.
 

@@ -38,6 +38,25 @@
         emit: function(event, payload) {
             return window.ferrum.invoke('event:emit', { event: event, payload: payload });
         },
+        fonts: {
+            load: function(family, path, options) {
+                options = options || {};
+                return window.ferrum.invoke('font:load', { path: String(path) }).then(function(result) {
+                    var escapedFamily = String(family).replace(/[\\"\n\r\f]/g, function(character) {
+                        return '\\' + character;
+                    });
+                    var style = document.createElement('style');
+                    var format = String(path).toLowerCase().endsWith('.woff2') ? 'woff2' : 'truetype';
+                    style.setAttribute('data-ferrum-font', String(family));
+                    style.textContent = '@font-face{font-family:"' + escapedFamily + '";src:url("' +
+                        result.url + '") format("' + format + '");font-style:' +
+                        (options.style || 'normal') + ';font-weight:' + (options.weight || 'normal') +
+                        ';font-display:' + (options.display || 'swap') + ';}';
+                    (document.head || document.documentElement).appendChild(style);
+                    return { family: String(family), url: result.url };
+                });
+            }
+        },
         window: {
             create: function(config) {
                 return window.ferrum.invoke('window:create', config || {});

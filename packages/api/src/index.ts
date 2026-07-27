@@ -15,5 +15,6 @@ export * as shortcut from './shortcut';
 export * as app from './app';
 export * as updater from './updater';
 export * as fs from './fs';
+export * as fonts from './fonts';
 export * as plugin from './plugin';
 export * as security from './security';

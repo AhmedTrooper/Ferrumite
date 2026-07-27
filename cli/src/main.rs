@@ -8,6 +8,7 @@ mod bundle_macos;
 mod bundle_windows;
 mod deep_links;
 mod dev;
+mod npm_plugins;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
@@ -611,10 +612,28 @@ fn build_project(release: bool, with_plugins: bool) -> Result<(), Box<dyn std::e
         exit(1);
     }
 
-    if with_plugins {
-        println!("⚙️ Building WASM plugins...");
-        if let Ok(config_str) = fs::read_to_string("ferrum.config.json") {
-            if let Ok(v) = serde_json::from_str::<serde_json::Value>(&config_str) {
+    if let Ok(config_str) = fs::read_to_string("ferrum.config.json") {
+        let mut v = serde_json::from_str::<serde_json::Value>(&config_str)?;
+        let discovered = npm_plugins::discover(Path::new("node_modules"))?;
+        let added = npm_plugins::merge_into_config(&mut v, &discovered)?;
+        for plugin in &discovered {
+            println!(
+                "   Discovered npm plugin '{}' at {}",
+                plugin.id,
+                plugin.path.display()
+            );
+        }
+        if added > 0 {
+            fs::write("ferrum.config.json", serde_json::to_string_pretty(&v)?)?;
+            println!(
+                "   Added {} npm plugin instance(s) to ferrum.config.json",
+                added
+            );
+        }
+
+        if with_plugins {
+            println!("⚙️ Building source WASM plugins...");
+            {
                 if let Some(plugins) = v.get("plugins").and_then(|p| p.get("instances")).and_then(|i| i.as_array()) {
                     for plugin in plugins {
                         if let Some(id) = plugin.get("id").and_then(|id| id.as_str()) {

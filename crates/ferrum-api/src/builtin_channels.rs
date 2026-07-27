@@ -88,6 +88,7 @@ pub const BUILTIN_INVOKE_CHANNELS: &[&str] = &[
     "fs:watch",
     "fs:write-bytes",
     "fs:write-text",
+    "font:load",
     "fs:unwatch",
     // ── Process & shell ──────────────────────────────────────────
     "process:kill-tree",

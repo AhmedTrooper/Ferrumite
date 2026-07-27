@@ -407,16 +407,18 @@
 - **What landed:** Added opt-in `build.asset_protocol: "ferrum"` support backed by Servo's native `ProtocolRegistry`. The helper receives a canonical bundle asset root and serves `ferrum://app/*` resources directly with MIME types, correct GET/HEAD/status behavior, secure/fetchable protocol flags, and path-traversal confinement. Servo's built-in protocols and Vite/dev-server transport remain intact. Added focused protocol and URL-resolution tests plus configuration documentation. Verified with focused tests, full `cargo check`, and a 30-second release launch that loaded `ferrum://app/index.html` without starting the localhost asset server.
 
 ### P-42 — Local Custom Fonts Support in Servo
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar R)
 - **evidence:** Servo can struggle with complex local font loading without explicit paths.
 - **Done when:** `@ferrumite/api` and `ferrum-helper` provide a seamless API to load `.woff2` and `.ttf` files directly from the app bundle into the Servo rendering context.
+- **What landed:** Added typed `fonts.load(family, path, options)` bindings and an injected shim that installs a validated `@font-face` rule. The helper-facing `font:load` command accepts only relative `.woff2`/`.ttf` bundle paths, rejects traversal and unsupported formats, verifies files against the canonical asset root in native `ferrum://` mode, and returns URLs backed by Servo's existing secure web-font loader in both native-protocol and authenticated localhost modes.
 
 ### P-43 — NPM Plugin Distribution Pipeline
-- **status:** `unsolved`
+- **status:** `fixed`
 - **gap contribution:** +3 (Pillar S)
 - **evidence:** WASM plugins are manually compiled.
 - **Done when:** Developers can `npm install @ferrumite/plugin-sql`. The framework detects the WASM binary inside the `node_modules` and automatically mounts it via the broker.
+- **What landed:** `ferrumite build` now discovers installed `@ferrumite/plugin-*` and `ferrumite-plugin-*` packages, resolves a package-confined WASM artifact from standard manifest metadata (with a safe single-artifact fallback), and idempotently mounts it through `ferrum.config.json`. Explicit application configuration remains authoritative, discovered plugins start with deny-by-default permissions, scoped npm packages are supported cross-platform, and focused tests cover discovery, duplicate prevention, and traversal rejection.
 
 ### P-44 — Standard Plugin Library (SQLite, KV)
 - **status:** `unsolved`

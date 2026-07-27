@@ -545,6 +545,16 @@ impl App {
             std::thread::sleep(std::time::Duration::from_millis(10));
             waited_ms += 10;
         }
+        let bundle_asset_root = resolve_serve_dir_for_helper(&build_config.serve_dir)?;
+        let font_asset_base = if use_ferrum_protocol {
+            "ferrum://app".to_string()
+        } else {
+            crate::asset_server::get_internal_asset_base_url()
+        };
+        unsafe {
+            std::env::set_var("FERRUM_BUNDLE_ASSET_ROOT", &bundle_asset_root);
+            std::env::set_var("FERRUM_FONT_ASSET_BASE", font_asset_base);
+        }
 
         // ── Core run-loop (Main-side IPC router + plugin broker) ─
         let core_clone = Arc::clone(&self.core);
@@ -658,8 +668,7 @@ impl App {
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped());
         if use_ferrum_protocol {
-            let asset_root = resolve_serve_dir_for_helper(&build_config.serve_dir)?;
-            child_command.env("FERRUM_ASSET_ROOT", asset_root);
+            child_command.env("FERRUM_ASSET_ROOT", &bundle_asset_root);
         } else {
             child_command.env(
                 "FERRUM_LOCAL_ASSET_URL",

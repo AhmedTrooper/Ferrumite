@@ -5,7 +5,12 @@ const vm = require('vm');
 const shimCode = fs.readFileSync(path.join(__dirname, 'shim.js'), 'utf8');
 
 // Set up a mock browser environment to safely evaluate the shim.js code in an isolated V8 context
-const context = { 
+const context = {
+    document: {
+        createElement: () => ({ setAttribute: () => {}, textContent: '' }),
+        head: { appendChild: () => {} },
+        documentElement: { appendChild: () => {} }
+    },
     window: { 
         addEventListener: () => {},
         __ferrum_callbacks: {},
