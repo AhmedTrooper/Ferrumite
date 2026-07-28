@@ -1,5 +1,9 @@
 {
-  "_comment": "Reference template — copy to your app's ferrum.config.json. The framework does NOT use this file directly. Defaults shown are secure: strict sandbox, self-only CSP, empty navigation/IPC allowlists, and only the window permissions needed for a frameless titlebar. Add fs:*/network:*/shell:* rules only as your app needs them.",
+  "_comment": "Reference template — copy to your app's ferrum.config.json. The framework does NOT use this file directly. Defaults shown are secure: strict sandbox, self-only CSP, empty navigation/IPC allowlists, only the window permissions needed for a frameless titlebar, and the production-default `ferrum://` asset protocol (no open localhost port). Add fs:*/network:*/shell:* rules only as your app needs them. For Vite/HMR, set `build.dev_server` and the framework automatically switches back to the localhost HTTP transport.",
+  "build": {
+    "serve_dir": "ui/",
+    "asset_protocol": "ferrum"
+  },
   "app": {
     "name": "my-app",
     "version": "0.1.0"

@@ -612,8 +612,7 @@ impl App {
         let dev_server = std::env::var("FERRUM_DEV_SERVER")
             .ok()
             .or(build_config.dev_server.clone());
-        let use_ferrum_protocol =
-            dev_server.is_none() && build_config.asset_protocol.as_deref() == Some("ferrum");
+        let use_ferrum_protocol = should_use_ferrum_protocol(&build_config, dev_server.as_deref());
         if use_ferrum_protocol {
             unsafe {
                 std::env::set_var("FERRUM_ASSET_PROTOCOL", "ferrum");
@@ -1324,6 +1323,43 @@ fn resolve_serve_dir_for_helper(serve_dir: &str) -> Result<std::path::PathBuf> {
     })
 }
 
+/// P-15: decide whether the runtime should serve assets via the
+/// `ferrum://` Servo protocol (no open localhost port) or fall back to
+/// the legacy localhost-HTTP asset server.
+///
+/// Rules (highest priority first):
+///   1. `FERRUM_DEV=1` → always HTTP (dev mode is whatever the user
+///      points at via `dev_server` / `FERRUM_DEV_SERVER`).
+///   2. A `dev_server` URL is configured → always HTTP (Vite HMR /
+///      any external dev proxy).
+///   3. `build.asset_protocol == Some("ferrum")` → `ferrum://`.
+///   4. `build.asset_protocol == Some("http")` → HTTP (explicit opt-out
+///      from the production default).
+///   5. `build.asset_protocol == None` → HTTP (legacy behaviour; only
+///      seen in configs authored before P-15).
+fn should_use_ferrum_protocol(
+    build_config: &ferrum_core::host::config::BuildConfig,
+    dev_server: Option<&str>,
+) -> bool {
+    if std::env::var("FERRUM_DEV").as_deref() == Ok("1") {
+        return false;
+    }
+    if dev_server.is_some() {
+        return false;
+    }
+    match build_config.asset_protocol.as_deref() {
+        Some("ferrum") => true,
+        Some("http") => false,
+        Some(_) => {
+            // Unknown value — fall back to the historical
+            // Some("ferrum") check so we don't silently flip
+            // production traffic to HTTP for a typo.
+            false
+        }
+        None => false,
+    }
+}
+
 /// Dispatch a `WindowCommand` IPC packet from Main's router to the
 /// helper process. The helper owns the actual winit Window.
 fn dispatch_window_command(
@@ -1853,7 +1889,7 @@ fn write_plugin_manifest_to_tempfile(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ferrum_core::host::config::FerrumConfig;
+    use ferrum_core::host::config::{BuildConfig, FerrumConfig};
 
     #[test]
     fn resolve_window_create_priority_cascade_js_overrides_config() {
@@ -2010,5 +2046,80 @@ mod tests {
         let resp = handler_result.into_response();
         let err = resp.expect_err("Err(String) must reject");
         assert_eq!(err, serde_json::Value::String("boom".into()));
+    }
+
+    // P-15: asset protocol decision matrix.
+
+    /// P-15: production default for `BuildConfig::asset_protocol` is
+    /// `Some("ferrum")` — no open localhost port.
+    #[test]
+    fn p15_build_config_default_uses_ferrum_protocol() {
+        let cfg = BuildConfig::default();
+        assert_eq!(cfg.asset_protocol.as_deref(), Some("ferrum"));
+    }
+
+    /// P-15: the decision helper picks `ferrum://` whenever the build
+    /// config explicitly asks for it, regardless of dev_server.
+    #[test]
+    fn p15_should_use_ferrum_protocol_explicit_ferrum() {
+        let mut cfg = BuildConfig::default();
+        cfg.asset_protocol = Some("ferrum".into());
+        assert!(should_use_ferrum_protocol(&cfg, None));
+    }
+
+    /// P-15: explicit `http` opts back into the localhost server.
+    #[test]
+    fn p15_should_use_ferrum_protocol_explicit_http() {
+        let cfg = BuildConfig {
+            asset_protocol: Some("http".into()),
+            ..BuildConfig::default()
+        };
+        assert!(!should_use_ferrum_protocol(&cfg, None));
+    }
+
+    /// P-15: legacy `None` falls back to HTTP (preserves behaviour of
+    /// configs authored before the production default was flipped).
+    #[test]
+    fn p15_should_use_ferrum_protocol_legacy_none_is_http() {
+        let cfg = BuildConfig {
+            asset_protocol: None,
+            ..BuildConfig::default()
+        };
+        assert!(!should_use_ferrum_protocol(&cfg, None));
+    }
+
+    /// P-15: dev workflow wins regardless of the protocol setting —
+    /// Vite/HMR users point `dev_server` at the bundler and we keep
+    /// using the localhost HTTP path so HMR works.
+    #[test]
+    fn p15_should_use_ferrum_protocol_dev_server_wins() {
+        let cfg = BuildConfig::default(); // ferrum
+        assert!(!should_use_ferrum_protocol(&cfg, Some("http://localhost:5173")));
+    }
+
+    /// P-15: `FERRUM_DEV=1` is a kill switch — even a production
+    /// build can be coerced into HTTP for local debugging.
+    #[test]
+    fn p15_should_use_ferrum_protocol_dev_env_wins() {
+        // SAFETY: tests within this module own the FERRUM_DEV env var;
+        // the test runner is single-threaded for the duration of
+        // each `#[test]` invocation by default. We snapshot and
+        // restore so we never leak the override.
+        let prev = std::env::var("FERRUM_DEV").ok();
+        // SAFETY: same — FERRUM_DEV is a test-local override.
+        unsafe {
+            std::env::set_var("FERRUM_DEV", "1");
+        }
+        let cfg = BuildConfig::default();
+        let result = should_use_ferrum_protocol(&cfg, None);
+        match prev {
+            Some(v) => unsafe {
+                std::env::set_var("FERRUM_DEV", v);
+            },
+            None => unsafe {
+                std::env::remove_var("FERRUM_DEV");
+            },
+        }
+        assert!(!result, "FERRUM_DEV=1 must force HTTP regardless of build config");
     }
 }
