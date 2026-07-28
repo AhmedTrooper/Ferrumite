@@ -1,4 +1,5 @@
 use crate::host::config::PermissionsConfig;
+use crate::host::identifiers;
 use ferrum_ipc_protocol::messages::MessageHeader;
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -22,7 +23,17 @@ impl CentralizedCapabilityEnforcer {
     }
 
     /// Dynamically updates the active permission rules in the enforcer matrix from disk.
+    /// P-19: re-runs the catalogue validator before swapping. Unknown
+    /// identifiers never enter the live matrix — the call logs and
+    /// returns without mutating state.
     pub fn update_rules(&self, new_config: PermissionsConfig) {
+        if let Err(unknown) = identifiers::validate(&new_config) {
+            eprintln!(
+                "[Enforcer] refusing dynamic rule reload: {}. Keeping the previous matrix active.",
+                unknown
+            );
+            return;
+        }
         if let Ok(mut config) = self.config.write() {
             *config = new_config;
             println!("[Enforcer] Dynamically updated capability permissions matrix from disk!");
@@ -574,5 +585,38 @@ mod tests {
             "https://other.example.com",
             "GET"
         ));
+    }
+
+    /// P-19: `update_rules` with an unknown identifier must NOT
+    /// touch the live matrix. This is the dynamic-reload equivalent
+    /// of the boot-time `FerrumConfig::load` validator. The matrix
+    /// keeps the previous known rules active.
+    #[test]
+    fn p19_update_rules_rejects_unknown_identifier() {
+        // Seed the matrix with a known identifier so we can prove
+        // it survived the rejected update.
+        let initial = PermissionsConfig {
+            rules: vec![PermissionRule {
+                identifier: "fs:read".to_string(),
+                allow: vec![PermissionScope::Simple("/tmp/**".to_string())],
+                deny: vec![],
+            }],
+        };
+        let enforcer = CentralizedCapabilityEnforcer::new(initial.clone());
+        assert!(enforcer.verify_path_permission("fs:read", "/tmp/x"));
+
+        // Try to swap in a config containing an unknown identifier.
+        let bad = PermissionsConfig {
+            rules: vec![PermissionRule {
+                identifier: "bogus:ident".to_string(),
+                allow: vec![],
+                deny: vec![],
+            }],
+        };
+        enforcer.update_rules(bad);
+
+        // Original rule still honours the same path — the matrix
+        // was NOT mutated by the rejected update.
+        assert!(enforcer.verify_path_permission("fs:read", "/tmp/x"));
     }
 }

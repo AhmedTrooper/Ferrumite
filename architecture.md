@@ -314,12 +314,13 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE (start)` — schema + catalogue + validator shipped; remaining work is per-window scoping + capability-context migration (D9 follow-up). |
 | **Why** | Tauri v2 capabilities are **per-window, schema-validated, identifier-rich**. Ferrumite enforcer has path/URL rules + plugin token bitmasks. Works, but author UX and audit story are weaker; bitmasks are opaque vs string permissions. |
 | **How to solve** | Keep runtime enforcer; add **schema + validation at config load** (unknown identifiers fail boot); document permission identifiers as the public contract; map plugin tokens from string permissions at spawn (not raw bits in config). Align naming with existing `fs:read`, `shell:open-url`, etc. |
 | **Primary files** | `host/config.rs`, `host/enforcer.rs`, `ferrum.config.json` schema (add `schemas/ferrum.config.schema.json`), config load error paths |
 | **Related** | `gated_invoke_handler` in `ferrum-api/src/app.rs`; plugin manifest writer in app.rs |
 | **Day** | D2 + D9 |
+| **Delivered** | (1) `crates/ferrum-core/src/host/identifiers.rs` — single source of truth: `ALL_IDENTIFIERS` (108 entries), `PLUGIN_IDENTIFIERS` (4), `IdentifierKind` classifier (Generic/Path/Network/Unknown), `validate(&PermissionsConfig) → Result<(), UnknownIdentifier>`, `validate_plugin_manifest`. (2) `FerrumConfig::load()` calls `identifiers::validate` after parsing — unknown identifier logs a precise `[Config] ...` message and falls back to the secure default config (no rules). (3) `CentralizedCapabilityEnforcer::update_rules` re-runs the validator so dynamic reloads are also fail-closed (matrix is unchanged on rejection). (4) `schemas/ferrum.config.schema.json` — JSON Schema (draft-07) with the identifier enum and a narrower subset for plugin manifests. (5) `docs/permissions.md` — public catalogue grouped by namespace, value-scope by kind, plugin subset rationale, worked `ferrum.config.json` example. (6) 8 new unit tests covering catalogue uniqueness, known/unknown validation, `IdentifierKind` classification, plugin subset strictness, and the dynamic `update_rules` rejection path. |
 
 ---
 

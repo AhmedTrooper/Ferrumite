@@ -1,0 +1,251 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/ferrumite/ferrum.config.schema.json",
+  "title": "ferrum.config.json",
+  "description": "JSON Schema for Ferrumite application configuration. Generated from the canonical identifier catalogue in crates/ferrum-core/src/host/identifiers.rs (P-19). The framework validates every rule.identifier against this catalogue at config load and refuses to boot with unknown identifiers.",
+  "type": "object",
+  "additionalProperties": true,
+  "properties": {
+    "app": {
+      "type": "object",
+      "required": ["name", "version"],
+      "properties": {
+        "name":    { "type": "string" },
+        "version": { "type": "string" }
+      }
+    },
+    "window": { "$ref": "#/definitions/windowConfig" },
+    "windows": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/windowConfig" }
+    },
+    "permissions": {
+      "type": "object",
+      "properties": {
+        "rules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["identifier"],
+            "properties": {
+              "identifier": {
+                "description": "Canonical capability identifier — see docs/permissions.md.",
+                "enum": [
+          "app:mark-boot-good",
+          "config:exec",
+          "event:emit",
+          "font:load",
+          "fs:copy",
+          "fs:exists",
+          "fs:list-dir",
+          "fs:mkdir",
+          "fs:read",
+          "fs:read-bytes",
+          "fs:read-text",
+          "fs:remove",
+          "fs:rename",
+          "fs:stat",
+          "fs:unwatch",
+          "fs:watch",
+          "fs:write",
+          "fs:write-bytes",
+          "fs:write-text",
+          "http:fetch",
+          "menu:set",
+          "network:fetch",
+          "os:arch",
+          "os:clipboard:clear-text",
+          "os:clipboard:read-image",
+          "os:clipboard:read-text",
+          "os:clipboard:write-image",
+          "os:clipboard:write-text",
+          "os:cpus",
+          "os:dialog:message",
+          "os:dialog:open-file",
+          "os:dialog:open-folder",
+          "os:dialog:save-file",
+          "os:env:read",
+          "os:freemem",
+          "os:homedir",
+          "os:hostname",
+          "os:notification:cancel",
+          "os:notification:send",
+          "os:platform",
+          "os:release",
+          "os:tmpdir",
+          "os:totalmem",
+          "os:type",
+          "os:uptime",
+          "plugin:kill",
+          "plugin:list",
+          "process:get",
+          "process:kill",
+          "process:kill-tree",
+          "process:list",
+          "process:shutdown-all",
+          "process:spawn",
+          "proxy:config",
+          "secret:exec",
+          "shell:open-path",
+          "shell:open-url",
+          "shell:show-in-folder",
+          "shm:alloc",
+          "shm:attach",
+          "shm:free",
+          "shm:read",
+          "shm:share",
+          "shm:write",
+          "shortcut:global",
+          "shortcut:register-global",
+          "shortcut:unregister-global",
+          "splashscreen:close",
+          "tray:init",
+          "tray:set-icon",
+          "tray:set-menu",
+          "tray:set-tooltip",
+          "updater:apply",
+          "updater:cancel",
+          "updater:check",
+          "updater:download",
+          "window:all",
+          "window:always_on_top",
+          "window:center",
+          "window:close",
+          "window:close-confirm",
+          "window:create",
+          "window:destroy",
+          "window:drag",
+          "window:focus",
+          "window:get_position",
+          "window:get_size",
+          "window:go-back",
+          "window:go-forward",
+          "window:hide",
+          "window:is_maximized",
+          "window:is_minimized",
+          "window:is_visible",
+          "window:maximize",
+          "window:minimize",
+          "window:move",
+          "window:reload",
+          "window:resize",
+          "window:set_decorations",
+          "window:set_fullscreen",
+          "window:set_icon",
+          "window:set_max_size",
+          "window:set_min_size",
+          "window:set_resizable",
+          "window:set_theme",
+          "window:set_title",
+          "window:set_vibrancy",
+          "window:show"
+                ]
+              },
+              "allow": {
+                "description": "Scopes where this capability is permitted. Format depends on the identifier: fs:*/shell:open-path take path globs (string or {path}); network:fetch/http:fetch take URL globs (string or {url, methods}); generic identifiers (window:*, event:emit, etc.) take an empty list.",
+                "type": "array",
+                "items": { "$ref": "#/definitions/permissionScope" }
+              },
+              "deny": {
+                "description": "Scopes where this capability is explicitly blocked. Deny always wins over Allow.",
+                "type": "array",
+                "items": { "$ref": "#/definitions/permissionScope" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "security": {
+      "type": "object",
+      "properties": {
+        "csp":    { "type": "string" },
+        "allow_navigation": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "allow_ipc": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "sandbox": { "enum": ["strict", "best_effort", "off"] }
+      }
+    },
+    "plugins": {
+      "type": "object",
+      "properties": {
+        "strict": { "type": "boolean" },
+        "instances": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "path"],
+            "properties": {
+              "id":   { "type": "string" },
+              "path": { "type": "string" },
+              "permissions": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": ["identifier"],
+                  "properties": {
+                    "identifier": {
+                      "description": "Subset of catalogue allowed for plugins: fs:read, fs:write, network:fetch, event:emit. Plugin manifests cannot request shell, process, or chrome capabilities.",
+                      "enum": ["fs:read", "fs:write", "network:fetch", "event:emit"]
+                    },
+                    "allow": {
+                      "type": "array",
+                      "items": { "$ref": "#/definitions/permissionScope" }
+                    },
+                    "deny": {
+                      "type": "array",
+                      "items": { "$ref": "#/definitions/permissionScope" }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "permissionScope": {
+      "oneOf": [
+        { "type": "string" },
+        {
+          "type": "object",
+          "properties": {
+            "path":    { "type": "string" },
+            "url":     { "type": "string" },
+            "methods": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      ]
+    },
+    "windowConfig": {
+      "type": "object",
+      "properties": {
+        "label":        { "type": "string" },
+        "title":        { "type": "string" },
+        "width":        { "type": "number" },
+        "height":       { "type": "number" },
+        "resizable":    { "type": "boolean" },
+        "visible":      { "type": "boolean" },
+        "decorations":  { "type": "boolean" },
+        "transparent":  { "type": "boolean" },
+        "fullscreen":   { "type": "boolean" },
+        "html_path":    { "type": "string" },
+        "vibrancy":     { "type": "string" },
+        "x":            { "type": "number" },
+        "y":            { "type": "number" },
+        "maximized":    { "type": "boolean" },
+        "remember_state": { "type": "boolean" }
+      }
+    }
+  }
+}

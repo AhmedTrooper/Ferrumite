@@ -477,6 +477,23 @@ impl FerrumConfig {
             Ok(content) => match serde_json::from_str::<Self>(&content) {
                 Ok(mut config) => {
                     println!("[Config] Loaded successfully from {:?}", config_file_path);
+                    // P-19: validate every rule.identifier against the
+                    // framework catalogue. Unknown identifiers are
+                    // loud-fail-closed — we log a precise error and
+                    // fall back to the secure default config (no
+                    // rules). A future P-19 follow-up can promote
+                    // this to a hard boot-fail once the warning has
+                    // had time to propagate.
+                    if let Err(unknown) = crate::host::identifiers::validate(&config.permissions) {
+                        eprintln!(
+                            "[Config] ferrum.config.json at {:?} contains an unknown \
+                             capability identifier: {}. Falling back to the secure default \
+                             config (no permission rules). See docs/permissions.md for the \
+                             canonical identifier catalogue.",
+                            config_file_path, unknown
+                        );
+                        return Self::default();
+                    }
                     config.loaded_from_disk = true;
                     config
                 }
