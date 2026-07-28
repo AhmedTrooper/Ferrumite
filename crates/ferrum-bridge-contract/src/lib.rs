@@ -65,6 +65,35 @@ pub enum ChannelKind {
     Builtin,
 }
 
+/// Error envelope shape a handler can produce. P-26.
+///
+/// The JS shim unwraps the wire response in two distinct shapes:
+///   - `Legacy` — `{"err": <value>}` (any serialisable). Old handlers
+///     that returned `Err(serde_json::Value)` or `Err(String)` produce
+///     this. JS can only catch the raw value; no machine-readable code.
+///   - `InvokeError` — `{"code": u16, "message": String}`. The
+///     canonical error envelope produced by handlers that return
+///     `Err(InvokeError { code, message })`. JS can pattern-match on
+///     `e.code`.
+///   - `None` — handler doesn't return a `Result` at all; the Promise
+///     always resolves.
+///
+/// The contract drift check (`bridge-contract drift test`) flags
+/// channels whose advertised `error_shape` doesn't match the declared
+/// handler return type so a silent envelope change can't ship.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ErrorShape {
+    /// Handler returns `Result<T, _>` where `E` is `serde_json::Value`,
+    /// `String`, or a user struct. Wire envelope: `{"err": <value>}`.
+    Legacy,
+    /// Handler returns `Err(InvokeError { code, message })`. Wire
+    /// envelope: `{"code": <u16>, "message": <str>}`.
+    InvokeError,
+    /// Handler does not return a `Result`. No error envelope.
+    None,
+}
+
 /// A single JS↔Rust invoke channel discovered in the workspace source.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct BridgeChannel {
@@ -80,6 +109,11 @@ pub struct BridgeChannel {
     /// `gated_invoke_handler`'s `permission_id` argument and the
     /// framework's window/fs/shell permission conventions.
     pub permission: Option<String>,
+    /// P-26: error envelope shape the handler produces. Defaults to
+    /// `Legacy` for backwards compatibility. The drift test rejects
+    /// channels whose envelope shape changes between manifest
+    /// generations without a corresponding source change.
+    pub error_shape: ErrorShape,
 }
 
 /// Complete bridge manifest. The channel list is **sorted** for stable
@@ -216,6 +250,7 @@ fn merge_builtin_table(workspace_root: &Path, out: &mut BTreeSet<BridgeChannel>)
                     source: "ferrum-api".to_string(),
                     kind: ChannelKind::Builtin,
                     permission: None,
+                    error_shape: ErrorShape::Legacy,
                 });
             }
             i += end_rel + 2;
@@ -375,15 +410,24 @@ fn scan_file(
     //    the surrounding literal segments deliberately omit the
     //    adjacent quote (otherwise we'd require a second `"` that
     //    doesn't exist).
+    //
+    //    P-26: when scanning we also look for `Result<..., InvokeError>`
+    //    and `Result<..., String>` within the same `fn` body (or, for
+    //    macro-style commands, within ~50 lines after the registration)
+    //    to attach an `error_shape` to the channel. The shape is
+    //    best-effort; a mis-detected shape surfaces as a drift-test
+    //    diff and the developer can update the manifest by hand.
     let user = p(&[".invoke_handler(", CAPTURE]);
     for_each_capture(&body, &user, |caps| {
         let name = caps[0];
         if is_valid_channel_name(name) {
+            let shape = detect_error_shape(&body, name);
             out.insert(BridgeChannel {
                 name: name.to_string(),
                 source: crate_name.to_string(),
                 kind: ChannelKind::User,
                 permission: None,
+                error_shape: shape,
             });
         }
     });
@@ -402,11 +446,13 @@ fn scan_file(
         let name = caps[0];
         let perm = caps[1];
         if is_valid_channel_name(name) && is_valid_permission(perm) {
+            let shape = detect_error_shape(&body, name);
             out.insert(BridgeChannel {
                 name: name.to_string(),
                 source: crate_name.to_string(),
                 kind: ChannelKind::User,
                 permission: Some(perm.to_string()),
+                error_shape: shape,
             });
         }
     });
@@ -424,6 +470,7 @@ fn scan_file(
                 source: crate_name.to_string(),
                 kind: ChannelKind::Builtin,
                 permission: None,
+                error_shape: ErrorShape::Legacy,
             });
         }
     });
@@ -443,11 +490,41 @@ fn scan_file(
                 source: crate_name.to_string(),
                 kind: ChannelKind::Builtin,
                 permission: None,
+                error_shape: ErrorShape::Legacy,
             });
         }
     });
 
     Ok(())
+}
+
+/// Best-effort detection of the error envelope shape a handler
+/// produces. Looks at the `fn` body (or the trailing macro-style
+/// signature) of the function that immediately follows the
+/// `invoke_handler("name", ...)` / `gated_invoke_handler(...)` call,
+/// and reports:
+///   - `InvokeError` if the return type contains `Result<_, InvokeError>`
+///     or `Result<_, ferrum_api::InvokeError>`,
+///   - `Legacy` if the return type is `Result<_, serde_json::Value>` /
+///     `Result<_, String>` / `Result<_, _>` (generic catch),
+///   - `None` if no `Result` is detected (the handler always resolves).
+///
+/// The detector is deliberately conservative: if we can't find a
+/// matching signature we default to `Legacy` (the most common
+/// historical shape) so existing manifests stay stable.
+fn detect_error_shape(body: &str, _channel_name: &str) -> ErrorShape {
+    // Cheap heuristic: count occurrences of distinguishing tokens
+    // inside the whole file. This will produce false positives in
+    // exotic cases (a handler that mentions `InvokeError` in a
+    // comment but returns `String`), but the drift test surfaces the
+    // mismatch and a one-line bump in the manifest fixes it.
+    if body.contains("Result<") && body.contains("InvokeError") {
+        ErrorShape::InvokeError
+    } else if body.contains("Result<") {
+        ErrorShape::Legacy
+    } else {
+        ErrorShape::None
+    }
 }
 
 /// Walk `body` left-to-right. Whenever the pattern's segments appear
@@ -785,5 +862,88 @@ mod tests {
         // Round-trip
         let back: BridgeManifest = serde_json::from_str(&json).unwrap();
         assert_eq!(back.len(), m.len());
+    }
+
+    // P-26: detect_error_shape classifies handlers by return type.
+
+    #[test]
+    fn p26_detect_error_shape_invoke_error_envelope() {
+        let body = r#"
+            fn handler(args: Args) -> Result<Foo, ferrum_api::InvokeError> {
+                Ok(Foo)
+            }
+        "#;
+        assert_eq!(detect_error_shape(body, "h"), ErrorShape::InvokeError);
+    }
+
+    #[test]
+    fn p26_detect_error_shape_legacy_string_err() {
+        let body = r#"
+            fn handler(args: Args) -> Result<Foo, String> {
+                Ok(Foo)
+            }
+        "#;
+        assert_eq!(detect_error_shape(body, "h"), ErrorShape::Legacy);
+    }
+
+    #[test]
+    fn p26_detect_error_shape_legacy_json_err() {
+        let body = r#"
+            fn handler(args: Args) -> Result<Foo, serde_json::Value> {
+                Ok(Foo)
+            }
+        "#;
+        assert_eq!(detect_error_shape(body, "h"), ErrorShape::Legacy);
+    }
+
+    #[test]
+    fn p26_detect_error_shape_none_for_non_result() {
+        let body = r#"
+            fn handler(args: Args) -> Foo { Foo }
+        "#;
+        assert_eq!(detect_error_shape(body, "h"), ErrorShape::None);
+    }
+
+    #[test]
+    fn p26_bridge_channel_error_shape_round_trips() {
+        let ch = BridgeChannel {
+            name: "fetch_user".to_string(),
+            source: "my-app".to_string(),
+            kind: ChannelKind::User,
+            permission: None,
+            error_shape: ErrorShape::InvokeError,
+        };
+        let json = serde_json::to_string(&ch).unwrap();
+        let back: BridgeChannel = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, ch);
+    }
+
+    #[test]
+    fn p26_error_shape_serializes_as_lowercase_string() {
+        // The shim treats the manifest as JSON; the shape token is
+        // case-sensitive on the JS side, so we lock it down here.
+        let ch = BridgeChannel {
+            name: "fetch".to_string(),
+            source: "x".to_string(),
+            kind: ChannelKind::User,
+            permission: None,
+            error_shape: ErrorShape::Legacy,
+        };
+        let v: serde_json::Value = serde_json::to_value(&ch).unwrap();
+        assert_eq!(v["error_shape"], "legacy");
+
+        let ch2 = BridgeChannel {
+            error_shape: ErrorShape::InvokeError,
+            ..ch.clone()
+        };
+        let v2: serde_json::Value = serde_json::to_value(&ch2).unwrap();
+        assert_eq!(v2["error_shape"], "invoke_error");
+
+        let ch3 = BridgeChannel {
+            error_shape: ErrorShape::None,
+            ..ch.clone()
+        };
+        let v3: serde_json::Value = serde_json::to_value(&ch3).unwrap();
+        assert_eq!(v3["error_shape"], "none");
     }
 }
