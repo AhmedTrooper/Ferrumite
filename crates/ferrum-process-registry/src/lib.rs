@@ -26,7 +26,7 @@ use tokio::sync::Notify;
 pub use entry::{ProcessEntry, ProcessId, ProcessMetadata, ProcessStdoutLine};
 pub use listener::ProcessListener;
 pub use signal::Signal;
-pub use spec::{ParentRef, SpawnSpec, StdioMode};
+pub use spec::{ParentRef, SpawnSpec, SpawnSpecError, StdioMode};
 pub use status::ProcessStatus;
 pub use summary::ProcessSummary;
 

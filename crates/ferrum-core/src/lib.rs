@@ -1022,6 +1022,15 @@ fn register_process_commands(
                 }
                 let spec: ferrum_process_registry::SpawnSpec = serde_json::from_value(args)
                     .map_err(|e| serde_json::json!({ "err": format!("invalid spec: {e}") }))?;
+                // P-27: reject empty/whitespace programs and zero
+                // capture buffers before we touch the registry. The
+                // OS-level error messages from `tokio::process` for
+                // these shapes are inconsistent across platforms
+                // (Linux returns ENOENT, Windows returns a generic
+                // OS error), so we surface a single structured error
+                // the shim can match on.
+                spec.validate()
+                    .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
                 let registry = Arc::clone(&r_spawn);
                 // We need to drive the spawn on a tokio runtime —
                 // `ProcessRegistry::spawn` is sync but uses
@@ -1055,10 +1064,20 @@ fn register_process_commands(
     // process:list
     let r_list = Arc::clone(&r);
     let router_list = Arc::clone(router);
+    let e_list = Arc::clone(enforcer);
     tokio::spawn(async move {
         router_list.register_command(
             "process:list".to_string(),
             move |_args: serde_json::Value| {
+                // P-27: `process:list` exposes the full process
+                // table (program, args, status, PID, parent). Was
+                // previously ungated — that leaks whether private
+                // processes are running (e.g. another plugin's
+                // child) to every page. The capability is now
+                // required exactly like `process:spawn`.
+                if !e_list.verify_generic_permission("process:list") {
+                    return Err(serde_json::json!({ "err": "Permission denied for process:list" }));
+                }
                 let summaries: Vec<serde_json::Value> = r_list
                     .list()
                     .into_iter()
@@ -1072,8 +1091,15 @@ fn register_process_commands(
     // process:get
     let r_get = Arc::clone(&r);
     let router_get = Arc::clone(router);
+    let e_get = Arc::clone(enforcer);
     tokio::spawn(async move {
         router_get.register_command("process:get".to_string(), move |args: serde_json::Value| {
+            // P-27: same gap as `process:list`. Returning a single
+            // entry still reveals program/args/env of any tracked
+            // process, including the user's private ones. Gate it.
+            if !e_get.verify_generic_permission("process:get") {
+                return Err(serde_json::json!({ "err": "Permission denied for process:get" }));
+            }
             let id_str = args
                 .get("id")
                 .and_then(|v| v.as_str())
@@ -4194,6 +4220,141 @@ mod tests {
         assert_eq!(
             err,
             serde_json::json!({ "err": "Permission denied for process:spawn" })
+        );
+    }
+
+    // P-27: `process:list` and `process:get` were previously
+    // ungated — they exposed the full process table (program, args,
+    // PID, env) to every page. They must now consult the enforcer
+    // just like `process:spawn`. Default-deny applies when no rule
+    // is configured.
+    #[tokio::test]
+    async fn test_process_list_permission_denied() {
+        let config = FerrumConfig::default();
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core
+            .router()
+            .invoke_command("process:list", serde_json::json!({}));
+        assert!(res.is_some(), "process:list must be registered");
+        let err = res.unwrap().unwrap_err();
+        assert_eq!(
+            err,
+            serde_json::json!({ "err": "Permission denied for process:list" })
+        );
+    }
+
+    #[tokio::test]
+    async fn test_process_get_permission_denied() {
+        let config = FerrumConfig::default();
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        // Random-but-valid UUID so the handler reaches the
+        // enforcer check before noticing the id does not exist.
+        let res = core.router().invoke_command(
+            "process:get",
+            serde_json::json!({ "id": uuid::Uuid::new_v4().to_string() }),
+        );
+        assert!(res.is_some(), "process:get must be registered");
+        let err = res.unwrap().unwrap_err();
+        assert_eq!(
+            err,
+            serde_json::json!({ "err": "Permission denied for process:get" })
+        );
+    }
+
+    // P-27: even with `process:spawn` granted, a spec with an empty
+    // `program` must be rejected before reaching the OS. Two layers:
+    // (a) missing field is rejected by serde itself with
+    // "missing field `program`"; (b) an explicit empty string is
+    // caught by `SpawnSpec::validate()` with the structured
+    // `EmptyProgram` error. This test covers (b) — the harder case.
+    #[tokio::test]
+    async fn test_process_spawn_rejects_empty_program() {
+        let mut config = FerrumConfig::default();
+        config
+            .permissions
+            .rules
+            .push(crate::host::config::PermissionRule {
+                identifier: "process:spawn".to_string(),
+                allow: vec![],
+                deny: vec![],
+            });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "process:spawn",
+            serde_json::json!({ "program": "", "args": ["-la"] }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let msg = err["err"].as_str().unwrap_or("");
+        assert!(
+            msg.contains("SpawnSpec.program is empty"),
+            "expected structured empty-program error, got: {msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_process_spawn_rejects_missing_program_field() {
+        // Layer (a) from the doc-comment above: serde must reject a
+        // spec that omits `program` entirely. This is the first line
+        // of defence; the structured `EmptyProgram` error only
+        // applies to explicit empty/whitespace strings.
+        let mut config = FerrumConfig::default();
+        config
+            .permissions
+            .rules
+            .push(crate::host::config::PermissionRule {
+                identifier: "process:spawn".to_string(),
+                allow: vec![],
+                deny: vec![],
+            });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core
+            .router()
+            .invoke_command("process:spawn", serde_json::json!({ "args": ["-la"] }));
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let msg = err["err"].as_str().unwrap_or("");
+        assert!(
+            msg.contains("invalid spec") && msg.contains("program"),
+            "expected serde error referencing missing program field, got: {msg}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_process_spawn_rejects_zero_capture_buffer() {
+        let mut config = FerrumConfig::default();
+        config
+            .permissions
+            .rules
+            .push(crate::host::config::PermissionRule {
+                identifier: "process:spawn".to_string(),
+                allow: vec![],
+                deny: vec![],
+            });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "process:spawn",
+            serde_json::json!({
+                "program": "/bin/true",
+                "capture_stdout_buffer": 0
+            }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let msg = err["err"].as_str().unwrap_or("");
+        assert!(
+            msg.contains("capture_stdout_buffer"),
+            "expected structured capture-buffer error, got: {msg}"
         );
     }
 }
