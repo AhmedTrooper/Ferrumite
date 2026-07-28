@@ -434,12 +434,13 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE (start)` — SSRF guard (scheme allowlist + private/loopback/link-local host gate) wired into `http:fetch`; reqwest auto-redirect disabled at the client; 17 unit tests + 5 integration tests shipped. DNS-rebinding mitigation + PAC-content pinning deferred to D9 hardening pass. |
 | **Why** | Host-side `http:fetch` is a classic SSRF primitive if scopes are loose. |
 | **How to solve** | Keep `ferrum-net` scopes; default scaffold empty or explicit allow; tests for deny; document PAC risk. |
 | **Primary files** | `crates/ferrum-net/**`, http command registration, `packages/api/src/http.ts`, config `network:fetch` |
 | **Related** | ProxyRegistry on `FerrumEngineCore` |
 | **Day** | D2 / D9 |
+| **Delivered** | (1) `crates/ferrum-core/src/ssrf_guard.rs` (new, ~430 lines) — pure helpers `is_safe_scheme(url)`, `is_blocked_host(host)`, `ssrf_check(url) → Result<(), SsrfRejection>`. The scheme gate accepts only `http`/`https`; the host gate blocks RFC1918 (10/8, 172.16/12, 192.168/16), RFC5735 loopback (127/8), RFC3927 link-local (169.254/16 — including the cloud metadata IP), RFC4193 ULA (fc00::/7), RFC4291 link-local IPv6 (fe80::/10), RFC5771 multicast, the broadcast range, the documentation ranges (TEST-NET-1/2/3, 192.0.0.0/24), the benchmarking range, the IPv4-mapped IPv6 loopback, and the literal `localhost` / `*.localhost`. `SsrfRejection` is a structured enum (UnparseableUrl / SchemeNotAllowed / MissingHost / PrivateOrLoopbackHost) so the shim can match on the variant. (2) `register_http_commands` runs `ssrf_check` *before* the enforcer — the user-supplied `network:fetch` rule cannot override the hard block. (3) `ferrum-net::Client::new()` and `client_for()` set `reqwest::redirect::Policy::none()` on every `ClientBuilder` so the framework-wide reqwest clients cannot follow 30x redirects to private hosts. (4) Default scaffold (`ferrum.config.template.json`) has empty `permissions.rules` → `http:fetch` is denied by the enforcer *and* the SSRF guard, defence in depth. (5) 17 unit tests in `ssrf_guard::tests` covering scheme allowlist, RFC1918, RFC5735, RFC3927, RFC4193, RFC4291, IPv4-mapped IPv6, TEST-NET ranges, public-IP sanity, no-host, and rejection-message text. (6) 5 integration tests in `ferrum-core::tests` (`test_p28_ssrf_blocks_aws_metadata_ip`, `test_p28_ssrf_blocks_localhost`, `test_p28_ssrf_blocks_rfc1918_private_ip`, `test_p28_ssrf_blocks_file_scheme`, `test_p28_ssrf_blocks_ftp_scheme`) — each grants a wildcard `network:fetch` allowlist to prove the gate is the SSRF guard, not the enforcer. |
 
 ---
 

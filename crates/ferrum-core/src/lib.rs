@@ -10,6 +10,7 @@ pub mod menu;
 pub mod plugin_host;
 pub mod plugin_worker;
 pub mod security_policy;
+pub mod ssrf_guard;
 pub mod window_state;
 
 pub use ferrum_macro::ferrum_command as command;
@@ -3968,6 +3969,18 @@ fn register_http_commands(
         let fetch_args: HttpFetchArgs = serde_json::from_value(args)
             .map_err(|e| serde_json::json!({ "err": format!("bad payload: {e}") }))?;
 
+        // P-28: SSRF guard runs *before* the enforcer. The
+        // user-supplied `network:fetch` rule cannot override the
+        // hard block on private/loopback hosts. We surface the
+        // precise rejection reason so the shim can log it; the
+        // guard's structured error is the only place these strings
+        // are produced so they are stable for CI assertions.
+        if let Err(rejection) = ssrf_guard::ssrf_check(&fetch_args.url) {
+            return Err(serde_json::json!({
+                "err": format!("SSRF guard rejected http:fetch: {rejection}")
+            }));
+        }
+
         let method_raw = fetch_args.method.as_deref().unwrap_or("GET");
         let method_upper = method_raw.trim().to_uppercase();
 
@@ -4095,6 +4108,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// Format a `serde_json::Value` error into a searchable string.
+    /// `http:fetch` (and several other handlers) return either a
+    /// `String`-shaped error or an `{"err": "..."}` object — tests
+    /// need to find substrings in both shapes, so we normalise.
+    fn err_format(v: &serde_json::Value) -> String {
+        match v {
+            serde_json::Value::String(s) => s.clone(),
+            serde_json::Value::Object(map) => match map.get("err") {
+                Some(serde_json::Value::String(s)) => s.clone(),
+                Some(other) => other.to_string(),
+                None => v.to_string(),
+            },
+            _ => v.to_string(),
+        }
+    }
+
     #[tokio::test]
     async fn test_http_fetch_permission_denied() {
         let config = FerrumConfig::default();
@@ -4140,6 +4169,152 @@ mod tests {
                 || err_str.contains("dns")
                 || err_str.contains("error")
                 || err_str.contains("failed")
+        );
+    }
+
+    // P-28: SSRF guard integration tests. The guard runs *before*
+    // the enforcer, so even granting a wildcard `network:fetch` rule
+    // must NOT allow private/loopback hosts. Each test below
+    // grants a wide allowlist and then sends an adversarial URL;
+    // the expected outcome is a structured rejection from the
+    // guard, not a connect attempt.
+
+    #[tokio::test]
+    async fn test_p28_ssrf_blocks_aws_metadata_ip() {
+        let mut config = FerrumConfig::default();
+        // Wildcard allow — proves the enforcer isn't the gate.
+        config.permissions.rules.push(PermissionRule {
+            identifier: "network:fetch".to_string(),
+            allow: vec![PermissionScope::Simple("*".to_string())],
+            deny: vec![],
+        });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "http:fetch",
+            serde_json::json!({
+                "url": "http://169.254.169.254/latest/meta-data/iam/info",
+                "method": "GET"
+            }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let err_str = err_format(&err);
+        assert!(
+            err_str.contains("SSRF guard rejected") && err_str.contains("169.254.169.254"),
+            "expected SSRF guard rejection, got: {err_str}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_p28_ssrf_blocks_localhost() {
+        let mut config = FerrumConfig::default();
+        config.permissions.rules.push(PermissionRule {
+            identifier: "network:fetch".to_string(),
+            allow: vec![PermissionScope::Simple("*".to_string())],
+            deny: vec![],
+        });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "http:fetch",
+            serde_json::json!({
+                "url": "http://localhost:8080/admin",
+                "method": "GET"
+            }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let err_str = err_format(&err);
+        assert!(
+            err_str.contains("SSRF guard rejected") && err_str.contains("localhost"),
+            "expected SSRF guard rejection for localhost, got: {err_str}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_p28_ssrf_blocks_rfc1918_private_ip() {
+        let mut config = FerrumConfig::default();
+        config.permissions.rules.push(PermissionRule {
+            identifier: "network:fetch".to_string(),
+            allow: vec![PermissionScope::Simple("*".to_string())],
+            deny: vec![],
+        });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "http:fetch",
+            serde_json::json!({
+                "url": "http://10.0.0.1/internal-api",
+                "method": "GET"
+            }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let err_str = err_format(&err);
+        assert!(
+            err_str.contains("SSRF guard rejected") && err_str.contains("10.0.0.1"),
+            "expected SSRF guard rejection for RFC1918 IP, got: {err_str}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_p28_ssrf_blocks_file_scheme() {
+        let mut config = FerrumConfig::default();
+        config.permissions.rules.push(PermissionRule {
+            identifier: "network:fetch".to_string(),
+            allow: vec![PermissionScope::Simple("*".to_string())],
+            deny: vec![],
+        });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "http:fetch",
+            serde_json::json!({
+                "url": "file:///etc/passwd",
+                "method": "GET"
+            }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let err_str = err_format(&err);
+        assert!(
+            err_str.contains("SSRF guard rejected") && err_str.contains("file"),
+            "expected SSRF guard rejection for file: scheme, got: {err_str}"
+        );
+    }
+
+    #[tokio::test]
+    async fn test_p28_ssrf_blocks_ftp_scheme() {
+        // ftp:// is another classic SSRF vector — some servers
+        // allow ftp even when http is locked down, and ftp can
+        // exfiltrate data via PASV responses.
+        let mut config = FerrumConfig::default();
+        config.permissions.rules.push(PermissionRule {
+            identifier: "network:fetch".to_string(),
+            allow: vec![PermissionScope::Simple("*".to_string())],
+            deny: vec![],
+        });
+        let core = FerrumEngineCore::bootstrap_for_test(config);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+
+        let res = core.router().invoke_command(
+            "http:fetch",
+            serde_json::json!({
+                "url": "ftp://internal.example.com/secret",
+                "method": "GET"
+            }),
+        );
+        assert!(res.is_some());
+        let err = res.unwrap().unwrap_err();
+        let err_str = err_format(&err);
+        assert!(
+            err_str.contains("SSRF guard rejected") && err_str.contains("ftp"),
+            "expected SSRF guard rejection for ftp: scheme, got: {err_str}"
         );
     }
 
