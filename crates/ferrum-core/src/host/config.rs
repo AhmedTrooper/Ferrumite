@@ -285,7 +285,11 @@ fn default_csp() -> String {
 }
 
 fn default_sandbox() -> SandboxPolicy {
-    SandboxPolicy::BestEffort
+    // P-02: strict by default. Apps that need to run unprivileged in a
+    // restricted CI / container can explicitly opt into `best_effort` in
+    // `ferrum.config.json`. Kernel isolation must be a deliberate choice,
+    // not an accident.
+    SandboxPolicy::Strict
 }
 
 impl Default for SecurityConfig {
@@ -500,41 +504,77 @@ mod tests {
         assert!(!config.loaded_from_disk);
     }
 
-    /// P-21: the repo's root `ferrum.config.json` declares one
-    /// `plugins.instances` entry (id `"ferrum-plugin-fs"`). This
-    /// test asserts the new `PluginsConfig` field on `FerrumConfig`
-    /// actually picks that block up — pre-fix, serde silently dropped
-    /// the entire `plugins` object and `instances` was always empty.
+    /// P-02 / P-21: the framework ships `ferrum.config.template.json`
+    /// as the secure-default reference. P-01 removed the demo root
+    /// `ferrum.config.json`; this test now asserts the **template**
+    /// parses cleanly with the new strict-by-default sandbox and that
+    /// `PluginsConfig` is wired up (empty `instances` allowed —
+    /// `template.json` does not ship plugins).
     #[test]
-    fn test_repo_config_plugins_block_parses() {
+    fn template_config_parses_with_strict_defaults() {
         let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("..")
-            .join("ferrum.config.json");
+            .join("ferrum.config.template.json");
         let bytes = std::fs::read(&path).unwrap_or_else(|e| {
             panic!(
-                "could not read repo-root ferrum.config.json at {}: {e}",
+                "could not read ferrum.config.template.json at {}: {e}",
                 path.display()
             )
         });
         let cfg: FerrumConfig = serde_json::from_slice(&bytes)
-            .expect("repo ferrum.config.json must parse with PluginsConfig");
-        assert!(
-            !cfg.plugins.instances.is_empty(),
-            "expected at least one plugins.instances entry in repo config"
+            .expect("ferrum.config.template.json must parse cleanly");
+        assert_eq!(
+            cfg.security.sandbox,
+            SandboxPolicy::Strict,
+            "template must declare strict sandbox"
         );
-        assert_eq!(cfg.plugins.instances[0].id, "ferrum-plugin-fs");
+        // Template declares a self-only CSP: no remote scripts, no
+        // inline handlers, no external fonts. The exact string is the
+        // contract — bump this in lockstep with the template file.
         assert!(
-            !cfg.plugins.instances[0].path.is_empty(),
-            "plugin instance must declare a wasm path"
+            cfg.security
+                .csp
+                .starts_with("default-src 'self'")
+                && !cfg.security.csp.contains("http://")
+                && !cfg.security.csp.contains("https://"),
+            "template CSP must be self-only with no remote origins, got: {:?}",
+            cfg.security.csp
         );
         assert!(
-            cfg.plugins.instances[0]
-                .permissions
-                .iter()
-                .any(|p| p.identifier == "fs:read"),
-            "fixture plugin should declare fs:read permission"
+            cfg.security.csp.contains("script-src 'self'"),
+            "template CSP must pin script-src to self, got: {:?}",
+            cfg.security.csp
         );
+        assert!(
+            cfg.security.allow_navigation.is_empty(),
+            "template must ship empty navigation allowlist"
+        );
+        assert!(
+            cfg.security.allow_ipc.is_empty(),
+            "template must ship empty IPC allowlist"
+        );
+    }
+
+    /// P-21: the `plugins` block must deserialise even when it carries
+    /// no `instances` (template / minimal example don't ship plugins).
+    /// Pre-fix, serde silently dropped the entire `plugins` object
+    /// when the field was absent and `instances` was always empty.
+    #[test]
+    fn plugins_block_parses_when_empty() {
+        let json = r#"{
+            "app": { "name": "x", "version": "0.1.0" },
+            "security": { "sandbox": "strict" },
+            "plugins": { "instances": [] }
+        }"#;
+        let cfg: FerrumConfig = serde_json::from_str(json).expect("must parse");
+        assert!(cfg.plugins.instances.is_empty());
+        // And the field defaults when missing entirely.
+        let cfg2: FerrumConfig = serde_json::from_str(
+            r#"{ "app": { "name": "x", "version": "0.1.0" } }"#,
+        )
+        .expect("must parse");
+        assert!(cfg2.plugins.instances.is_empty());
     }
 
     #[test]
