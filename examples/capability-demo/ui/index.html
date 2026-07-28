@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Capability Demo - Main</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header class="titlebar" data-ferrum-drag>
+        <div class="title">Ferrumite · Capability Demo</div>
+        <div class="titlebar-actions">
+            <button class="titlebar-btn" data-ferrum-cmd="window:minimize" aria-label="Minimize">─</button>
+            <button class="titlebar-btn" data-ferrum-cmd="window:maximize" aria-label="Maximize">▢</button>
+            <button class="titlebar-btn titlebar-btn-close" data-ferrum-cmd="window:close" aria-label="Close">×</button>
+        </div>
+    </header>
+
+    <main class="layout">
+        <section class="card">
+            <h2>1 · Ungated invoke</h2>
+            <p class="muted">Calls the <code>greet</code> handler. No capability check — always succeeds.</p>
+            <form id="greet-form" class="row">
+                <label for="greet-input">Name</label>
+                <input id="greet-input" type="text" value="Developer" autocomplete="off">
+                <button type="submit">Greet</button>
+            </form>
+            <pre id="greet-out" class="result">No invocation yet.</pre>
+        </section>
+
+        <section class="card">
+            <h2>2 · Capability-gated read</h2>
+            <p class="muted">
+                Calls <code>read_demo_file</code>. Requires <code>demo:fs-read</code>
+                permission. Try a real file path; a missing one still proves the gate
+                fires (handler error, not permission denied).
+            </p>
+            <form id="fs-form" class="row">
+                <label for="fs-input">Path</label>
+                <input id="fs-input" type="text" value="/etc/hostname" autocomplete="off">
+                <button type="submit">Read</button>
+            </form>
+            <pre id="fs-out" class="result">No invocation yet.</pre>
+        </section>
+
+        <section class="card">
+            <h2>3 · Capability-gated updater</h2>
+            <p class="muted">
+                Calls <code>updater_dry_run</code>. Requires <code>demo:updater-check</code>.
+                Returns a deterministic dry-run payload — no network call.
+            </p>
+            <button id="updater-btn" type="button">Run updater dry-run</button>
+            <pre id="updater-out" class="result">No invocation yet.</pre>
+        </section>
+
+        <section class="card">
+            <h2>4 · Multi-window</h2>
+            <p class="muted">
+                Spawns the <code>settings</code> window declared in <code>ferrum.config.json</code>'s
+                <code>windows[]</code> array. Requires <code>window:create</code>.
+            </p>
+            <button id="open-settings" type="button">Open settings window</button>
+            <button id="close-settings" type="button" class="secondary">Close settings window</button>
+            <p id="window-status" class="muted small">Settings window: <span>idle</span></p>
+        </section>
+    </main>
+
+    <script src="app.js"></script>
+</body>
+</html>

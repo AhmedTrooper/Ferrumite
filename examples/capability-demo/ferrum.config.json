@@ -1,0 +1,49 @@
+{
+  "app": {
+    "name": "capability-demo",
+    "version": "0.1.0"
+  },
+  "window": {
+    "title": "Capability Demo - Main",
+    "width": 720,
+    "height": 540,
+    "resizable": true,
+    "visible": true,
+    "decorations": true,
+    "html_path": "index.html"
+  },
+  "windows": [
+    {
+      "label": "settings",
+      "title": "Capability Demo - Settings",
+      "width": 480,
+      "height": 420,
+      "resizable": true,
+      "visible": false,
+      "decorations": true,
+      "html_path": "settings.html"
+    }
+  ],
+  "shortcuts": {
+    "F5": "Reload",
+    "Ctrl+R": "Reload",
+    "Ctrl+,": "Custom:open-settings"
+  },
+  "security": {
+    "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'",
+    "allow_navigation": [],
+    "allow_ipc": [],
+    "sandbox": "strict"
+  },
+  "permissions": {
+    "rules": [
+      { "identifier": "window:create" },
+      { "identifier": "window:close" },
+      { "identifier": "window:drag" },
+      { "identifier": "window:minimize" },
+      { "identifier": "window:maximize" },
+      { "identifier": "demo:fs-read" },
+      { "identifier": "demo:updater-check" }
+    ]
+  }
+}

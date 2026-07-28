@@ -21,7 +21,8 @@ members = [
     "plugins/ferrum-plugin-fs",
     "plugins/ferrum-plugin-sqlite",
     "plugins/ferrum-plugin-kv",
-    "examples/minimal"
+    "examples/minimal",
+    "examples/capability-demo"
 ]
 
 [workspace.package]

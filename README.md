@@ -392,7 +392,8 @@ ferrumite/
 │   ├── api/                     # TypeScript façade over window.ferrum
 │   └── test/                    # headless JS shim + drift tests
 ├── examples/
-│   └── minimal/                 # end-to-end example app (multi-window, gated invoke)
+│   ├── minimal/                 # smoke-test app: IPC + single window
+│   └── capability-demo/         # multi-window + capability-gated invoke (P-37)
 ├── cli/                         # ferrumite CLI (new / build / dev / bundle)
 ├── docs/                        # feature guides
 ├── architecture.md              # problem inventory + 10-day productization plan
