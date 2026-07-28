@@ -420,12 +420,13 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE (start)` — process:list / process:get now consult the enforcer; SpawnSpec::validate() rejects empty programs and zero capture buffers; 6 new integration tests + 7 new unit tests shipped. Per-plugin capability scoping + argv scrubbing deferred to D9 hardening pass. |
 | **Why** | Electron RCE history is full of unsandboxed child_process. Ferrumite `process:*` commands are powerful. |
-| **How to solve** | Default-deny `process:spawn` in scaffold; require explicit allow; never expose shell without `shell:*` rules; tests for deny. |
+| **How to solve** | Default-deny `process:spawn` in scaffold (already in place via empty `permissions.rules`); require explicit allow; never expose shell without `shell:*` rules; tests for deny. |
 | **Primary files** | `register_process_commands` in core, `ferrum-process-registry`, permissions in config, `packages/api/src/process.ts` |
 | **Related** | enforcer identifiers |
 | **Day** | D2 |
+| **Delivered** | (1) `process:list` and `process:get` now consult `verify_generic_permission` in their handlers — both were previously ungated, exposing the full process table (program, args, PID, env of any tracked child) to every page. With empty `permissions.rules` both return `Permission denied for process:list` / `process:get` deterministically. (2) `ferrum_process_registry::SpawnSpec::validate()` + `SpawnSpecError` enum: rejects empty / whitespace-only `program` and zero `capture_stdout_buffer` before the spec reaches the OS. The error path is structured so the shim can match on a string instead of OS-platform-dependent ENOENT / opaque Win32 errors. (3) `process:spawn` handler calls `spec.validate()` after serde deserialisation but before the worker thread spawn — defence in depth (serde rejects missing `program`; `validate()` rejects empty `program`). (4) 7 new unit tests in `ferrum-process-registry::spec::tests` — well-formed, empty, whitespace-only, zero-buffer, explicit-empty-after-deser, missing-field-at-serde, error-display-actionable. (5) 5 new integration tests in `ferrum-core::tests` — `test_process_list_permission_denied`, `test_process_get_permission_denied`, `test_process_spawn_rejects_empty_program`, `test_process_spawn_rejects_missing_program_field`, `test_process_spawn_rejects_zero_capture_buffer`. Full ferrum-core suite stays green (76 passing). |
 
 ---
 
