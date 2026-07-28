@@ -259,10 +259,12 @@ pub mod plugin_api_compat {
 /// `ferrum-navigation-blocked` CustomEvent is fired in JS.
 ///
 /// `allow_ipc` is a list of URL globs whose documents may send IPC
-/// messages to Main via the `__ferrum_invoke:` console-log bridge.
-/// Defaults to the asset server's origin only. Documents whose origin
-/// does not match any pattern have their `__ferrum_invoke:` log line
-/// intercepted and dropped before reaching Main.
+/// messages to Main via the single `http://ferrum.invoke/?payload=…`
+/// bridge. Defaults to the asset server's origin only. Documents
+/// whose origin does not match any pattern have their invoke
+/// intercepted and dropped before reaching Main. The bridge URL is
+/// pinned by [`crate::security_policy::IPC_BRIDGE_HOST`] and the
+/// bridge-contract drift test.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxPolicy {

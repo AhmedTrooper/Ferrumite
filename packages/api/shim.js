@@ -8,6 +8,19 @@
     window.__ferrum_notification_listeners = window.__ferrum_notification_listeners || {};
     window.__ferrum_process_stream_listeners = window.__ferrum_process_stream_listeners || { stdout: [], stderr: [] };
     window.ferrum = {
+        // P-04: single, locked transport. The bridge URL is
+        // `http://ferrum.invoke/`, the HTTP method is POST, and the
+        // JSON payload rides the `?payload=` query-string parameter
+        // because Servo 0.3.0's `WebResourceRequest` exposes
+        // headers + method but NOT the request body. The shape and
+        // URL are pinned by the bridge-contract drift test so any
+        // shim or helper change shows up in CI.
+        //
+        // Bound: the helper enforces a 64 KiB cap on the decoded
+        // payload (`MAX_INVOKE_PAYLOAD_BYTES`) so a malicious page
+        // can't OOM the parser with a huge query string. The cap is
+        // deliberately conservative — invoke payloads are command
+        // + args, not bulk transfers.
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
                 var id = 'cb_' + Math.random().toString(36).substring(2, 11);

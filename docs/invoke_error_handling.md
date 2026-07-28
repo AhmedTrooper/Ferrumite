@@ -65,14 +65,14 @@ let app = App::builder()
 
 ## 2. Catching Errors in the Frontend (JavaScript)
 
-On the JavaScript side, `window.__ferrum_invoke` or the wrapper API returns a `Promise`. You can handle successes and errors using the standard `async/await` syntax with `try/catch`, or chain `.then()` and `.catch()` callbacks.
+On the JavaScript side, `window.ferrum.invoke(cmd, args)` returns a `Promise`. There is no other bridge — every invoke goes through this one transport (`POST http://ferrum.invoke/?payload=…`). Handle successes and errors using the standard `async/await` syntax with `try/catch`, or chain `.then()` and `.catch()` callbacks.
 
 ### Option A: `async/await` and `try/catch` (Recommended)
 
 ```javascript
 async function loadProfile(userId) {
   try {
-    const user = await window.__ferrum_invoke("fetch_user_profile", { userId });
+    const user = await window.ferrum.invoke("fetch_user_profile", { userId });
     console.log("Successfully fetched user profile:", user.username);
     // Render user profile UI...
   } catch (error) {
@@ -85,7 +85,7 @@ async function loadProfile(userId) {
 ### Option B: Promise Chain (`.then()` and `.catch()`)
 
 ```javascript
-window.__ferrum_invoke("fetch_user_profile", { userId: "guest" })
+window.ferrum.invoke("fetch_user_profile", { userId: "guest" })
   .then((user) => {
     console.log("User loaded:", user);
   })
