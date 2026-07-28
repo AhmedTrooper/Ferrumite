@@ -1,6 +1,6 @@
 // Inside /crates/ferrum-helper/src/main.rs
 
-use ferrum_sandbox::SandboxProfile;
+use ferrum_sandbox::{SandboxOutcome, SandboxOutcomeKind, SandboxProfile};
 use std::env;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -77,26 +77,64 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let sandbox_policy =
         std::env::var("FERRUMITE_SANDBOX_POLICY").unwrap_or_else(|_| "strict".to_string());
 
-    if std::env::var_os("FERRUMITE_SKIP_SANDBOX").is_some() || sandbox_policy == "off" {
-        eprintln!(
-            "[helper] Sandbox skipped (policy='{}' or SKIP_SANDBOX set) for {:?}",
-            sandbox_policy, profile
-        );
-    } else if let Err(err) = ferrum_sandbox::apply_sandbox(profile) {
-        if sandbox_policy == "strict" {
-            eprintln!(
-                "[helper] Sandbox could not be applied for {:?} ({:?}). Strict policy active, aborting boot.",
-                profile, err
-            );
-            std::process::exit(1);
-        } else {
-            eprintln!(
-                "[helper] Sandbox could not be applied for {:?} ({:?}); continuing without kernel-level isolation. \
-                 Capability enforcement at the IPC layer is still active.",
-                profile, err
-            );
+    // P-03: structured boot diagnostic. The outcome is the single
+    // source of truth for the helper's boot log AND the helper→Main
+    // attestation packet sent on the IPC channel after handshake.
+    let skip_requested = std::env::var_os("FERRUMITE_SKIP_SANDBOX").is_some();
+    let attestation: ferrum_sandbox::SandboxOutcome = if skip_requested || sandbox_policy == "off" {
+        // FERRUMITE_SKIP_SANDBOX is dev-only. In release builds we
+        // refuse to honour it unless the helper was built with the
+        // explicit `--features allow-skip-sandbox` Cargo feature.
+        // This makes "sandbox skipped" a build-time choice, not a
+        // runtime env var a production user can flip.
+        #[cfg(not(debug_assertions))]
+        {
+            const ALLOW_FEATURE: bool = cfg!(feature = "allow-skip-sandbox");
+            if ALLOW_FEATURE && skip_requested {
+                eprintln!(
+                    "[helper] Sandbox SKIPPED (FERRUMITE_SKIP_SANDBOX=1, allow-skip-sandbox feature active) for {:?}",
+                    profile
+                );
+                ferrum_sandbox::SandboxOutcome {
+                    profile,
+                    kind: ferrum_sandbox::SandboxOutcomeKind::Skipped {
+                        reason: "FERRUMITE_SKIP_SANDBOX=1 with allow-skip-sandbox feature".into(),
+                    },
+                }
+            } else {
+                eprintln!(
+                    "[helper] FERRUMITE_SKIP_SANDBOX is dev-only; ignoring in release build. \
+                     Rebuild with `--features allow-skip-sandbox` if you really need to opt out."
+                );
+                let outcome = ferrum_sandbox::apply_sandbox(profile);
+                log_outcome(&outcome, &sandbox_policy, profile);
+                outcome
+            }
         }
-    }
+        #[cfg(debug_assertions)]
+        {
+            if skip_requested {
+                eprintln!(
+                    "[helper] Sandbox skipped (debug build, SKIP_SANDBOX set) for {:?}",
+                    profile
+                );
+            }
+            ferrum_sandbox::SandboxOutcome {
+                profile,
+                kind: ferrum_sandbox::SandboxOutcomeKind::Skipped {
+                    reason: if skip_requested {
+                        "FERRUMITE_SKIP_SANDBOX=1 (debug build)".into()
+                    } else {
+                        format!("policy='{}' (off)", sandbox_policy)
+                    },
+                },
+            }
+        }
+    } else {
+        let outcome = ferrum_sandbox::apply_sandbox(profile);
+        log_outcome(&outcome, &sandbox_policy, profile);
+        outcome
+    };
 
     // 4. Enter the dedicated process isolation event loop execution chain
     let res = match process_type.as_str() {
@@ -123,7 +161,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 manifest_path.as_deref(),
             )
         }
-        "app" => ferrum_core::app_process::run_app_process(&bootstrap_channel_name),
+        "app" => {
+            ferrum_core::app_process::run_app_process(&bootstrap_channel_name, Some(&attestation))
+        }
         _ => unreachable!(),
     };
 
@@ -133,4 +173,45 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     Ok(())
+}
+
+/// P-03: emit one structured boot log line per sandbox outcome and
+/// abort the helper when `policy == "strict"` and the kernel layer
+/// did not actually engage. Best-effort policies log and continue.
+fn log_outcome(outcome: &SandboxOutcome, policy: &str, profile: SandboxProfile) {
+    match &outcome.kind {
+        SandboxOutcomeKind::Applied => {
+            eprintln!(
+                "[helper] Sandbox APPLIED ({}) — kernel isolation active [policy={}]",
+                profile, policy
+            );
+        }
+        SandboxOutcomeKind::Failed { error } => {
+            if policy == "strict" {
+                eprintln!(
+                    "[helper] Sandbox FAILED for {:?} ({}). Strict policy active, aborting boot.",
+                    profile, error
+                );
+                std::process::exit(1);
+            } else {
+                eprintln!(
+                    "[helper] Sandbox FAILED for {:?} ({}); policy='{}' — continuing without kernel isolation. \
+                     Capability enforcement at the IPC layer is still active.",
+                    profile, error, policy
+                );
+            }
+        }
+        SandboxOutcomeKind::UnsupportedPlatform => {
+            eprintln!(
+                "[helper] Sandbox UNSUPPORTED on this platform for {:?}; policy='{}' — continuing.",
+                profile, policy
+            );
+        }
+        SandboxOutcomeKind::Skipped { reason } => {
+            eprintln!(
+                "[helper] Sandbox SKIPPED for {:?} ({}); policy='{}'",
+                profile, reason, policy
+            );
+        }
+    }
 }
