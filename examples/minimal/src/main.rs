@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use ferrum_api::app::App;
 use ferrum_api::window::WindowBuilder;
 use ferrum_core::command;
@@ -23,10 +21,10 @@ fn greet_optional(name: Option<String>) -> Result<String, String> {
 
 #[tokio::main]
 async fn main() -> ferrum_api::error::Result<()> {
-    println!("[demo-app] Starting Ferrumite application...");
+    println!("[minimal] Starting Ferrumite application...");
 
     let window = WindowBuilder::new()
-        .title("demo-app")
+        .title("minimal")
         .inner_size(1024.0, 768.0)
         .resizable(true);
 
@@ -38,6 +36,6 @@ async fn main() -> ferrum_api::error::Result<()> {
         .build()
         .await?;
 
-    println!("[demo-app] Application event loop active.");
+    println!("[minimal] Application event loop active.");
     app.run()
 }

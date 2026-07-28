@@ -70,7 +70,10 @@ pub struct AppBuilder {
         (
             Option<String>,
             Box<
-                dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value>
+                dyn Fn(
+                        serde_json::Value,
+                    )
+                        -> std::result::Result<serde_json::Value, serde_json::Value>
                     + Send
                     + Sync,
             >,
@@ -231,7 +234,10 @@ impl AppBuilder {
                 let permission_id_check = permission_id.clone();
                 let core_check = Arc::clone(&core_for_handlers);
                 let user_handler = handler;
-                let wrapped = move |args: serde_json::Value| -> std::result::Result<serde_json::Value, serde_json::Value> {
+                let wrapped = move |args: serde_json::Value| -> std::result::Result<
+                    serde_json::Value,
+                    serde_json::Value,
+                > {
                     if !core_check
                         .enforcer()
                         .verify_generic_permission(&permission_id_check)
@@ -254,38 +260,37 @@ impl AppBuilder {
         // Main's router, which dispatches to these handlers.
         let router_clone = router.clone();
         let core_for_emit = Arc::clone(&core);
-        router
-            .register_command("event:emit".to_string(), move |args: serde_json::Value| {
-                let event_name = args
-                    .get("event")
-                    .and_then(|e| e.as_str())
-                    .map(|s| s.to_string());
-                let payload = args
-                    .get("payload")
-                    .cloned()
-                    .unwrap_or(serde_json::Value::Null);
+        router.register_command("event:emit".to_string(), move |args: serde_json::Value| {
+            let event_name = args
+                .get("event")
+                .and_then(|e| e.as_str())
+                .map(|s| s.to_string());
+            let payload = args
+                .get("payload")
+                .cloned()
+                .unwrap_or(serde_json::Value::Null);
 
-                if !core_for_emit
-                    .enforcer()
-                    .verify_generic_permission("event:emit")
-                {
-                    return Err(serde_json::Value::String(
-                        "Permission denied: event:emit".to_string(),
-                    ));
-                }
+            if !core_for_emit
+                .enforcer()
+                .verify_generic_permission("event:emit")
+            {
+                return Err(serde_json::Value::String(
+                    "Permission denied: event:emit".to_string(),
+                ));
+            }
 
-                if let Some(name) = event_name {
-                    let rt = Arc::clone(&router_clone);
-                    tokio::spawn(async move {
-                        let _ = rt.emit_event(name, payload).await;
-                    });
-                    Ok(serde_json::Value::Null)
-                } else {
-                    Err(serde_json::Value::String(
-                        "Missing 'event' argument".to_string(),
-                    ))
-                }
-            });
+            if let Some(name) = event_name {
+                let rt = Arc::clone(&router_clone);
+                tokio::spawn(async move {
+                    let _ = rt.emit_event(name, payload).await;
+                });
+                Ok(serde_json::Value::Null)
+            } else {
+                Err(serde_json::Value::String(
+                    "Missing 'event' argument".to_string(),
+                ))
+            }
+        });
 
         // Register the real `window:*` family. Each handler validates
         // the corresponding capability via the enforcer, then dispatches
@@ -329,35 +334,34 @@ impl AppBuilder {
             let router_inner = router_for_window.clone();
             let core_inner = Arc::clone(&core_for_window);
             let internal_cmd = (*internal_cmd).to_string();
-            router
-                .register_command(
-                    (*invoke_name).to_string(),
-                    move |args: serde_json::Value| {
-                        // Permission check: identifier is the full invoke
-                        // name (e.g. "window:minimize"). The user must
-                        // register it in `ferrum.config.json` permissions,
-                        // or include a `window:all` rule.
-                        let permission_id = format!("window:{}", internal_cmd);
-                        if !core_inner
-                            .enforcer()
-                            .verify_generic_permission(&permission_id)
-                        {
-                            return Err(serde_json::Value::String(format!(
-                                "Permission denied: {}",
-                                permission_id
-                            )));
-                        }
+            router.register_command(
+                (*invoke_name).to_string(),
+                move |args: serde_json::Value| {
+                    // Permission check: identifier is the full invoke
+                    // name (e.g. "window:minimize"). The user must
+                    // register it in `ferrum.config.json` permissions,
+                    // or include a `window:all` rule.
+                    let permission_id = format!("window:{}", internal_cmd);
+                    if !core_inner
+                        .enforcer()
+                        .verify_generic_permission(&permission_id)
+                    {
+                        return Err(serde_json::Value::String(format!(
+                            "Permission denied: {}",
+                            permission_id
+                        )));
+                    }
 
-                        let label = args
-                            .get("label")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("main")
-                            .to_string();
+                    let label = args
+                        .get("label")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("main")
+                        .to_string();
 
-                        dispatch_window_command(&router_inner, &label, &internal_cmd, args);
-                        Ok(serde_json::Value::Null)
-                    },
-                );
+                    dispatch_window_command(&router_inner, &label, &internal_cmd, args);
+                    Ok(serde_json::Value::Null)
+                },
+            );
         }
 
         // `window:create` is special — it accepts a full `WindowConfig`
@@ -366,69 +370,63 @@ impl AppBuilder {
         // default WindowConfig.
         let router_for_create = router.clone();
         let core_for_create = Arc::clone(&core);
-        router
-            .register_command(
-                "window:create".to_string(),
-                move |args: serde_json::Value| {
-                    if !core_for_create
-                        .enforcer()
-                        .verify_generic_permission("window:create")
-                    {
+        router.register_command(
+            "window:create".to_string(),
+            move |args: serde_json::Value| {
+                if !core_for_create
+                    .enforcer()
+                    .verify_generic_permission("window:create")
+                {
+                    return Err(serde_json::Value::String(
+                        "Permission denied: window:create".to_string(),
+                    ));
+                }
+
+                let config = resolve_window_create_config(&core_for_create, args);
+                // Resolve the HTML path against the asset server so
+                // the helper has a fully-qualified URL to load.
+                let url = config
+                    .html_path
+                    .as_deref()
+                    .map(|p| crate::asset_server::resolve_window_url(p).to_string());
+                let payload = match serde_json::to_vec(&WindowCreatePayload {
+                    config: config.clone(),
+                    url: url.clone(),
+                }) {
+                    Ok(p) => p,
+                    Err(_) => {
                         return Err(serde_json::Value::String(
-                            "Permission denied: window:create".to_string(),
+                            "Failed to serialize window:create payload".to_string(),
                         ));
                     }
+                };
+                let header =
+                    MessageHeader::new(MessageType::WindowCreate, 0, 0, 0, payload.len() as u32);
+                let mut pkt = serialize_header(&header).to_vec();
+                pkt.extend_from_slice(&payload);
 
-                    let config = resolve_window_create_config(&core_for_create, args);
-                    // Resolve the HTML path against the asset server so
-                    // the helper has a fully-qualified URL to load.
-                    let url = config
-                        .html_path
-                        .as_deref()
-                        .map(|p| crate::asset_server::resolve_window_url(p).to_string());
-                    let payload = match serde_json::to_vec(&WindowCreatePayload {
-                        config: config.clone(),
-                        url: url.clone(),
-                    }) {
-                        Ok(p) => p,
-                        Err(_) => {
-                            return Err(serde_json::Value::String(
-                                "Failed to serialize window:create payload".to_string(),
-                            ));
-                        }
-                    };
-                    let header = MessageHeader::new(
-                        MessageType::WindowCreate,
-                        0,
-                        0,
-                        0,
-                        payload.len() as u32,
-                    );
-                    let mut pkt = serialize_header(&header).to_vec();
-                    pkt.extend_from_slice(&payload);
-
-                    // Send via a small local tokio runtime — we're in a
-                    // sync closure inside an async router.
-                    let router_inner = router_for_create.clone();
-                    std::thread::spawn(move || {
-                        let rt = tokio::runtime::Builder::new_current_thread()
-                            .enable_all()
-                            .build()
-                            .expect("Failed to build local tokio runtime for window:create");
-                        rt.block_on(async move {
-                            use ferrum_core::ipc::IpcRouterError;
-                            let _ = router_inner
-                                .dispatch_packet(ProcessIdentity::App, &header, &payload)
-                                .await
-                                .map_err(|e: IpcRouterError| {
-                                    eprintln!("[Main] window:create dispatch error: {:?}", e);
-                                });
-                        });
+                // Send via a small local tokio runtime — we're in a
+                // sync closure inside an async router.
+                let router_inner = router_for_create.clone();
+                std::thread::spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("Failed to build local tokio runtime for window:create");
+                    rt.block_on(async move {
+                        use ferrum_core::ipc::IpcRouterError;
+                        let _ = router_inner
+                            .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                            .await
+                            .map_err(|e: IpcRouterError| {
+                                eprintln!("[Main] window:create dispatch error: {:?}", e);
+                            });
                     });
+                });
 
-                    Ok(serde_json::Value::String(config.label))
-                },
-            );
+                Ok(serde_json::Value::String(config.label))
+            },
+        );
 
         Ok(App {
             core,
@@ -520,9 +518,11 @@ impl App {
         // ── Embedded Asset Server ────────────────────────────────────────
         let build_config = self.core.config().build.clone();
         let security_csp = self.core.config().security.csp.clone();
-        let dev_server = std::env::var("FERRUM_DEV_SERVER").ok().or(build_config.dev_server.clone());
-        let use_ferrum_protocol = dev_server.is_none()
-            && build_config.asset_protocol.as_deref() == Some("ferrum");
+        let dev_server = std::env::var("FERRUM_DEV_SERVER")
+            .ok()
+            .or(build_config.dev_server.clone());
+        let use_ferrum_protocol =
+            dev_server.is_none() && build_config.asset_protocol.as_deref() == Some("ferrum");
         if use_ferrum_protocol {
             unsafe {
                 std::env::set_var("FERRUM_ASSET_PROTOCOL", "ferrum");
@@ -530,9 +530,12 @@ impl App {
         } else {
             let serve_dir = build_config.serve_dir.clone();
             tokio::spawn(async move {
-                let csp_opt = if security_csp.is_empty() { None } else { Some(security_csp) };
-                asset_server::start_asset_server(&serve_dir, dev_server, csp_opt)
-                    .await;
+                let csp_opt = if security_csp.is_empty() {
+                    None
+                } else {
+                    Some(security_csp)
+                };
+                asset_server::start_asset_server(&serve_dir, dev_server, csp_opt).await;
             });
         }
         // Wait for the asset server to bind its ephemeral port. We
@@ -582,19 +585,13 @@ impl App {
                 let cfg = ferrum_single_instance::DeepLinkConfig::new(dl_cfg.schemes.clone());
                 let argv = raw_argv.clone();
                 let router_for_si = self.core.router();
-                match ferrum_single_instance::acquire(
-                    &bundle_id, &cfg, &argv, std::process::id(),
-                ) {
+                match ferrum_single_instance::acquire(&bundle_id, &cfg, &argv, std::process::id()) {
                     Ok(ferrum_single_instance::InstanceStatus::Primary(primary)) => {
-                        eprintln!(
-                            "[Main] single-instance primary acquired for {}",
-                            bundle_id
-                        );
+                        eprintln!("[Main] single-instance primary acquired for {}", bundle_id);
                         // Cold-start deep links = argv entries that
                         // match a scheme. These are forwarded once
                         // via `DeepLinkEvent` (origin=ColdStart).
-                        let cold_links =
-                            ferrum_single_instance::deep_link_entries(&argv, &cfg);
+                        let cold_links = ferrum_single_instance::deep_link_entries(&argv, &cfg);
                         if !cold_links.is_empty() {
                             ferrum_core::forward_cold_start_deep_links(
                                 Arc::clone(&router_for_si),
@@ -648,317 +645,316 @@ impl App {
         let helper_restart = self.core.config().app.helper_restart.clone();
 
         loop {
-        // Create a one-shot OS-level IPC server. The helper connects
-        // to it via `IpcSender::connect(name)`, performs the standard
-        // `HandshakeMessage` exchange, and runs the winit + Servo +
-        // `WindowRenderingContext` loop on its own thread.
-        let (server_name, server) = ferrum_core::ipc::FerrumIpcRouter::create_bootstrap_link()
-            .map_err(|e| FerrumError::BootstrapError(format!("bootstrap link: {e:?}")))?;
+            // Create a one-shot OS-level IPC server. The helper connects
+            // to it via `IpcSender::connect(name)`, performs the standard
+            // `HandshakeMessage` exchange, and runs the winit + Servo +
+            // `WindowRenderingContext` loop on its own thread.
+            let (server_name, server) = ferrum_core::ipc::FerrumIpcRouter::create_bootstrap_link()
+                .map_err(|e| FerrumError::BootstrapError(format!("bootstrap link: {e:?}")))?;
 
-        println!("[Main] Spawning app process via {:?}", helper_str_path);
+            println!("[Main] Spawning app process via {:?}", helper_str_path);
 
-        let app_name = self.core.config().app.name.clone();
-        let app_name_kebab = app_name.to_lowercase().replace(" ", "-");
+            let app_name = self.core.config().app.name.clone();
+            let app_name_kebab = app_name.to_lowercase().replace(" ", "-");
 
-        let mut child_command = std::process::Command::new(helper_str_path);
-        child_command
-            .arg("--type=app")
-            .arg(format!("--bootstrap-channel={}", server_name))
-            .env("FERRUM_APP_NAME", app_name_kebab)
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped());
-        if use_ferrum_protocol {
-            child_command.env("FERRUM_ASSET_ROOT", &bundle_asset_root);
-        } else {
-            child_command.env(
-                "FERRUM_LOCAL_ASSET_URL",
-                crate::asset_server::get_internal_asset_base_url(),
-            );
-        }
-        let mut child = child_command
-            .spawn()
-            .map_err(|e| {
+            let mut child_command = std::process::Command::new(helper_str_path);
+            child_command
+                .arg("--type=app")
+                .arg(format!("--bootstrap-channel={}", server_name))
+                .env("FERRUM_APP_NAME", app_name_kebab)
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::piped());
+            if use_ferrum_protocol {
+                child_command.env("FERRUM_ASSET_ROOT", &bundle_asset_root);
+            } else {
+                child_command.env(
+                    "FERRUM_LOCAL_ASSET_URL",
+                    crate::asset_server::get_internal_asset_base_url(),
+                );
+            }
+            let mut child = child_command.spawn().map_err(|e| {
                 FerrumError::BootstrapError(format!(
                     "Failed to spawn ferrum-helper --type=app: {e}"
                 ))
             })?;
-        eprintln!("[Main] helper child spawned (pid={:?})", child.id());
+            eprintln!("[Main] helper child spawned (pid={:?})", child.id());
 
-        // Bring the helper under the framework's process registry so
-        // `app:quit` / `process:shutdown-all` can tree-terminate it
-        // alongside any user-spawned children. We do this *after*
-        // spawn because the helper uses bespoke stdio (custom
-        // stdout/stderr forwarding below) that the registry shouldn't
-        // touch.
-        let helper_pid = child.id();
-        self.core.process_registry().register_existing(
-            helper_pid,
-            helper_str_path.to_string(),
-            vec![
-                "--type=app".to_string(),
-                format!("--bootstrap-channel={}", server_name),
-            ],
-            ferrum_process_registry::ParentRef::None,
-            Some("ferrum-helper".to_string()),
-            /* kill_on_parent_exit */ true,
-        );
-
-        // accept() is called synchronously on the main thread right
-        // after spawning the child. The helper is already running and
-        // will connect shortly; accept() blocks until the connection
-        // arrives. We deliberately do NOT use a spawned thread for
-        // accept because of a race where the helper's HandshakeMessage
-        // send completes before the thread is scheduled, causing
-        // `Io(UnexpectedEof)`.
-        let handshake_thread = server.accept();
-
-        // Forward the helper's stdout/stderr to our stdout/stderr so
-        // the app's logs are visible in the same stream as Main's.
-        if let Some(mut out) = child.stdout.take() {
-            std::thread::spawn(move || {
-                use std::io::{Read, Write};
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = out.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    let _ = std::io::stdout().write_all(&buf[..n]);
-                    let _ = std::io::stdout().flush();
-                }
-            });
-        }
-        if let Some(mut err) = child.stderr.take() {
-            std::thread::spawn(move || {
-                use std::io::{Read, Write};
-                let mut buf = [0u8; 4096];
-                while let Ok(n) = err.read(&mut buf) {
-                    if n == 0 {
-                        break;
-                    }
-                    let _ = std::io::stderr().write_all(&buf[..n]);
-                    let _ = std::io::stderr().flush();
-                }
-            });
-        }
-
-        // accept() ran synchronously on the main thread and returned a
-        // `(IpcReceiver<HandshakeMessage>, HandshakeMessage)`. The
-        // IpcReceiver is for any *additional* HandshakeMessages the
-        // helper might send (none in our protocol), so we drop it.
-        let (_helper_rx, handshake) = handshake_thread
-            .map_err(|e| FerrumError::BootstrapError(format!("accept failed: {e:?}")))?;
-        let helper_sender = handshake.sender;
-        let helper_reply = handshake.reply_sender;
-        // Build the Main-side parent channel and ship its sender to the
-        // helper. We KEEP the receiver side so we can drain packets the
-        // helper sends us (invoke commands, etc.) into the router's
-        // incoming queue.
-        let (parent_tx, parent_rx) = ipc_channel::ipc::channel::<Vec<u8>>()
-            .map_err(|e| FerrumError::BootstrapError(format!("parent channel: {e:?}")))?;
-        helper_reply
-            .send(parent_tx)
-            .map_err(|e| FerrumError::BootstrapError(format!("parent_tx send: {e:?}")))?;
-        let incoming_tx_for_helper = self.core.router().get_incoming_tx();
-        std::thread::spawn(move || {
-            while let Ok(packet) = parent_rx.recv() {
-                if incoming_tx_for_helper.blocking_send((ProcessIdentity::App, packet)).is_err() {
-                    break;
-                }
-            }
-            eprintln!("[Main] helper→Main listener terminated");
-        });
-        let core_for_register = Arc::clone(&self.core);
-        // `register_node` is async; we use a small local tokio runtime
-        // to drive it from this sync context. We synchronously wait
-        // for registration to complete before dispatching any
-        // WindowCreate / WindowCommand packets, otherwise the early
-        // dispatches race against the router's senders map and fail
-        // with `NodeNotRegistered`.
-        std::thread::Builder::new()
-            .name("app-helper-register".into())
-            .spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("Failed to build local tokio runtime for helper handshake");
-                rt.block_on(async move {
-                    let _ = core_for_register
-                        .router()
-                        .register_node(ProcessIdentity::App, helper_sender)
-                        .await;
-                });
-            })
-            .map_err(|e| {
-                FerrumError::BootstrapError(format!("spawn register thread: {e}"))
-            })?
-            .join()
-            .map_err(|_| FerrumError::BootstrapError("register thread panicked".to_string()))?;
-        eprintln!("[Main] helper registered as ProcessIdentity::App");
-
-        // ── P-25: Send security policy to the helper ────────────────────
-        // Dispatch the security policy right after registration so
-        // the helper's `SharedDelegateState::security_policy` is
-        // populated before any window is created and any navigation
-        // can occur.
-        let security = self.core.config().security.clone();
-        let policy_payload = ferrum_ipc_protocol::messages::SecurityPolicyPayload {
-            csp: security.csp.clone(),
-            allow_navigation: security.allow_navigation.clone(),
-            allow_ipc: security.allow_ipc.clone(),
-        };
-        if let Ok(payload_bytes) = serde_json::to_vec(&policy_payload) {
-            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
-                ferrum_ipc_protocol::messages::MessageType::ApplySecurityPolicy,
-                0,
-                0,
-                0,
-                payload_bytes.len() as u32,
+            // Bring the helper under the framework's process registry so
+            // `app:quit` / `process:shutdown-all` can tree-terminate it
+            // alongside any user-spawned children. We do this *after*
+            // spawn because the helper uses bespoke stdio (custom
+            // stdout/stderr forwarding below) that the registry shouldn't
+            // touch.
+            let helper_pid = child.id();
+            self.core.process_registry().register_existing(
+                helper_pid,
+                helper_str_path.to_string(),
+                vec![
+                    "--type=app".to_string(),
+                    format!("--bootstrap-channel={}", server_name),
+                ],
+                ferrum_process_registry::ParentRef::None,
+                Some("ferrum-helper".to_string()),
+                /* kill_on_parent_exit */ true,
             );
-            let core_for_policy = Arc::clone(&self.core);
+
+            // accept() is called synchronously on the main thread right
+            // after spawning the child. The helper is already running and
+            // will connect shortly; accept() blocks until the connection
+            // arrives. We deliberately do NOT use a spawned thread for
+            // accept because of a race where the helper's HandshakeMessage
+            // send completes before the thread is scheduled, causing
+            // `Io(UnexpectedEof)`.
+            let handshake_thread = server.accept();
+
+            // Forward the helper's stdout/stderr to our stdout/stderr so
+            // the app's logs are visible in the same stream as Main's.
+            if let Some(mut out) = child.stdout.take() {
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = out.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        let _ = std::io::stdout().write_all(&buf[..n]);
+                        let _ = std::io::stdout().flush();
+                    }
+                });
+            }
+            if let Some(mut err) = child.stderr.take() {
+                std::thread::spawn(move || {
+                    use std::io::{Read, Write};
+                    let mut buf = [0u8; 4096];
+                    while let Ok(n) = err.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        let _ = std::io::stderr().write_all(&buf[..n]);
+                        let _ = std::io::stderr().flush();
+                    }
+                });
+            }
+
+            // accept() ran synchronously on the main thread and returned a
+            // `(IpcReceiver<HandshakeMessage>, HandshakeMessage)`. The
+            // IpcReceiver is for any *additional* HandshakeMessages the
+            // helper might send (none in our protocol), so we drop it.
+            let (_helper_rx, handshake) = handshake_thread
+                .map_err(|e| FerrumError::BootstrapError(format!("accept failed: {e:?}")))?;
+            let helper_sender = handshake.sender;
+            let helper_reply = handshake.reply_sender;
+            // Build the Main-side parent channel and ship its sender to the
+            // helper. We KEEP the receiver side so we can drain packets the
+            // helper sends us (invoke commands, etc.) into the router's
+            // incoming queue.
+            let (parent_tx, parent_rx) = ipc_channel::ipc::channel::<Vec<u8>>()
+                .map_err(|e| FerrumError::BootstrapError(format!("parent channel: {e:?}")))?;
+            helper_reply
+                .send(parent_tx)
+                .map_err(|e| FerrumError::BootstrapError(format!("parent_tx send: {e:?}")))?;
+            let incoming_tx_for_helper = self.core.router().get_incoming_tx();
             std::thread::spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("Failed to build local tokio runtime for security policy");
-                rt.block_on(async move {
-                    if let Err(e) = core_for_policy
-                        .router()
-                        .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
-                        .await
+                while let Ok(packet) = parent_rx.recv() {
+                    if incoming_tx_for_helper
+                        .blocking_send((ProcessIdentity::App, packet))
+                        .is_err()
                     {
-                        eprintln!("[Main] P-25 security policy dispatch error: {:?}", e);
-                    } else {
+                        break;
+                    }
+                }
+                eprintln!("[Main] helper→Main listener terminated");
+            });
+            let core_for_register = Arc::clone(&self.core);
+            // `register_node` is async; we use a small local tokio runtime
+            // to drive it from this sync context. We synchronously wait
+            // for registration to complete before dispatching any
+            // WindowCreate / WindowCommand packets, otherwise the early
+            // dispatches race against the router's senders map and fail
+            // with `NodeNotRegistered`.
+            std::thread::Builder::new()
+                .name("app-helper-register".into())
+                .spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("Failed to build local tokio runtime for helper handshake");
+                    rt.block_on(async move {
+                        let _ = core_for_register
+                            .router()
+                            .register_node(ProcessIdentity::App, helper_sender)
+                            .await;
+                    });
+                })
+                .map_err(|e| FerrumError::BootstrapError(format!("spawn register thread: {e}")))?
+                .join()
+                .map_err(|_| FerrumError::BootstrapError("register thread panicked".to_string()))?;
+            eprintln!("[Main] helper registered as ProcessIdentity::App");
+
+            // ── P-25: Send security policy to the helper ────────────────────
+            // Dispatch the security policy right after registration so
+            // the helper's `SharedDelegateState::security_policy` is
+            // populated before any window is created and any navigation
+            // can occur.
+            let security = self.core.config().security.clone();
+            let policy_payload = ferrum_ipc_protocol::messages::SecurityPolicyPayload {
+                csp: security.csp.clone(),
+                allow_navigation: security.allow_navigation.clone(),
+                allow_ipc: security.allow_ipc.clone(),
+            };
+            if let Ok(payload_bytes) = serde_json::to_vec(&policy_payload) {
+                let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                    ferrum_ipc_protocol::messages::MessageType::ApplySecurityPolicy,
+                    0,
+                    0,
+                    0,
+                    payload_bytes.len() as u32,
+                );
+                let core_for_policy = Arc::clone(&self.core);
+                std::thread::spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("Failed to build local tokio runtime for security policy");
+                    rt.block_on(async move {
+                        if let Err(e) = core_for_policy
+                            .router()
+                            .dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
+                            .await
+                        {
+                            eprintln!("[Main] P-25 security policy dispatch error: {:?}", e);
+                        } else {
+                            eprintln!(
+                                "[Main] P-25 security policy sent: csp={:?} allow_nav={:?}",
+                                security.csp, security.allow_navigation
+                            );
+                        }
+                    });
+                });
+            }
+
+            // ── P-21: plugin mesh boot ─────────────────────────────────
+            // If `ferrum.config.json` declares plugin instances, spawn
+            // `ferrum-helper --type=plugin-broker` and register it as
+            // `ProcessIdentity::PluginBroker`, then dispatch a
+            // `PluginSpawn` packet per instance. Failures here are logged
+            // and skipped — they must NOT prevent the App window from
+            // opening. An empty `plugins.instances` block leaves the
+            // boot path byte-identical to the pre-P-21 baseline (broker
+            // never spawned, no IPC chatter).
+            if !self.core.config().plugins.instances.is_empty() {
+                match spawn_plugin_broker_and_instances(helper_str_path, &self.core) {
+                    Ok(spawned) => {
                         eprintln!(
-                            "[Main] P-25 security policy sent: csp={:?} allow_nav={:?}",
-                            security.csp, security.allow_navigation
+                            "[Main] plugin mesh booted: broker pid={:?}, workers={}",
+                            spawned.broker_pid,
+                            spawned.workers.len()
                         );
                     }
-                });
-            });
-        }
-
-        // ── P-21: plugin mesh boot ─────────────────────────────────
-        // If `ferrum.config.json` declares plugin instances, spawn
-        // `ferrum-helper --type=plugin-broker` and register it as
-        // `ProcessIdentity::PluginBroker`, then dispatch a
-        // `PluginSpawn` packet per instance. Failures here are logged
-        // and skipped — they must NOT prevent the App window from
-        // opening. An empty `plugins.instances` block leaves the
-        // boot path byte-identical to the pre-P-21 baseline (broker
-        // never spawned, no IPC chatter).
-        if !self.core.config().plugins.instances.is_empty() {
-            match spawn_plugin_broker_and_instances(
-                helper_str_path,
-                &self.core,
-            ) {
-                Ok(spawned) => {
-                    eprintln!(
-                        "[Main] plugin mesh booted: broker pid={:?}, workers={}",
-                        spawned.broker_pid,
-                        spawned.workers.len()
-                    );
-                }
-                Err(e) => {
-                    eprintln!(
-                        "[Main] plugin mesh boot failed (continuing without plugins): {e}"
-                    );
+                    Err(e) => {
+                        eprintln!(
+                            "[Main] plugin mesh boot failed (continuing without plugins): {e}"
+                        );
+                    }
                 }
             }
-        }
 
-        // ── Multi-window boot ───────────────────────────────────────
-        // Build the first window's config from the AppBuilder's
-        // WindowBuilder + html_path + the matching entry in `windows[]`
-        // (if any). Send it as a `WindowCreate` IPC packet so the
-        // helper can construct the first winit Window + WebView on
-        // its event-loop thread.
-        // `first_config` is defined outside the loop to be reused on restart.
-        let core_for_first = Arc::clone(&self.core);
-        let first_config_clone = first_config.clone();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build()
-                .expect("Failed to build local tokio runtime for first window");
-            rt.block_on(async move {
-                let _ = dispatch_window_create(&core_for_first, first_config_clone).await;
-            });
-        });
-
-        // Send `WindowCreate` for any additional `windows[]` entries
-        // that are `visible: true` (lazy-spawn: `visible: false`
-        // entries are skipped and only created on demand via
-        // `window:create`).
-        let extra_windows: Vec<WindowConfig> = self
-            .core
-            .config()
-            .windows
-            .iter()
-            .filter(|w| w.label != first_config.label && w.visible)
-            .cloned()
-            .collect();
-        for w in extra_windows {
-            let core_for_extra = Arc::clone(&self.core);
+            // ── Multi-window boot ───────────────────────────────────────
+            // Build the first window's config from the AppBuilder's
+            // WindowBuilder + html_path + the matching entry in `windows[]`
+            // (if any). Send it as a `WindowCreate` IPC packet so the
+            // helper can construct the first winit Window + WebView on
+            // its event-loop thread.
+            // `first_config` is defined outside the loop to be reused on restart.
+            let core_for_first = Arc::clone(&self.core);
+            let first_config_clone = first_config.clone();
             std::thread::spawn(move || {
                 let rt = tokio::runtime::Builder::new_current_thread()
                     .enable_all()
                     .build()
-                    .expect("Failed to build local tokio runtime for window");
+                    .expect("Failed to build local tokio runtime for first window");
                 rt.block_on(async move {
-                    let _ = dispatch_window_create(&core_for_extra, w).await;
+                    let _ = dispatch_window_create(&core_for_first, first_config_clone).await;
                 });
             });
-        }
 
-        // ── Auto-updater boot ───────────────────────────────────────
-        // Two steps: (1) open the rollback registry so the per-boot
-        // liveness probe starts ticking; (2) spawn a low-priority
-        // background check that — if it finds a newer manifest and
-        // `auto_apply` is set — kicks off the staged download.
-        if let Some(upd_cfg) = self.core.config().updater.clone() {
-            // (1) Rollback registry: registers the current build as
-            // "booted, awaiting `mark_good()`". The 30-second window
-            // gives the WebView time to call
-            // `window.ferrum.invoke('app:mark-boot-good')` (or we mark
-            // it implicitly after a stable first frame).
-            //
-            // P-20: install the registry handle on the engine so the
-            // `app:mark-boot-good` invoke command and the Rust-side
-            // `core.mark_boot_good()` both target the same registry.
-            let app_dir = self.core.updater().app_dir();
-            let version = self.core.config().app.version.clone();
-            let (open_outcome, registry) =
-                ferrum_updater::RollbackRegistry::open(&app_dir, &version);
-            self.core.set_rollback_registry(std::sync::Arc::new(registry));
-            match open_outcome {
-                ferrum_updater::RollbackOpen::Fresh => {
-                    eprintln!("[Main] rollback registry opened (fresh; awaiting mark_good)");
-                }
-                ferrum_updater::RollbackOpen::Needed { failed_build } => {
-                    eprintln!(
-                        "[Main] rollback registry flagged `Needed` — build '{}' was bad; reverting",
-                        failed_build
-                    );
-                    if let Err(e) = ferrum_updater::rollback::perform_rollback_blocking(&app_dir) {
-                        eprintln!("[Main] rollback failed: {e}");
-                    }
-                }
-                ferrum_updater::RollbackOpen::Error(msg) => {
-                    eprintln!("[Main] rollback registry reported an error: {msg}; ignoring");
-                }
+            // Send `WindowCreate` for any additional `windows[]` entries
+            // that are `visible: true` (lazy-spawn: `visible: false`
+            // entries are skipped and only created on demand via
+            // `window:create`).
+            let extra_windows: Vec<WindowConfig> = self
+                .core
+                .config()
+                .windows
+                .iter()
+                .filter(|w| w.label != first_config.label && w.visible)
+                .cloned()
+                .collect();
+            for w in extra_windows {
+                let core_for_extra = Arc::clone(&self.core);
+                std::thread::spawn(move || {
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("Failed to build local tokio runtime for window");
+                    rt.block_on(async move {
+                        let _ = dispatch_window_create(&core_for_extra, w).await;
+                    });
+                });
             }
 
-            // (2) On-launch check. Best-effort: never blocks the user
-            // from interacting with the app. If a manifest is found
-            // and `auto_apply` is true, the updater runtime kicks off
-            // a download in the background.
-            if upd_cfg.check_on_launch {
-                let cfg_clone = upd_cfg.clone();
-                let current_version = self.core.config().app.version.clone();
-                let router_for_update = self.core.router();
-                let runtime_for_update = self.core.updater();
-                let registry_for_update = self.core.process_registry();
-                std::thread::Builder::new()
+            // ── Auto-updater boot ───────────────────────────────────────
+            // Two steps: (1) open the rollback registry so the per-boot
+            // liveness probe starts ticking; (2) spawn a low-priority
+            // background check that — if it finds a newer manifest and
+            // `auto_apply` is set — kicks off the staged download.
+            if let Some(upd_cfg) = self.core.config().updater.clone() {
+                // (1) Rollback registry: registers the current build as
+                // "booted, awaiting `mark_good()`". The 30-second window
+                // gives the WebView time to call
+                // `window.ferrum.invoke('app:mark-boot-good')` (or we mark
+                // it implicitly after a stable first frame).
+                //
+                // P-20: install the registry handle on the engine so the
+                // `app:mark-boot-good` invoke command and the Rust-side
+                // `core.mark_boot_good()` both target the same registry.
+                let app_dir = self.core.updater().app_dir();
+                let version = self.core.config().app.version.clone();
+                let (open_outcome, registry) =
+                    ferrum_updater::RollbackRegistry::open(&app_dir, &version);
+                self.core
+                    .set_rollback_registry(std::sync::Arc::new(registry));
+                match open_outcome {
+                    ferrum_updater::RollbackOpen::Fresh => {
+                        eprintln!("[Main] rollback registry opened (fresh; awaiting mark_good)");
+                    }
+                    ferrum_updater::RollbackOpen::Needed { failed_build } => {
+                        eprintln!(
+                            "[Main] rollback registry flagged `Needed` — build '{}' was bad; reverting",
+                            failed_build
+                        );
+                        if let Err(e) =
+                            ferrum_updater::rollback::perform_rollback_blocking(&app_dir)
+                        {
+                            eprintln!("[Main] rollback failed: {e}");
+                        }
+                    }
+                    ferrum_updater::RollbackOpen::Error(msg) => {
+                        eprintln!("[Main] rollback registry reported an error: {msg}; ignoring");
+                    }
+                }
+
+                // (2) On-launch check. Best-effort: never blocks the user
+                // from interacting with the app. If a manifest is found
+                // and `auto_apply` is true, the updater runtime kicks off
+                // a download in the background.
+                if upd_cfg.check_on_launch {
+                    let cfg_clone = upd_cfg.clone();
+                    let current_version = self.core.config().app.version.clone();
+                    let router_for_update = self.core.router();
+                    let runtime_for_update = self.core.updater();
+                    let registry_for_update = self.core.process_registry();
+                    std::thread::Builder::new()
                     .name("ferrum-on-launch-update".into())
                     .spawn(move || {
                         let rt = tokio::runtime::Builder::new_current_thread()
@@ -1047,51 +1043,65 @@ impl App {
                         });
                     })
                     .ok();
+                }
             }
-        }
 
-        // Block the main thread until the helper exits. When the user
-        // closes the winit window, the helper's event loop terminates,
-        // the helper's process exits, and `child.wait()` returns.
-        let status = child
-            .wait()
-            .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?;
-        let exit_code = status.code().unwrap_or(1);
-        
-        let payload = ferrum_ipc_protocol::messages::HelperExitedPayload {
-            helper_type: "app".to_string(),
-            pid: child.id(),
-            exit_code: Some(exit_code),
-        };
-        let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
-        let msg_header = ferrum_ipc_protocol::messages::MessageHeader::new(
-            ferrum_ipc_protocol::messages::MessageType::HelperExited,
-            0, 0, 0,
-            payload_bytes.len() as u32,
-        );
-        let router_clone = std::sync::Arc::clone(&self.core.router());
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-            rt.block_on(async move {
-                let _ = router_clone.dispatch_packet(ferrum_core::ipc::ProcessIdentity::Main, &msg_header, &payload_bytes).await;
+            // Block the main thread until the helper exits. When the user
+            // closes the winit window, the helper's event loop terminates,
+            // the helper's process exits, and `child.wait()` returns.
+            let status = child
+                .wait()
+                .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?;
+            let exit_code = status.code().unwrap_or(1);
+
+            let payload = ferrum_ipc_protocol::messages::HelperExitedPayload {
+                helper_type: "app".to_string(),
+                pid: child.id(),
+                exit_code: Some(exit_code),
+            };
+            let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
+            let msg_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                ferrum_ipc_protocol::messages::MessageType::HelperExited,
+                0,
+                0,
+                0,
+                payload_bytes.len() as u32,
+            );
+            let router_clone = std::sync::Arc::clone(&self.core.router());
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async move {
+                    let _ = router_clone
+                        .dispatch_packet(
+                            ferrum_core::ipc::ProcessIdentity::Main,
+                            &msg_header,
+                            &payload_bytes,
+                        )
+                        .await;
+                });
             });
-        });
 
-        if status.success() {
-            break;
-        }
+            if status.success() {
+                break;
+            }
 
-        eprintln!("[Main] Helper exited with non-zero status: {status:?}");
+            eprintln!("[Main] Helper exited with non-zero status: {status:?}");
 
-        if !helper_restart.enabled || attempts >= helper_restart.max_attempts {
-            eprintln!("[Main] App helper exceeded max restart attempts. Exiting Main.");
-            std::process::exit(1);
-        }
+            if !helper_restart.enabled || attempts >= helper_restart.max_attempts {
+                eprintln!("[Main] App helper exceeded max restart attempts. Exiting Main.");
+                std::process::exit(1);
+            }
 
-        attempts += 1;
-        let backoff = helper_restart.backoff_ms * (1 << (attempts - 1));
-        eprintln!("[Main] App helper crashed, restarting in {}ms (attempt {})", backoff, attempts);
-        std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
+            attempts += 1;
+            let backoff = helper_restart.backoff_ms * (1 << (attempts - 1));
+            eprintln!(
+                "[Main] App helper crashed, restarting in {}ms (attempt {})",
+                backoff, attempts
+            );
+            std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
         }
 
         // Tear down the core so the run_loop task exits cleanly.
@@ -1116,7 +1126,9 @@ impl App {
         }
 
         let exe_path = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("."));
-        let exe_dir = exe_path.parent().unwrap_or_else(|| std::path::Path::new("."));
+        let exe_dir = exe_path
+            .parent()
+            .unwrap_or_else(|| std::path::Path::new("."));
 
         let helper_name = if cfg!(windows) {
             "ferrum-helper.exe"
@@ -1150,7 +1162,11 @@ impl App {
             workspace.pop();
             workspace.pop();
 
-            let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+            let profile = if cfg!(debug_assertions) {
+                "debug"
+            } else {
+                "release"
+            };
             let dev_path = workspace.join("target").join(profile).join(helper_name);
 
             if !dev_path.exists() {
@@ -1263,7 +1279,10 @@ async fn dispatch_window_create(core: &FerrumEngineCore, config: WindowConfig) {
         .html_path
         .as_deref()
         .map(|p| crate::asset_server::resolve_window_url(p).to_string());
-    eprintln!("[Main] dispatch_window_create: html_path={:?} url={:?}", config.html_path, url);
+    eprintln!(
+        "[Main] dispatch_window_create: html_path={:?} url={:?}",
+        config.html_path, url
+    );
     let payload = match serde_json::to_vec(&WindowCreatePayload {
         config,
         url: url.clone(),
@@ -1372,7 +1391,7 @@ fn build_first_window_config(
     let html_str = html_path
         .and_then(|p| p.to_str().map(|s| s.to_string()))
         .or(default.html_path.clone())
-        .or(Some("ui/index.html".to_string()));
+        .or(Some("index.html".to_string()));
 
     let from_config = cfg.windows.first();
     WindowConfig {
@@ -1464,9 +1483,7 @@ fn spawn_plugin_broker_and_instances_with_attempts(
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| {
-            FerrumError::BootstrapError(format!(
-                "spawn ferrum-helper --type=plugin-broker: {e}"
-            ))
+            FerrumError::BootstrapError(format!("spawn ferrum-helper --type=plugin-broker: {e}"))
         })?;
     let broker_pid = child.id();
 
@@ -1509,7 +1526,10 @@ fn spawn_plugin_broker_and_instances_with_attempts(
     let incoming_tx_for_broker = core.router().get_incoming_tx();
     std::thread::spawn(move || {
         while let Ok(packet) = parent_rx.recv() {
-            if incoming_tx_for_broker.blocking_send((ProcessIdentity::PluginBroker, packet)).is_err() {
+            if incoming_tx_for_broker
+                .blocking_send((ProcessIdentity::PluginBroker, packet))
+                .is_err()
+            {
                 break;
             }
         }
@@ -1542,7 +1562,7 @@ fn spawn_plugin_broker_and_instances_with_attempts(
     std::thread::spawn(move || {
         let status = child.wait();
         let exit_code = status.map(|s| s.code().unwrap_or(1)).unwrap_or(1);
-        
+
         let payload = ferrum_ipc_protocol::messages::HelperExitedPayload {
             helper_type: "plugin-broker".to_string(),
             pid: child.id(),
@@ -1551,23 +1571,37 @@ fn spawn_plugin_broker_and_instances_with_attempts(
         let payload_bytes = serde_json::to_vec(&payload).unwrap_or_default();
         let msg_header = MessageHeader::new(
             MessageType::HelperExited,
-            0, 0, 0,
+            0,
+            0,
+            0,
             payload_bytes.len() as u32,
         );
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         let router_clone = Arc::clone(&core_for_reaper.router());
         rt.block_on(async move {
-            let _ = router_clone.dispatch_packet(ProcessIdentity::Main, &msg_header, &payload_bytes).await;
+            let _ = router_clone
+                .dispatch_packet(ProcessIdentity::Main, &msg_header, &payload_bytes)
+                .await;
         });
 
         let helper_restart = core_for_reaper.config().app.helper_restart.clone();
         if exit_code != 0 && helper_restart.enabled && attempts < helper_restart.max_attempts {
             let next_attempts = attempts + 1;
             let backoff = helper_restart.backoff_ms * (1 << attempts);
-            eprintln!("[Main] Broker crashed, restarting in {}ms (attempt {})", backoff, next_attempts);
+            eprintln!(
+                "[Main] Broker crashed, restarting in {}ms (attempt {})",
+                backoff, next_attempts
+            );
             std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
-            
-            if let Ok(_spawned) = spawn_plugin_broker_and_instances_with_attempts(&helper_path_for_reaper, &core_for_reaper, next_attempts) {
+
+            if let Ok(_spawned) = spawn_plugin_broker_and_instances_with_attempts(
+                &helper_path_for_reaper,
+                &core_for_reaper,
+                next_attempts,
+            ) {
                 // The broker will send PluginSpawned packets which run_loop will handle.
             }
         } else if exit_code != 0 {
@@ -1734,7 +1768,7 @@ mod tests {
     fn resolve_window_create_priority_cascade_js_overrides_config() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();
-        
+
         let mut cfg = FerrumConfig::default();
         cfg.windows = vec![WindowConfig {
             label: "settings".into(),
@@ -1746,7 +1780,7 @@ mod tests {
             decorations: true,
             transparent: false,
             fullscreen: false,
-            html_path: Some("ui/settings.html".into()),
+            html_path: Some("settings.html".into()),
             vibrancy: None,
             ..Default::default()
         }];
@@ -1763,14 +1797,14 @@ mod tests {
         assert_eq!(config.title, "Settings from JS");
         // Non-overridden fields come from config.
         assert_eq!(config.width, 600.0);
-        assert_eq!(config.html_path.as_deref(), Some("ui/settings.html"));
+        assert_eq!(config.html_path.as_deref(), Some("settings.html"));
     }
 
     #[test]
     fn resolve_window_create_falls_back_to_defaults() {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();
-        
+
         let core = FerrumEngineCore::bootstrap_for_test(FerrumConfig::default());
         let js_args = serde_json::json!({});
         let config = resolve_window_create_config(&core, js_args);
@@ -1785,7 +1819,7 @@ mod tests {
     /// source so the test stays a pure string check — no runtime
     /// window setup required. (The full end-to-end "splash → main →
     /// splash.destroy" flow needs a real WebView and is covered by the
-    /// manual verification step in `problem_to_fix.md` P-16.)
+    /// manual verification step in `architecture.md` P-16.)
     #[test]
     fn splashscreen_close_shim_is_present() {
         let body = include_str!("../../../packages/api/shim.js");
@@ -1795,8 +1829,7 @@ mod tests {
             "INJECTED_SHIM should expose a splashscreen namespace"
         );
         assert!(
-            body.contains("close: function(label)")
-                || body.contains("close: function (label)"),
+            body.contains("close: function(label)") || body.contains("close: function (label)"),
             "splashscreen.close should accept an optional label argument"
         );
         assert!(
@@ -1811,7 +1844,8 @@ mod tests {
 
     #[tokio::test]
     async fn test_locate_helper_override() {
-        let core = std::sync::Arc::new(FerrumEngineCore::bootstrap_for_test(FerrumConfig::default()));
+        let core =
+            std::sync::Arc::new(FerrumEngineCore::bootstrap_for_test(FerrumConfig::default()));
         let app = App {
             core,
             window_builder: crate::window::WindowBuilder::new(),
@@ -1821,6 +1855,9 @@ mod tests {
             registry: crate::window::WindowRegistry::new(),
             helper_binary_path: Some(std::path::PathBuf::from("/fake/path/ferrum-helper")),
         };
-        assert_eq!(app.locate_helper_binary(), std::path::PathBuf::from("/fake/path/ferrum-helper"));
+        assert_eq!(
+            app.locate_helper_binary(),
+            std::path::PathBuf::from("/fake/path/ferrum-helper")
+        );
     }
 }

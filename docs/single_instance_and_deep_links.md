@@ -154,10 +154,10 @@ real security boundary for plugin actions.
 
 ```bash
 # Start the app once (it will keep running)
-cargo run -p demo-app -- myapp://hello
+cargo run -p minimal -- myapp://hello
 
 # In another terminal, fire a deep link:
-cargo run -p demo-app -- myapp://settings?tab=2
+cargo run -p minimal -- myapp://settings?tab=2
 # The first instance prints: "[Main] another instance owns ... forwarded argv and exiting"
 # The window then receives: { urls: ['myapp://settings?tab=2'], origin: 'secondary-instance' }
 ```

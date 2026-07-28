@@ -1,4 +1,7 @@
 {
+  "fonts": [
+    "load"
+  ],
   "window": [
     "alwaysOnTop",
     "center",

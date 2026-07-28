@@ -7,7 +7,7 @@
 //!   existing plugin lifecycle (the host calls `on_load` / `on_unload`
 //!   when the plugin is mounted);
 //! - a small set of pure-Rust helpers
-//!   ([`list_dir`]/[`read_text_file`]/[`write_text_file`]/[`write_bytes`]/[`stat`]) that the demo-app wires
+//!   ([`list_dir`]/[`read_text_file`]/[`write_text_file`]/[`write_bytes`]/[`stat`]) that apps wire
 //!   up through `invoke_handler("fs:list-dir", …)` etc. These helpers
 //!   will move into a `ferrum-plugin-fs` WASM module once the wasmtime
 //!   host plumbing for capability-gated IO is finished, but exposing
@@ -148,7 +148,9 @@ pub struct FsPlugin {
 
 impl FsPlugin {
     pub fn new(base_dir: impl Into<PathBuf>) -> Self {
-        Self { base_dir: base_dir.into() }
+        Self {
+            base_dir: base_dir.into(),
+        }
     }
 
     pub fn base_dir(&self) -> &Path {
@@ -185,13 +187,19 @@ pub extern "C" fn run_simple(ptr: i32, len: i32) -> i32 {
         Ok(v) => v,
         Err(_) => return 0,
     };
-    
-    let path = json.get("path").and_then(|v| v.as_str()).unwrap_or("test.txt");
-    let content = json.get("content").and_then(|v| v.as_str()).unwrap_or("hello");
-    
+
+    let path = json
+        .get("path")
+        .and_then(|v| v.as_str())
+        .unwrap_or("test.txt");
+    let content = json
+        .get("content")
+        .and_then(|v| v.as_str())
+        .unwrap_or("hello");
+
     // Write to the WASI preopened temp dir
     let _ = write_text_file(std::path::Path::new("/tmp"), path, content.to_string());
-    
+
     let res = b"{\"ok\":true}";
     unsafe {
         std::ptr::copy_nonoverlapping(res.as_ptr(), ptr as *mut u8, res.len());

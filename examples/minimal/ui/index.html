@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ferrumite Minimal</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <main>
+        <h1>Ferrumite Minimal</h1>
+        <p>End-to-end IPC smoke test against the example Rust handlers.</p>
+        <form id="greet-form">
+            <label for="name-input">Name</label>
+            <input id="name-input" type="text" value="Developer" autocomplete="off">
+            <button type="submit">Greet backend</button>
+        </form>
+        <pre id="response" aria-live="polite">No invocation yet.</pre>
+    </main>
+    <script src="app.js"></script>
+</body>
+</html>

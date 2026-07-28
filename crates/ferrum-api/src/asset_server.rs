@@ -1,11 +1,11 @@
 /// Embedded HTTP server for serving static UI assets with CSP injection and token authentication.
 use axum::{
+    Router,
     body::Body,
     extract::Request,
-    http::{header, StatusCode, Uri},
+    http::{StatusCode, Uri, header},
     middleware::{self, Next},
     response::Response,
-    Router,
 };
 use std::path::PathBuf;
 use std::sync::OnceLock;
@@ -56,9 +56,8 @@ pub fn get_internal_asset_base_url() -> String {
 
 /// Resolves the base URL for the embedded server, prioritizing the dev server if active.
 pub fn get_asset_base_url() -> String {
-    let app_name = std::env::var("FERRUM_APP_NAME")
-        .unwrap_or_else(|_| "app".to_string());
-    
+    let app_name = std::env::var("FERRUM_APP_NAME").unwrap_or_else(|_| "app".to_string());
+
     match FERRUM_DEV_SERVER.get().and_then(|s| s.as_deref()) {
         Some(dev_url) => dev_url.trim_end_matches('/').to_string(),
         None => format!("https://{}.ferrum.app", app_name),
@@ -79,7 +78,8 @@ pub fn resolve_window_url(html_path: &str) -> Url {
     };
 
     // Strip any leading serve_dir prefix the developer might have written in
-    // config (e.g. "ui/index.html" → "index.html" when serving "ui/")
+    // config (e.g. "ui/index.html" → "index.html" when serving a "ui/" dir,
+    // or "dist/index.html" → "index.html" when serving a "dist/" dir).
     let clean_path = html_path
         .trim_start_matches("ui/")
         .trim_start_matches("dist/")
@@ -104,10 +104,7 @@ fn resolve_ferrum_window_url(html_path: &str) -> Url {
 }
 
 /// Middleware that verifies authentication tokens and rejects dotfiles to secure the local asset server.
-async fn auth_and_sanitize_middleware(
-    mut req: Request,
-    next: Next,
-) -> Response {
+async fn auth_and_sanitize_middleware(mut req: Request, next: Next) -> Response {
     let expected_token = FERRUM_ASSET_TOKEN.get().map(|s| s.as_str());
 
     let expected = match expected_token {
@@ -203,18 +200,12 @@ async fn auth_and_sanitize_middleware(
 }
 
 /// Spawns the static asset server on an ephemeral port to serve local UI files to WebViews.
-pub async fn start_asset_server(
-    serve_dir: &str,
-    dev_server: Option<String>,
-    csp: Option<String>,
-) {
+pub async fn start_asset_server(serve_dir: &str, dev_server: Option<String>, csp: Option<String>) {
     // Store dev_server preference globally regardless
     FERRUM_DEV_SERVER.set(dev_server.clone()).ok();
 
     // P-25: store the CSP value.
-    FERRUM_CSP_HEADER
-        .set(csp.unwrap_or_default())
-        .ok();
+    FERRUM_CSP_HEADER.set(csp.unwrap_or_default()).ok();
 
     if let Some(ref url) = dev_server {
         println!(
@@ -264,7 +255,8 @@ pub async fn start_asset_server(
         .fallback_service(serve_service)
         .layer(middleware::from_fn(auth_and_sanitize_middleware));
 
-    let app: Router = if let Some(csp_value) = FERRUM_CSP_HEADER.get()
+    let app: Router = if let Some(csp_value) = FERRUM_CSP_HEADER
+        .get()
         .filter(|s| !s.is_empty())
         .and_then(|s| axum::http::HeaderValue::from_str(s).ok())
     {
@@ -274,10 +266,9 @@ pub async fn start_asset_server(
             move |mut response: Response<Body>| {
                 let hv = csp_header.clone();
                 async move {
-                    response.headers_mut().insert(
-                        axum::http::header::CONTENT_SECURITY_POLICY,
-                        hv,
-                    );
+                    response
+                        .headers_mut()
+                        .insert(axum::http::header::CONTENT_SECURITY_POLICY, hv);
                     response
                 }
             },
@@ -350,57 +341,78 @@ mod tests {
 
         // ── Test 2: URL resolution incorporates token ─────────────────────────
         let url1 = resolve_window_url("ui/index.html");
-        assert_eq!(
-            url1.as_str(),
-            "https://app.ferrum.app/index.html"
-        );
+        assert_eq!(url1.as_str(), "https://app.ferrum.app/index.html");
 
         let url2 = resolve_window_url("dist/assets/main.js");
-        assert_eq!(
-            url2.as_str(),
-            "https://app.ferrum.app/assets/main.js"
-        );
+        assert_eq!(url2.as_str(), "https://app.ferrum.app/assets/main.js");
 
         let url3 = resolve_window_url("settings.html");
-        assert_eq!(
-            url3.as_str(),
-            "https://app.ferrum.app/settings.html"
-        );
+        assert_eq!(url3.as_str(), "https://app.ferrum.app/settings.html");
 
         // Give the background task a tiny moment to listen
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
 
         // ── Test 3: Authenticated request via path prefix succeeded ──────────
-        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let req_str = format!("GET /t/{}/hello.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", tok);
+        let mut stream = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let req_str = format!(
+            "GET /t/{}/hello.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            tok
+        );
         stream.write_all(req_str.as_bytes()).await.unwrap();
         let mut resp = String::new();
         stream.read_to_string(&mut resp).await.unwrap();
-        assert!(resp.starts_with("HTTP/1.1 200 OK"), "authenticated request should return 200 OK");
-        assert!(resp.contains("Hello Ferrumite"), "response body should contain file content");
+        assert!(
+            resp.starts_with("HTTP/1.1 200 OK"),
+            "authenticated request should return 200 OK"
+        );
+        assert!(
+            resp.contains("Hello Ferrumite"),
+            "response body should contain file content"
+        );
 
         // ── Test 4: Unauthenticated request fails with 404 ───────────────────
-        let mut stream2 = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
+        let mut stream2 = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
         let req_str2 = "GET /hello.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
         stream2.write_all(req_str2.as_bytes()).await.unwrap();
         let mut resp2 = String::new();
         stream2.read_to_string(&mut resp2).await.unwrap();
-        assert!(resp2.starts_with("HTTP/1.1 404 Not Found"), "unauthenticated request must return 404");
+        assert!(
+            resp2.starts_with("HTTP/1.1 404 Not Found"),
+            "unauthenticated request must return 404"
+        );
 
         // ── Test 5: Wrong token request fails with 404 ────────────────────────
-        let mut stream3 = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let req_str3 = "GET /t/wrongtoken/hello.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
+        let mut stream3 = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let req_str3 =
+            "GET /t/wrongtoken/hello.html HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n";
         stream3.write_all(req_str3.as_bytes()).await.unwrap();
         let mut resp3 = String::new();
         stream3.read_to_string(&mut resp3).await.unwrap();
-        assert!(resp3.starts_with("HTTP/1.1 404 Not Found"), "wrong token request must return 404");
+        assert!(
+            resp3.starts_with("HTTP/1.1 404 Not Found"),
+            "wrong token request must return 404"
+        );
 
         // ── Test 6: Dotfile request fails with 404 ───────────────────────────
-        let mut stream4 = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.unwrap();
-        let req_str4 = format!("GET /t/{}/.env HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n", tok);
+        let mut stream4 = tokio::net::TcpStream::connect(("127.0.0.1", port))
+            .await
+            .unwrap();
+        let req_str4 = format!(
+            "GET /t/{}/.env HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+            tok
+        );
         stream4.write_all(req_str4.as_bytes()).await.unwrap();
         let mut resp4 = String::new();
         stream4.read_to_string(&mut resp4).await.unwrap();
-        assert!(resp4.starts_with("HTTP/1.1 404 Not Found"), "dotfile request must return 404");
+        assert!(
+            resp4.starts_with("HTTP/1.1 404 Not Found"),
+            "dotfile request must return 404"
+        );
     }
 }

@@ -6,13 +6,13 @@
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust 2024](https://img.shields.io/badge/rust-2024-orange.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/)
-[![Status](https://img.shields.io/badge/status-0.1.0%20complete-success.svg)](#-current-status)
+[![Status](https://img.shields.io/badge/status-0.2.0%20productizing-informational.svg)](#-current-status)
 [![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](#-cross-platform)
 [![Renderer](https://img.shields.io/badge/renderer-Servo%20%2B%20webrender-9b6a4d)](#-architecture)
 
 **Ferrumite is a Rust-first desktop framework that ships its own HTML/CSS/JS engine and runs third-party plugin code in fuel-bounded WASM workers under OS sandbox profiles.** The host architecture is further along than packaging, DX, and web-engine parity with Electron/Tauri.
 
-[Quick start](#-quick-start) · [Current status](#-current-status) · [Architecture](#-architecture) · [vs Tauri / Electron](#-ferrumite-vs-tauri-2x-vs-electron) · [Completeness](table.md) · [Contributing](#-contributing)
+[Quick start](#-quick-start) · [Current status](#-current-status) · [Architecture](#-architecture) · [vs Tauri / Electron](#-ferrumite-vs-tauri-2x-vs-electron) · [Roadmap](#-roadmap) · [Contributing](#-contributing)
 
 </div>
 
@@ -47,7 +47,7 @@ It is designed for: **Rust backend + HTML/CSS/JS frontend**, with a hard wall be
 
 It is **not** Electron and **not** Tauri. The three frameworks look similar at a glance but occupy different parts of the design space (see [comparison](#-ferrumite-vs-tauri-2x-vs-electron)).
 
-**Maturity note:** workspace version is **0.1.0**. Framework skeleton (multi-process, IPC, enforcer, OS bridge, updater) is substantial; productization (installers, typed JS package, ecosystem, multi-OS CI proof) is early. See [table.md](table.md) for a code-backed completeness audit.
+**Maturity note:** workspace version is **0.1.0**. Framework skeleton (multi-process, IPC, enforcer, OS bridge, updater) is substantial; productization (installers, typed JS package, ecosystem, multi-OS CI proof) is early. See [architecture.md](architecture.md) for the code-backed problem inventory and 10-day plan.
 
 ---
 
@@ -76,7 +76,7 @@ Three problems the existing frameworks do not solve together:
 | **vs shipping Electron** | Not a drop-in replacement for Chromium-class apps (Servo web-compat is the gate) |
 | **vs shipping Tauri 2** | Closer on Rust host shape; behind on DX, packaging maturity, and ecosystem |
 
-**Honest one-liner:** complete per problem_to_fix.md contract (95-100% baseline). Detail: [table.md](table.md).
+**Honest one-liner:** framework skeleton + multi-process model + capability enforcer + updater crypto are real and code-backed; packaging / typed JS / multi-OS CI proof are the open work tracked in [architecture.md](architecture.md).
 
 ---
 
@@ -84,21 +84,20 @@ Three problems the existing frameworks do not solve together:
 
 > **Prerequisite**: Rust 1.85+ (2024 edition), `cargo`. On Linux: `libgtk-3-dev`, `libxcb-shape0-dev`, `libxcb-xfixes0-dev`, `libssl-dev` (and typical build tools).
 
-### Run the workspace demo
+### Run the minimal example
 
 ```bash
 git clone <this-repo>
 cd ferrumite
 cargo build --release -p ferrum-api -p ferrum-helper
-cargo run --release -p ferrum-api
-# or: cargo run --release -p demo-app
+cargo run --release -p minimal
 ```
 
-Main spawns `ferrum-helper --type=app`, which owns the OS window and Servo. UI assets come from `ui/` / config `html_path` via the embedded asset server.
+Main spawns `ferrum-helper --type=app`, which owns the OS window and Servo. The example's UI assets come from `examples/minimal/ui/` via the embedded asset server.
 
 ### Minimal app shape
 
-The public builder is async `build()` then sync `run()` (see `demo-app`):
+The public builder is async `build()` then sync `run()` (see `examples/minimal/`):
 
 ```rust
 // src/main.rs
@@ -280,7 +279,7 @@ A compromised plugin **should not** freely network, exec, or open paths outside 
 | You are building **extension isolation** around WASM and can invest in the framework | Bundle size and OS WebView are acceptable | Porting an existing Electron app |
 | You are prototyping / internal tools on a **Servo-safe** UI | You want the best small-team ship path now | You need Chrome-level web compatibility |
 
-For a pillar-by-pillar completeness score, see **[table.md](table.md)**.
+For a pillar-by-pillar view of what is real vs aspirational, see **[architecture.md](architecture.md)**.
 
 ---
 
@@ -390,14 +389,14 @@ ferrumite/
 ├── plugins/
 │   └── ferrum-plugin-fs/        # sample filesystem plugin
 ├── packages/
-│   └── api/                     # thin TypeScript façade over window.ferrum
-├── demo-app/                    # end-to-end demo app
-├── ui/                          # demo HTML/CSS
+│   ├── api/                     # TypeScript façade over window.ferrum
+│   └── test/                    # headless JS shim + drift tests
+├── examples/
+│   └── minimal/                 # end-to-end example app (multi-window, gated invoke)
 ├── cli/                         # ferrumite CLI (new / build / dev / bundle)
 ├── docs/                        # feature guides
-├── table.md                     # completeness vs Electron / Tauri (audit)
-├── ferrum.config.json           # demo / default config
-└── problem_to_fix.md            # internal issue list (may be empty)
+├── architecture.md              # problem inventory + 10-day productization plan
+└── ferrum.config.template.json  # secure-default config template (copy per app)
 ```
 
 ---
@@ -406,7 +405,7 @@ ferrumite/
 
 | Doc | Topic |
 |---|---|
-| [table.md](table.md) | Completeness vs Electron / Tauri — milestones and blockers |
+| [architecture.md](architecture.md) | Problem inventory, 10-day productization plan, framework decisions |
 | `docs/window_api.md` | Window config, multi-window patterns |
 | `docs/splash_screen_integration.md` | Splash → first-frame → swap |
 | `docs/auto_updater.md` | Manifests, channels, rollback |
@@ -425,7 +424,7 @@ ferrumite/
 
 ## Roadmap
 
-Aligned with architecture reality and [table.md](table.md) milestones.
+Aligned with architecture reality and [architecture.md](architecture.md) status.
 
 ### Near term (productization)
 
@@ -467,7 +466,7 @@ git clone <this-repo>
 cd ferrumite
 cargo build --workspace --all-targets
 cargo test  --workspace
-cargo run -p ferrum-api --release   # boots the demo window
+cargo run -p minimal --release   # boots the minimal example window
 ```
 
 ### Workflow
@@ -475,7 +474,7 @@ cargo run -p ferrum-api --release   # boots the demo window
 1. **One problem per PR** when possible.
 2. **`cargo check --workspace --all-targets`** clean before review.
 3. **`cargo test --workspace`** green for code you touch; add tests with new logic.
-4. **`cargo run -p ferrum-api`** (or `demo-app`) should boot without panic / handshake stall.
+4. **`cargo run -p minimal`** should boot without panic / handshake stall.
 5. **Conventional commits**, one-line messages (`feat:`, `fix:`, `docs:`, …).
 6. Prefer **`cargo add` / `cargo update`** over hand-editing lockfile dependency graphs.
 7. **`cargo fmt`** and **`cargo clippy`** before push when practical.
@@ -524,7 +523,7 @@ discovered plugins receive no permissions by default; applications must grant ex
 ### Docs
 
 - User-facing: `docs/<feature>.md`.
-- Completeness / competitive honesty: update **[table.md](table.md)** when major pillars change.
+- Completeness / competitive honesty: update **[architecture.md](architecture.md)** statuses when major pillars change.
 - Keep README feature lists aligned with code (prefer “implemented / partial / future”).
 
 ### Security disclosures
