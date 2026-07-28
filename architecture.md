@@ -1,0 +1,717 @@
+# Ferrumite Architecture — Problem Inventory & 10-Day Productization Plan
+
+**Document class:** staff-engineer / framework-creator brief  
+**Competitors (only):** [Tauri v2](https://v2.tauri.app) and current [Electron](https://www.electronjs.org)  
+**Scope:** convert Ferrumite from a capable **0.1.0 host skeleton with demo UI** into a **shippable production framework** for a defined app class in **10 calendar days**  
+**Sources of truth:** live workspace code under `crates/`, `packages/`, `cli/`, `plugins/`, `docs/`, root config, and `AGENTS.md`  
+**Agent contract:** every code change obeys the 10 rules in `AGENTS.md` (fmt → check → clippy → tests → Conventional Commit message only if gates pass)
+
+---
+
+## 0. Positioning (why this file exists)
+
+| | **Ferrumite (today)** | **Tauri v2** | **Electron (current)** |
+|---|---|---|---|
+| Host language | Rust | Rust | Node.js / TypeScript |
+| UI engine | **Shipped Servo + webrender** | OS WebView (WebView2 / WKWebView / WebKitGTK) | **Shipped Chromium** |
+| Privilege boundary | Main daemon + App helper + WASM plugin workers + capability enforcer | Core process + OS webview + **capability JSON** | Main + sandboxed renderer + **preload / contextBridge** |
+| Plugin isolation | **wasmtime fuel + OS sandbox profiles** (design win) | In-process Rust plugins (no WASM guest by default) | Node utility processes / extensions (large surface) |
+| Packaging | CLI scaffolding + optional external tools | Mature `tauri` CLI bundlers | electron-builder / Forge ecosystem |
+| Web platform | Servo subset | OS-engine dependent | Full Chromium |
+| Maturity | **Early productization** | Production | Production |
+
+**Ferrumite’s unique wedge (must not be diluted):**
+
+1. **Shipped renderer** → Linux (and all OS) rendering consistency without WebKitGTK lottery (Electron’s consistency idea, Rust engine).
+2. **WASM-first untrusted plugins** → stronger guest isolation than “compile a Rust crate into the host” (Tauri default) or “Node module in process” (classic Electron).
+3. **Rust host + HTML/CSS/JS UI** with default-deny capabilities.
+
+**What “win in 10 days” means (honest):**
+
+- Not “replace VS Code / Discord.”
+- **Yes:** a **Tauri-class simple desktop app** can be built, bundled, updated, capability-gated, and CI-proven on Linux at minimum, with macOS/Windows paths not lying.
+- **Yes:** every demo-only surface is either **removed from the framework identity**, **quarantined as examples**, or **upgraded to production contracts**.
+- **Yes:** security defaults match “staff engineer would ship this,” not “best_effort + CDN dashboard.”
+
+---
+
+## 1. Current architecture (code reality)
+
+```
+Main (app binary / ferrum-api)          App (ferrum-helper --type=app)
+  - FerrumEngineCore                      - winit EventLoop
+  - asset server (axum) OR ferrum://      - Servo + webrender per window
+  - command router + enforcer             - INJECTED_SHIM (packages/api/shim.js)
+  - plugin broker supervisor              - invoke via http://ferrum.invoke/?payload=
+  - OS / net / config / updater / shm     - window lifecycle IPC
+  - process registry
+
+PluginBroker (helper) ──spawns──► PluginWorker (helper + wasmtime guest)
+```
+
+**Process roles in use:** Main, App, PluginBroker, PluginWorker.  
+**Protocol-reserved but not live as separate processes:** GPU / dedicated Renderer (`--type=gpu|renderer` rejected in `crates/ferrum-helper/src/main.rs`).
+
+**Primary crates:**
+
+| Crate | Role |
+|---|---|
+| `ferrum-api` | Public `App` / `AppBuilder` façade, asset server, shortcuts |
+| `ferrum-core` | Main loop, IPC router, app_process, plugins, command registration (~4k LOC in `lib.rs` alone) |
+| `ferrum-helper` | Multi-role child entry (`app` / `plugin-broker` / `plugin-worker`) |
+| `ferrum-ipc-protocol` | `MessageHeader` + `MessageType` + payloads |
+| `ferrum-sandbox` | Linux / macOS / Windows profiles |
+| `ferrum-plugin-api` + `plugins/*` | Plugin contracts + fs / kv / sqlite |
+| `ferrum-updater` | Signed manifest, staging, rollback |
+| `packages/api` | Thin TS façade + **real** runtime shim `shim.js` |
+| `cli` | `new` / `build` / `dev` / `bundle` |
+
+---
+
+## 2. Problem inventory (1 → N)
+
+Each item: **Status** · **Why it blocks product** · **How to solve** · **Primary files** · **Related files / functions** · **10-day day slot**.
+
+Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-LIMIT` (Servo, not Ferrumite glue)
+
+---
+
+### P-01 — Framework identity still bleeds “demo app”
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` |
+| **Why** | Competitors ship a **framework SDK**. Ferrumite still boots a Chart.js / CDN “Quantum Dashboard” (`ui/index.html`), `ferrum-api`’s `main.rs` is a sample, `demo-app` is workspace member, default `ferrum.config.json` is a product demo with loose CSP. Reviewers and agents treat the tree as a toy. |
+| **How to solve** | Split **framework** vs **examples**: keep `examples/minimal` and optional `examples/dashboard`; make default scaffold from CLI a **minimal** app; stop shipping CDN-heavy UI as the face of the framework; rename messaging to “reference app,” not “the product.” |
+| **Primary files** | `crates/ferrum-api/src/main.rs`, `demo-app/`, `ui/`, `ferrum.config.json`, `cli/src/main.rs` (`scaffold_project`), `README.md` |
+| **Related** | `App::builder` defaults in `crates/ferrum-api/src/app.rs`; workspace `Cargo.toml` members; `docs/developer_cli.md` |
+| **Day** | D1 |
+
+---
+
+### P-02 — Production security defaults are demo-grade
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` |
+| **Why** | Tauri v2 ships **minimal capabilities + strong CSP**. Electron production guides require **contextIsolation, sandbox, no Node in renderer**. Ferrumite’s root `ferrum.config.json` uses `"sandbox": "best_effort"`, CSP with `'unsafe-inline'` and third-party CDNs (jsDelivr, Google Fonts, cdnjs). That is **not** a framework default you defend to a security reviewer. |
+| **How to solve** | Framework default config template: `sandbox: strict` (or documented explicit `best_effort` only for local unprivileged dev), CSP `default-src 'self'`, empty navigation/IPC allowlists, no remote script hosts. Demo config moves under `examples/`. Enforce fail-closed when policy is `strict` (already partially in helper). |
+| **Primary files** | `ferrum.config.json`, `cli` scaffold templates, `crates/ferrum-core/src/host/config.rs` (`SecurityConfig`, `SandboxPolicy`, defaults), `crates/ferrum-helper/src/main.rs` |
+| **Related** | `CentralizedCapabilityEnforcer` in `host/enforcer.rs`; asset CSP injection in `ferrum-api/src/asset_server.rs` (`FERRUM_CSP_HEADER`); `docs/configuration_engine.md` |
+| **Day** | D1 |
+
+---
+
+### P-03 — Kernel sandbox is fail-open by default
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` (security) |
+| **Why** | Electron sandboxes renderers; Tauri relies on OS webview sandbox + capabilities. Ferrumite applies OS profiles in the helper, but on failure with `best_effort` it **logs and continues**. Primary gate becomes only the Main enforcer — good, but marketing “multi-process sandbox” overclaims if kernel layer silently missing. |
+| **How to solve** | (1) Default new apps to `strict` where CI/OS supports it. (2) Emit structured boot diagnostic: sandbox applied / skipped / failed. (3) Document per-OS privilege requirements. (4) Never claim kernel isolation without a runtime attestation flag exposed to Main. (5) Keep `FERRUMITE_SKIP_SANDBOX` **dev-only**, refuse in release builds or require explicit compile feature. |
+| **Primary files** | `crates/ferrum-helper/src/main.rs`, `crates/ferrum-sandbox/src/{lib,linux,macos,windows}.rs` |
+| **Related** | `SandboxPolicy` in `host/config.rs`; spawn path in `ferrum-api/src/app.rs` (env `FERRUMITE_SANDBOX_POLICY`); process registry summaries |
+| **Day** | D1–D2 |
+
+---
+
+### P-04 — JS → Rust invoke is not a first-class native bridge
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` (reliability / security / performance) |
+| **Why** | Electron: `ipcRenderer.invoke` via preload + contextBridge. Tauri: custom IPC protocol into core. Ferrumite shim uses `fetch('http://ferrum.invoke/?payload=' + encodeURIComponent(...))` (`packages/api/shim.js`). Works, but: URL length limits, noisy network path, harder origin policy, weaker than a dedicated scheme/port with body POST + binary. Comments still mention legacy `__ferrum_invoke:` console bridge in `SecurityConfig.allow_ipc` docs. Dual mental models = bugs. |
+| **How to solve** | Single transport: **POST body** (or Servo custom protocol handler) with hard size limits; drop query-string payloads for production path; align `allow_ipc` enforcement with actual transport; document one bridge only; bridge-contract tests must lock the transport shape. |
+| **Primary files** | `packages/api/shim.js` (`window.ferrum.invoke`), `crates/ferrum-core/src/app_process.rs` (resource load / invoke intercept, `INJECTED_SHIM`), `crates/ferrum-core/src/host/config.rs` (`allow_ipc` docs) |
+| **Related** | `ferrum-bridge-contract`, `packages/api/test_drift.js`, `packages/test/test_ui_smoke.js`, Main `InvokeCommand` handling in `ferrum-core/src/lib.rs` |
+| **Day** | D2–D3 |
+
+---
+
+### P-05 — No true context isolation (shim lives in page world)
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Electron’s production default is **contextIsolation**: page JS cannot monkey-patch the privileged bridge. Ferrumite injects `UserScript` (`INJECTED_SHIM`) into the same JS world as app UI. A compromised or malicious page script can wrap `window.ferrum.invoke`. Acceptable for trusted local UI; **not** for remote URL content. |
+| **How to solve** | Short term (10 days): **forbid remote untrusted origins** by default (empty `allow_navigation` + no remote HTML). Medium: freeze bridge object / inject before page scripts with non-configurable properties; long term: Servo-supported isolated world if/when available. Document threat model honestly vs Electron. |
+| **Primary files** | `crates/ferrum-core/src/app_process.rs` (`UserContentManager`, `add_script`), `packages/api/shim.js` |
+| **Related** | Navigation allowlist enforcement in app_process / WebViewDelegate; `SecurityConfig` |
+| **Day** | D2 (policy) + D3 (harden object) |
+
+---
+
+### P-06 — TypeScript package is a thin `any` façade
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Tauri ships `@tauri-apps/api` with real types. Electron ships typed main/renderer surfaces. `packages/api/src/core.ts` types `window.ferrum` as `any`; many modules are 1–5 line re-exports. App authors cannot rely on compile-time contracts. Runtime truth is `shim.js`. |
+| **How to solve** | Generate or hand-author complete TypeScript types matching bridge-contract manifest; remove `any`; make `packages/api` the **developer import path** while `shim.js` remains the injected runtime (or generate shim from the same IDL). CI already has drift checks — expand them to types. |
+| **Primary files** | `packages/api/src/**/*.ts`, `packages/api/shim.js`, `packages/api/test_drift.js` |
+| **Related** | `crates/ferrum-bridge-contract`, invoke handler names in `ferrum-core/src/lib.rs` (`register_*_commands`) |
+| **Day** | D3–D4 |
+
+---
+
+### P-07 — `ferrum-core` is a god module
+
+| | |
+|---|---|
+| **Status** | `HIGH` (maintainability / velocity) |
+| **Why** | `crates/ferrum-core/src/lib.rs` is ~4011 lines: bootstrap, IPC dispatch match, and dozens of `register_*_commands`. Tauri and Electron keep command surfaces modular (plugins / modules). One-file ownership blocks parallel work and review quality in a 10-day push. |
+| **How to solve** | Extract without behavior change: `commands/{process,proxy,config,fs,os,shell,shm,updater,window,splash,plugin,font}.rs`, `forwarders/*.rs`, keep `FerrumEngineCore` thin. No API breaks. |
+| **Primary files** | `crates/ferrum-core/src/lib.rs` → new modules under `crates/ferrum-core/src/commands/` |
+| **Related** | `ipc/mod.rs`, `host/mod.rs`, `app_process.rs`, tests that construct `bootstrap_for_test` |
+| **Day** | D3–D4 |
+
+---
+
+### P-08 — GPU / dedicated renderer process is protocol fiction
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` (architecture debt; not D1 ship blocker for simple apps) |
+| **Why** | Electron/Chromium isolate GPU. Ferrumite `MessageType` still has `GpuInit`…`GpuError`; helper rejects `--type=gpu|renderer`. App process owns window + Servo GL. One App crash kills all UI. |
+| **How to solve** | **10-day decision:** document “App owns rendering (Tauri-like)” as intentional v0.2 architecture; mark GPU message types **deprecated reserved** or implement a single optional feature flag path. Do **not** half-implement. Prefer honesty + stability over fake multi-process diagrams. |
+| **Primary files** | `crates/ferrum-ipc-protocol/src/messages.rs`, `crates/ferrum-helper/src/main.rs`, `crates/ferrum-core/src/ipc/mod.rs`, README architecture diagram |
+| **Related** | `SandboxProfile::Gpu` in `ferrum-sandbox` |
+| **Day** | D4 (docs + protocol cleanup) or post-10-day |
+
+---
+
+### P-09 — Packaging is not yet Electron-builder / tauri-cli class
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` (distribution) |
+| **Why** | Without one-command installers, Ferrumite is a library, not a framework developers ship. CLI has substantial Linux/macOS/Windows bundle code, but production proof (signed artifact, documented matrix, CI artifact) is incomplete vs competitors. |
+| **How to solve** | Pick **one golden path per OS** and make it boring: Linux AppImage **or** `.deb` + tar.gz; macOS `.app` + codesign (+ notarize documented); Windows NSIS **or** MSIX with signtool. CI produces unsigned Linux bundle on every main build; signing docs for release. Fail loudly if tools missing (no silent “scaffolding success”). |
+| **Primary files** | `cli/src/bundle_{linux,macos,windows}.rs`, `cli/src/main.rs`, `docs/install_layout.md`, `docs/developer_cli.md` |
+| **Related** | `ferrum-updater` layout expectations; `Makefile`; `.github/workflows/ci.yml` |
+| **Day** | D5–D6 |
+
+---
+
+### P-10 — Updater exists but release toolchain is incomplete
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Electron and Tauri both treat signed auto-update as table stakes. `ferrum-updater` has ed25519 verify, staging, rollback registry — strong core. Missing: first-party **sign-manifest CLI**, documented key rotation, end-to-end test from fake server, default secure channel config in scaffold. |
+| **How to solve** | Add `ferrumite sign-update` (or `cargo run -p ferrum-updater --bin sign`) producing canonical serialization matching `verify.rs`; wire demo only in examples; integration test already in `ferrum-updater/tests` — expand to CLI; document rollback + `app:mark-boot-good`. |
+| **Primary files** | `crates/ferrum-updater/src/{verify,manifest,staging,rollback,runtime,lib}.rs`, `register_updater_commands` in core, `packages/api/src/updater.ts`, `docs/auto_updater.md` |
+| **Related** | `publish_update_*` helpers in `ferrum-core`; config `updater` section in `host/config.rs` |
+| **Day** | D6 |
+
+---
+
+### P-11 — First-party plugins are not fully WASM-marketplace ready
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Strategic differentiator vs Tauri (in-process plugins) and Electron (Node). `ferrum-plugin-fs` comments admit helpers are plain Rust “until wasmtime host plumbing for capability-gated IO is finished.” KV/SQLite are solid pure logic but must be **loadable, permissioned, fuel-bounded** guests end-to-end like the README claims. |
+| **How to solve** | Finish one vertical: **fs plugin as WASM** loaded via PluginBroker/Worker with enforcer path checks; document build (`wasm32-wasip1`); config instances already in `ferrum.config.json`. KV/SQLite follow same template. No marketplace yet — **signed local plugins** only in 10 days. |
+| **Primary files** | `plugins/ferrum-plugin-{fs,kv,sqlite}/`, `crates/ferrum-core/src/plugin_{host,worker}/`, `crates/ferrum-plugin-api/`, `cli/src/npm_plugins.rs` |
+| **Related** | `register_plugin_commands`, enforcer `register_plugin_token` / `verify_path_permission`, helper worker args |
+| **Day** | D5–D7 |
+
+---
+
+### P-12 — CI does not enforce the agent quality gates
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` (engineering system) |
+| **Why** | `AGENTS.md` requires fmt, check, clippy `-D warnings`, full tests. `.github/workflows/ci.yml` runs bridge contract, JS drift, build, test — **not** fmt/clippy as hard gates, and no real Servo window boot smoke under xvfb beyond unit tests. Competitors’ production frameworks gate style and lints. |
+| **How to solve** | Add jobs: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, optional `xvfb-run` timeout boot of minimal example. Keep bridge-contract + drift. |
+| **Primary files** | `.github/workflows/ci.yml`, `AGENTS.md` (already correct), `Makefile` |
+| **Related** | `run_smoke.sh`, `packages/test/test_ui_smoke.js` |
+| **Day** | D1 (gates) + D8 (boot smoke) |
+
+---
+
+### P-13 — Dev DX is hard-coded and fragile
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Tauri `tauri dev` and Electron forge/vite templates are predictable. `cli/src/dev.rs` assumes `npm run dev` → `127.0.0.1:5173`, proxy on `1420`, spawns bare `cargo run`. Easy to break; HMR claims in `docs/supported_web_stacks.md` must be proven. |
+| **How to solve** | Read ports from `ferrum.config.json` / env; wait for frontend readiness; inject shim consistently through proxy; document Vite React/Vue minimal templates in CLI `new --template vite-react`. One working template > three aspirational ones. |
+| **Primary files** | `cli/src/dev.rs`, `cli/src/main.rs` (`scaffold_project`), `docs/supported_web_stacks.md`, `docs/developer_cli.md` |
+| **Related** | `FERRUM_DEV_SERVER` in `asset_server.rs`; proxy WebSocket upgrade path in `dev.rs` |
+| **Day** | D7–D8 |
+
+---
+
+### P-14 — Servo web-compat is the Electron-class ceiling
+
+| | |
+|---|---|
+| **Status** | `ENGINE-LIMIT` + `HIGH` (product honesty) |
+| **Why** | Electron wins full Chromium. Tauri wins OS engine features. Ferrumite cannot claim “any web app” while Servo lacks WebRTC, Service Workers guarantees, advanced WebGPU, etc. (`docs/supported_web_stacks.md` already honest — product surface must match). |
+| **How to solve** | Freeze **Supported App Class v0.2**: vanilla / Vite React / Vite Vue **production builds**; no WebRTC products; host media via Rust plugins if needed. Add automated matrix page load tests for the three stacks. Do not expand marketing past matrix. |
+| **Primary files** | `docs/supported_web_stacks.md`, README comparison tables, example frontends |
+| **Related** | Servo version in workspace `Cargo.toml` (`servo`, `webrender`); `app_process.rs` WebViewDelegate |
+| **Day** | D7–D8 |
+
+---
+
+### P-15 — Asset loading dual path (HTTP localhost vs `ferrum://`)
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Production should prefer **no open localhost port** when possible (Tauri asset protocol pattern). `ferrum_protocol.rs` implements `ferrum://` with path traversal guards; `asset_server.rs` still central for dev and default. Config/`FERRUM_ASSET_PROTOCOL` switching must be one obvious production default. |
+| **How to solve** | Production scaffold: `asset_protocol: "ferrum"`; dev: HTTP/HMR. Tests for traversal + MIME. Ensure invoke transport does not depend on asset server origin incorrectly. |
+| **Primary files** | `crates/ferrum-core/src/ferrum_protocol.rs`, `crates/ferrum-api/src/asset_server.rs`, `app_process` protocol registry wiring, config `build` section |
+| **Related** | `resolve_window_url`, bearer token `/t/{token}` path |
+| **Day** | D4–D5 |
+
+---
+
+### P-16 — Tray / menu / icon production gaps
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | README admits tray runtime `set-icon` limited (procedural path). Electron/Tauri apps expect file-based icons, template images, attention icons. |
+| **How to solve** | Support PNG path + raw RGBA; document size constraints; test menu event round-trip already partially in shim. |
+| **Primary files** | tray handling in `app_process` / core tray events, `packages/api/shim.js` (`tray.*`), `packages/api/src/tray.ts`, `crates/ferrum-core/src/menu.rs` |
+| **Related** | `MessageType::TrayEvent` / menu events dispatch in `lib.rs` |
+| **Day** | D8 |
+
+---
+
+### P-17 — Observability is println-era
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Production frameworks use structured logs, levels, optional tracing subscribers. Enforcer uses `println!`; helper cannot install tracing subscriber (Servo `log` conflict documented in helper). Debuggability loses to Electron/Tauri. |
+| **How to solve** | `tracing` everywhere on Main; helper: write to stderr with simple JSON lines **or** file logger that does not touch global `log` logger; replace enforcer `println` with `tracing::warn`. |
+| **Primary files** | `host/enforcer.rs`, `ferrum-helper/src/main.rs`, `ferrum-api/src/main.rs` subscriber setup, core dispatch paths |
+| **Related** | AGENTS rule 6 (explicit errors); CI log capture |
+| **Day** | D8–D9 |
+
+---
+
+### P-18 — IPC payload model is JSON-heavy despite flatbuffers dependency
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Workspace lists `flatbuffers`; hot path uses JSON over `ipc-channel`. Fine for v0.2 control plane; large binary should use SHM (exists). Drift risk if flatbuffers never used. |
+| **How to solve** | 10-day: **declare JSON control + SHM bulk** as the official model; remove unused flatbuffers **or** use it for `MessageHeader` only — no half migration. Keep `ferrum-shm-bridge` as bulk path; document size thresholds in shim. |
+| **Primary files** | root `Cargo.toml`, `ferrum-ipc-protocol`, `ferrum-shm*`, shim binary listeners |
+| **Related** | `emit` / `listen_binary` in shim; `MessageType::SharedMemorySync` |
+| **Day** | D9 (decision + cleanup) |
+
+---
+
+### P-19 — Capability model is powerful but not Tauri-shaped for authors
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Tauri v2 capabilities are **per-window, schema-validated, identifier-rich**. Ferrumite enforcer has path/URL rules + plugin token bitmasks. Works, but author UX and audit story are weaker; bitmasks are opaque vs string permissions. |
+| **How to solve** | Keep runtime enforcer; add **schema + validation at config load** (unknown identifiers fail boot); document permission identifiers as the public contract; map plugin tokens from string permissions at spawn (not raw bits in config). Align naming with existing `fs:read`, `shell:open-url`, etc. |
+| **Primary files** | `host/config.rs`, `host/enforcer.rs`, `ferrum.config.json` schema (add `schemas/ferrum.config.schema.json`), config load error paths |
+| **Related** | `gated_invoke_handler` in `ferrum-api/src/app.rs`; plugin manifest writer in app.rs |
+| **Day** | D2 + D9 |
+
+---
+
+### P-20 — Single-instance / deep links need OS registration completeness
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Code exists (`ferrum-single-instance`, deep link forwarders). Production apps need OS URL scheme registration in bundlers (Info.plist, desktop files, Windows registry) — partial in bundle modules. |
+| **How to solve** | Ensure bundle paths write scheme handlers from config; E2E unit tests for argv cold-start parsing; document per OS. |
+| **Primary files** | `crates/ferrum-single-instance/**`, `cli/src/deep_links.rs`, bundle_* Info.plist / desktop / appx manifests, `spawn_single_instance_forwarder`, `forward_cold_start_deep_links` |
+| **Related** | `docs/single_instance_and_deep_links.md`, shim deep-link events |
+| **Day** | D6–D7 |
+
+---
+
+### P-21 — Crash isolation / App process restart policy incomplete
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Multi-process value dies if Main does not supervise App/Broker restarts cleanly. Electron restarts renderers; Chromium has crash recovery. |
+| **How to solve** | Main watches child exit via process registry; configurable restart budget; surface `ferrum-process-event` / app-level “renderer died”; never leave zombie brokers. |
+| **Primary files** | `ferrum-api/src/app.rs` (spawn helper), `ferrum-process-registry`, core heartbeat / watchdog message types (`WatchdogPing/Pong`) |
+| **Related** | `PluginCrashed` handling in `lib.rs`; shutdown notifier |
+| **Day** | D8–D9 |
+
+---
+
+### P-22 — Missing public completeness artifacts README promises
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | README links `table.md` and `problem_to_fix.md` which are **absent**. Trust is lost before code is evaluated. |
+| **How to solve** | This `architecture.md` **is** the problem inventory. Either add thin `table.md` pointing here or fix README links. Prefer single source: **this file**. |
+| **Primary files** | `README.md`, `architecture.md` (this), remove dead links |
+| **Related** | docs index |
+| **Day** | D1 |
+
+---
+
+### P-23 — Workspace polish still prototype-coded
+
+| | |
+|---|---|
+| **Status** | `LOW`–`MEDIUM` |
+| **Why** | `authors = ["Your Team"]`, version `0.1.0`, README “ferrum-runtime” listed but not a workspace member — signals unfinished product. |
+| **How to solve** | Correct authors/license metadata; version plan `0.2.0` at day 10; delete or add missing crates from docs; no phantom layout. |
+| **Primary files** | root `Cargo.toml`, README project layout, crate `Cargo.toml`s |
+| **Related** | publish story for `packages/api` |
+| **Day** | D10 |
+
+---
+
+### P-24 — Enforcer / security logging may leak paths
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Path deny logs print full paths to stdout. Production frameworks treat logs as possibly sensitive. |
+| **How to solve** | Redact or hash paths at info level; full detail only at debug. |
+| **Primary files** | `host/enforcer.rs` |
+| **Related** | tracing migration (P-17) |
+| **Day** | D9 |
+
+---
+
+### P-25 — Navigation / IPC allowlists must be proven against real WebView hooks
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Config fields exist (`allow_navigation`, `allow_ipc`, CSP). Security is only real if `WebViewDelegate` / resource loader **always** consult them. Any bypass = Electron-class CVE class. |
+| **How to solve** | Audit every navigation and invoke entry; add tests for blocked navigation CustomEvent; fuzz globs (`glob.rs`). |
+| **Primary files** | `app_process.rs` (NavigationRequest, load hooks), `glob.rs`, `host/config.rs` SecurityConfig, asset_server middleware |
+| **Related** | shim origin assumptions; dev proxy origin |
+| **Day** | D2 |
+
+---
+
+### P-26 — `#[command]` / error contract must match JS forever
+
+| | |
+|---|---|
+| **Status** | `DONE-PARTIAL` / `HIGH` to finish |
+| **Why** | `ferrum-macro` + docs/invoke_error_handling exist; bridge-contract CI helps. Any drift = app-breaking. |
+| **How to solve** | Keep CI mandatory; expand manifest to cover error shape (`ok`/`error`); no free-form handler returns without `IntoResponse`. |
+| **Primary files** | `crates/ferrum-macro/**`, `ferrum-api` `IntoResponse`, `docs/invoke_error_handling.md`, bridge-contract |
+| **Related** | shim Promise reject path |
+| **Day** | D3 |
+
+---
+
+### P-27 — Process spawn API must stay capability-gated
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Electron RCE history is full of unsandboxed child_process. Ferrumite `process:*` commands are powerful. |
+| **How to solve** | Default-deny `process:spawn` in scaffold; require explicit allow; never expose shell without `shell:*` rules; tests for deny. |
+| **Primary files** | `register_process_commands` in core, `ferrum-process-registry`, permissions in config, `packages/api/src/process.ts` |
+| **Related** | enforcer identifiers |
+| **Day** | D2 |
+
+---
+
+### P-28 — HTTP / proxy stack must not become unrestricted SSRF
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Host-side `http:fetch` is a classic SSRF primitive if scopes are loose. |
+| **How to solve** | Keep `ferrum-net` scopes; default scaffold empty or explicit allow; tests for deny; document PAC risk. |
+| **Primary files** | `crates/ferrum-net/**`, http command registration, `packages/api/src/http.ts`, config `network:fetch` |
+| **Related** | ProxyRegistry on `FerrumEngineCore` |
+| **Day** | D2 / D9 |
+
+---
+
+### P-29 — Shared memory bridge must not widen capabilities
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Zero-copy is good; unconstrained SHM = cross-origin data leak between windows/plugins. |
+| **How to solve** | Segment ACLs by creating window / plugin token; free on window destroy; size caps. |
+| **Primary files** | `ferrum-shm-bridge`, `register_shm_commands`, shim `ferrum.shm.*` |
+| **Related** | `MessageType::ShmSegmentHandle` |
+| **Day** | D9 |
+
+---
+
+### P-30 — Secret store / config store production readiness
+
+| | |
+|---|---|
+| **Status** | `DONE-PARTIAL` |
+| **Why** | Keyring-backed secrets and config watch exist — good vs many hobby frameworks. Need: namespace by bundle id always set in scaffold; no secrets in logs; migration docs. |
+| **How to solve** | CLI sets `FERRUMITE_BUNDLE_ID`; tests for scope isolation; document OS keyring backends. |
+| **Primary files** | `ferrum-config/**`, `register_config_commands`, `packages/api/src/{config,secret}.ts` |
+| **Related** | bootstrap in `FerrumEngineCore::bootstrap` |
+| **Day** | D6 |
+
+---
+
+### P-31 — OS bridge completeness vs Tauri plugins / Electron modules
+
+| | |
+|---|---|
+| **Status** | `DONE-PARTIAL` |
+| **Why** | Dialogs, clipboard, notifications, shell open — present in `ferrum-os`. Gaps vs mature ecosystems: notification actions reliability per OS, file dialog options parity, path reveal edge cases. |
+| **How to solve** | Freeze v0.2 OS API surface from current shim; add tests with mocks; file OS bugs as platform follow-ups, not blockers if Linux path solid. |
+| **Primary files** | `crates/ferrum-os/**`, `register_os_commands` / `register_shell_commands`, `packages/api/src/os.ts` |
+| **Related** | notification event forwarder |
+| **Day** | D7 |
+
+---
+
+### P-32 — Bridge-contract / drift CI is a strength — keep it sacred
+
+| | |
+|---|---|
+| **Status** | `DONE-PARTIAL` (protect) |
+| **Why** | This is **better** than many early frameworks. Electron/Tauri earned trust with stable APIs; Ferrumite’s static analyser is a product advantage if never bypassed. |
+| **How to solve** | Any shim or handler change updates contract tests in the **same PR**. AGENTS.md already forbids weakening gates. |
+| **Primary files** | `crates/ferrum-bridge-contract/**`, CI prepare job, `packages/api/test_drift.js` |
+| **Related** | P-04, P-06, P-26 |
+| **Day** | continuous |
+
+---
+
+### P-33 — Documentation volume vs executable truth
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Many `docs/*.md` files; some describe aspirational DX. Competitors’ docs are trusted because examples run. |
+| **How to solve** | Every doc page links to a **test or example command** that proves it; delete or mark experimental otherwise. |
+| **Primary files** | `docs/**`, README feature lists |
+| **Related** | this architecture file as index of debt |
+| **Day** | D10 |
+
+---
+
+### P-34 — Mobile is out of scope (do not fake it)
+
+| | |
+|---|---|
+| **Status** | `LOW` (explicit non-goal for 10 days) |
+| **Why** | Tauri v2 has mobile. Electron limited. Ferrumite has zero mobile path. Claiming it burns trust. |
+| **How to solve** | README: desktop-only v0.2. Revisit after Servo/windowing strategy exists. |
+| **Primary files** | README roadmap only |
+| **Day** | D10 (wording) |
+
+---
+
+### P-35 — Accessibility & internationalization not framework-owned
+
+| | |
+|---|---|
+| **Status** | `LOW` for 10-day (track) |
+| **Why** | Production desktop frameworks eventually own a11y hooks; Servo/OS dictate much. |
+| **How to solve** | Document “a11y follows Servo + OS”; ensure window titles/ARIA possible in supported stacks; no fake APIs. |
+| **Primary files** | docs only for now |
+| **Day** | post-10-day |
+
+---
+
+### P-36 — Supply chain / dependency pin policy
+
+| | |
+|---|---|
+| **Status** | `MEDIUM` |
+| **Why** | Shipping a browser engine means **you** own CVEs (Electron model). Servo/wasmtime/rustls versions need a pin + upgrade playbook. |
+| **How to solve** | Document upgrade cadence; `cargo deny` / audit in CI if feasible in 10 days; rustls already chosen (good). |
+| **Primary files** | root `Cargo.toml`, CI, SECURITY.md (create short) |
+| **Related** | updater for **apps**; framework release notes for **engine bumps** |
+| **Day** | D10 |
+
+---
+
+### P-37 — Example app must exercise multi-window, capabilities, invoke — not charts
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | The framework is proven by a **minimal multi-window capability demo**, not a SaaS dashboard skin. |
+| **How to solve** | Replace default UI with: main window, settings window, gated `fs:read`, denied path test button, updater dry-run stub, tray optional. Keep dashboard under `examples/dashboard` if desired. |
+| **Primary files** | `ui/`, `demo-app/`, scaffold templates |
+| **Related** | P-01, window API docs |
+| **Day** | D1 + D8 |
+
+---
+
+### P-38 — Versioned public Rust API surface is unclear
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Framework users import `ferrum_api::app::App`, `WindowBuilder`, `#[command]`. Everything else should be `doc(hidden)` or separate crates. Leaking core internals creates semver hell (Electron/Tauri learned this). |
+| **How to solve** | Define **v0.2 public API allowlist** in `ferrum-api`; re-export only stable items; internal crates stay internal. |
+| **Primary files** | `crates/ferrum-api/src/lib.rs`, `app.rs`, `window.rs`, `error.rs` |
+| **Related** | macro re-export `command` |
+| **Day** | D4 |
+
+---
+
+### P-39 — Windows / macOS proof depth lags Linux
+
+| | |
+|---|---|
+| **Status** | `HIGH` |
+| **Why** | Code is cross-platform; production proof is not equal. CI matrix exists — good. Signed shipping and sandbox depth vary. |
+| **How to solve** | 10-day bar: **Linux fully productized**; macOS/Windows **build + test green** + bundle dry-run; document known gaps without claiming parity lies. |
+| **Primary files** | CI matrix, `ferrum-sandbox` platform mods, bundle_* |
+| **Related** | README cross-platform table |
+| **Day** | D5–D10 |
+
+---
+
+### P-40 — “Complete” messaging vs 0.1.0 reality
+
+| | |
+|---|---|
+| **Status** | `BLOCKER` (trust) |
+| **Why** | README badge “0.1.0 complete” fights the gap list. Staff engineers at Electron/Tauri never ship “complete” next to scaffolding installers. |
+| **How to solve** | Badge → `0.2.0-productizing` or remove; status section mirrors this architecture file; celebrate real strengths (4-process, enforcer, updater core, bridge-contract) without grade inflation. |
+| **Primary files** | `README.md` |
+| **Related** | P-22 |
+| **Day** | D1 |
+
+---
+
+## 3. What is already production-grade (do not rewrite)
+
+Protect these; extend them; do not “clean up” into breakage:
+
+1. **Four-process model** with helper role dispatch (`ferrum-helper`).
+2. **CentralizedCapabilityEnforcer** default-deny path/URL rules.
+3. **Servo-bound App process** (no softbuffer main-thread toy path).
+4. **Typed IPC headers** + large message enum (even if GPU is reserved).
+5. **Updater verify/stage/rollback** crypto design.
+6. **SHM bridge** for bulk transfers.
+7. **Bridge-contract + JS drift CI**.
+8. **Process registry** with tree kill ambitions.
+9. **Config + secret stores**.
+10. **`#[command]` macro** and optional args discipline.
+11. **ferrum:// protocol handler** path canonicalization.
+12. **Single-instance** primary/secondary design.
+
+---
+
+## 4. 10-day execution plan (framework, not app)
+
+Every day ends with: `fmt` · `check` · `clippy -D warnings` · relevant tests · Conventional Commit message **only if green** (`AGENTS.md`).
+
+### Day 1 — Truth & defaults
+- P-01, P-02, P-12 (fmt/clippy CI), P-22, P-40, P-37 start  
+- Deliverable: minimal example is the default face; secure config template; README honesty; CI lints.
+
+### Day 2 — Security spine
+- P-03, P-05 (policy), P-19 start, P-25, P-27, P-28  
+- Deliverable: strict sandbox path documented; navigation/IPC/process/http denies tested.
+
+### Day 3 — Bridge & modular core start
+- P-04, P-06 start, P-07 start, P-26  
+- Deliverable: invoke transport spec locked; core command modules extraction begun; types improving.
+
+### Day 4 — API freeze & asset path
+- P-07 finish, P-08 decision, P-15, P-38  
+- Deliverable: `ferrum-api` public surface documented; `ferrum://` production default in scaffold.
+
+### Day 5 — Plugins vertical + Linux bundle
+- P-09 Linux golden path, P-11 fs WASM vertical start  
+- Deliverable: `ferrumite bundle` produces runnable Linux artifact in CI.
+
+### Day 6 — Updater + identity
+- P-10, P-20, P-30  
+- Deliverable: sign-manifest tool + rollback story; deep link registration in bundles.
+
+### Day 7 — DX + plugin finish + OS freeze
+- P-11 finish, P-13, P-14 matrix, P-31  
+- Deliverable: `ferrumite dev` + one Vite template works; fs/kv/sqlite story coherent.
+
+### Day 8 — Supervision, tray, boot smoke
+- P-16, P-17 start, P-21, real xvfb boot smoke, P-37 finish  
+- Deliverable: App crash policy; minimal multi-window example; CI boot job.
+
+### Day 9 — Hardening pass
+- P-18 decision, P-19 finish, P-24, P-28/29 audits, P-17 finish  
+- Deliverable: no silent security footguns in defaults; logs structured.
+
+### Day 10 — Release engineering
+- P-23, P-33, P-34, P-36, P-39 statement, tag **framework 0.2.0** criteria checklist  
+- Deliverable: this file statuses updated; README competitor table accurate; ship checklist signed off.
+
+---
+
+## 5. Definition of Done (end of day 10)
+
+Ferrumite **0.2.0 framework** is done when **all** are true:
+
+1. **Defaults** are secure (CSP self, sandbox policy explicit, no CDN demo as default).  
+2. **Minimal example** builds, runs, multi-window, gated invoke, denied capability demonstrated.  
+3. **CI**: fmt, check, clippy `-D warnings`, tests, bridge drift, Linux bundle artifact, headless boot smoke.  
+4. **Packaging**: one Linux distributable path works without manual folklore.  
+5. **Updater**: sign → verify → stage → apply → rollback path documented and tested.  
+6. **Plugins**: at least **one** WASM plugin path (fs) is real end-to-end under enforcer.  
+7. **TS API**: no `any` on `window.ferrum` public surface; drift tests green.  
+8. **Docs**: no dead links; competitor claims match code; Servo matrix is the web ceiling.  
+9. **Public Rust API**: `ferrum-api` allowlist only.  
+10. **Every commit** in the push followed `AGENTS.md` gates.
+
+**Explicitly not required by day 10:** mobile, GPU process split, plugin marketplace, full Chromium web-compat, feature parity with every Electron API, store submission automation for all OSes.
+
+---
+
+## 6. Decision log (framework creator stance)
+
+| Decision | Choice | Rationale vs competitors |
+|---|---|---|
+| Renderer | Keep **shipped Servo** | Electron consistency without Node; differentiate from Tauri WebKitGTK variance |
+| Privileged host | **Rust Main daemon** | Tauri-like; smaller attack surface than Electron main+Node |
+| Untrusted code | **WASM workers** | Stronger than Tauri in-process plugins; cleaner than Node in renderer |
+| 10-day process model | **4 live processes; no GPU split** | Ship reliability > diagram aesthetics |
+| Web app class | **Servo matrix only** | Honesty beats Electron-envy |
+| Invoke | **One transport, hardened** | Match Tauri/Electron seriousness |
+| Packaging bar | **Linux golden + other OS build-green** | Sequential productization, not fake parity |
+| Security default | **Fail closed in templates** | Match Tauri v2 capability culture |
+
+---
+
+## 7. File change heat map (expected touch frequency)
+
+| Heat | Paths |
+|---|---|
+| Critical | `packages/api/shim.js`, `ferrum-core/src/app_process.rs`, `ferrum-core/src/lib.rs` → modules, `ferrum-api/src/app.rs`, `host/{config,enforcer}.rs`, `ferrum-helper`, `.github/workflows/ci.yml`, `cli/src/**` |
+| High | `ferrum-sandbox/**`, `ferrum-updater/**`, `plugins/**`, `packages/api/src/**`, `ferrum-ipc-protocol`, `ferrum.config` templates, README |
+| Medium | `ferrum-os`, `ferrum-net`, `ferrum-process-registry`, `ferrum-single-instance`, `docs/**` |
+| Low / quarantine | Current `ui/` dashboard assets → `examples/` |
+
+---
+
+## 8. How agents must use this file
+
+1. Read `AGENTS.md` (10 rules) before any edit.  
+2. Pick **one problem ID** per change set when possible.  
+3. Update **Status** in this file only when code + gates prove it (not aspirational).  
+4. Never “fix” a demo by expanding demo scope — fix the **framework contract**.  
+5. Competitors are **Tauri v2** and **Electron only** — do not regress toward weaker models “because it’s easier.”
+
+---
+
+*End of architecture inventory. This is the single map from present codebase limitations to a 10-day production-framework shift.*
