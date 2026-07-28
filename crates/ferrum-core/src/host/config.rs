@@ -68,8 +68,26 @@ pub struct BuildConfig {
     /// Optional production asset transport. Set to `"ferrum"` to
     /// load bundle assets through Servo's native protocol registry
     /// instead of the localhost HTTP asset server.
-    #[serde(default)]
+    ///
+    /// P-15: defaults to `Some("ferrum")` in production. The framework
+    /// treats `"ferrum"` as the canonical production protocol — it
+    /// never opens a localhost port, never exposes a token, and is
+    /// served straight from disk by Servo's protocol registry.
+    /// Set this to `Some("http")` to opt back into the legacy
+    /// localhost-HTTP asset server, or to `None` for the historical
+    /// behaviour where `app.rs` makes the same decision based on
+    /// `dev_server` presence. The dev workflow (`dev_server` set or
+    /// `FERRUM_DEV=1`) keeps using the HTTP path regardless.
+    #[serde(default = "default_asset_protocol")]
     pub asset_protocol: Option<String>,
+}
+
+/// P-15: production default for `BuildConfig::asset_protocol`. The
+/// string `"ferrum"` enables Servo's native `ferrum://` protocol
+/// handler instead of opening a localhost HTTP port. Returning
+/// `Some("ferrum")` is the framework's documented production default.
+fn default_asset_protocol() -> Option<String> {
+    Some("ferrum".to_string())
 }
 
 impl Default for BuildConfig {
@@ -77,7 +95,7 @@ impl Default for BuildConfig {
         Self {
             serve_dir: default_serve_dir(),
             dev_server: None,
-            asset_protocol: None,
+            asset_protocol: default_asset_protocol(),
         }
     }
 }

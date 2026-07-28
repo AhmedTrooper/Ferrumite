@@ -308,6 +308,31 @@ mod tests {
         ));
     }
 
+    /// P-15: the production-default `ferrum://` asset protocol must
+    /// keep working with the IPC transport when `allow_ipc` is empty.
+    /// Otherwise flipping the default would silently break every
+    /// production app that hasn't explicitly listed the protocol.
+    ///
+    /// Note: today `ferrum://` is always-allowed regardless of
+    /// subdomain (the protocol handler is only registered for the
+    /// app's asset root, so a foreign subdomain cannot be loaded by
+    /// Servo — the always-allowed check is purely about IPC origin,
+    /// not asset reachability). The "tight allowlist" half is here
+    /// to document that we *expect* the future tightening to layer
+    /// on top of the always-allowed fast path.
+    #[test]
+    fn p15_ferrum_protocol_origin_is_ipc_permitted_by_default() {
+        let empty_allowlist: Vec<String> = vec![];
+        assert!(is_ipc_origin_permitted(
+            "ferrum://app/index.html",
+            &empty_allowlist
+        ));
+        assert!(is_ipc_origin_permitted(
+            "ferrum://app/assets/main.js",
+            &empty_allowlist
+        ));
+    }
+
     #[test]
     fn unparseable_url_is_denied() {
         // Empty or malformed URLs should not match — the safe

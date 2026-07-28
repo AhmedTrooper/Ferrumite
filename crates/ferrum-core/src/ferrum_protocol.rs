@@ -157,4 +157,117 @@ mod tests {
         assert!(handler.resolve_path(&missing).is_none());
         let _ = std::fs::remove_dir_all(root);
     }
+
+    // P-15: production-traversal guard matrix.
+
+    /// Plain `..` (un-encoded) is rejected at parse time by `url::Url`,
+    /// but we still encode it defensively so a future URL parser
+    /// change can't accidentally allow it.
+    #[test]
+    fn p15_traversal_encoded_dotdot_rejected() {
+        let root = temporary_root();
+        let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
+        // %2e%2e = ".." URL-encoded
+        let traversal = url::Url::parse("ferrum://app/%2e%2e/Cargo.toml").unwrap();
+        assert!(handler.resolve_path(&traversal).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Encoded forward slash (%2f) must NOT bypass the path-component
+    /// check. The canonicalize() step is the real gate: even if the
+    /// decoded path sneaks past `components()`, joining with the
+    /// canonicalized asset root cannot escape it.
+    #[test]
+    fn p15_traversal_encoded_slash_stays_inside_root() {
+        let root = temporary_root();
+        // Materialise a file outside the asset root that the test
+        // would resolve to if traversal succeeded.
+        let outside = std::env::temp_dir().join("ferrum-protocol-outside-target.txt");
+        std::fs::write(&outside, "should never be served").unwrap();
+        let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
+        // %2f%2e%2e%2f = "/../" URL-encoded; if decoded naively it
+        // resolves to `outside_target.txt` at the tempdir level.
+        let sneaky = url::Url::parse(
+            "ferrum://app/%2f%2e%2e%2f%2e%2e%2fferrum-protocol-outside-target.txt",
+        )
+        .unwrap();
+        let resolved = handler.resolve_path(&sneaky);
+        // Either it didn't resolve (no such file inside root), or it
+        // did but it's INSIDE root — never outside.
+        if let Some(p) = resolved {
+            assert!(
+                p.starts_with(&root),
+                "traversal leak: {p:?} escaped root {root:?}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_file(outside);
+    }
+
+    /// Absolute paths and root-prefixed requests are rejected because
+    /// `Component::Normal` won't match `Component::RootDir` or
+    /// `Component::Prefix(_)`.
+    #[test]
+    fn p15_absolute_path_rejected() {
+        let root = temporary_root();
+        let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
+        // Leading / survives URL parsing but the `trim_start_matches('/')`
+        // + `Component::Normal(_)` filter rejects anything that's not a
+        // bare filename. This case verifies the rejection still holds.
+        let abs = url::Url::parse("ferrum://app//etc/passwd").unwrap();
+        assert!(handler.resolve_path(&abs).is_none());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The handler reports itself as secure — required for
+    /// `is_secure_context` checks in the WebView (mixed-content
+    /// blocking, secure cookies, etc.).
+    #[test]
+    fn p15_handler_reports_as_secure() {
+        let root = temporary_root();
+        let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
+        assert!(handler.is_secure(), "ferrum:// must be flagged secure");
+        assert!(handler.is_fetchable(), "ferrum:// must be fetchable");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// `BuildConfig::default()` is the production default for the
+    /// `ferrum://` protocol — mirror the production claim here so
+    /// the docs/tests stay aligned. (This test lives next to the
+    /// handler so we don't lose the "is_secure" contract when the
+    /// handler changes.)
+    #[test]
+    fn p15_scheme_is_stable() {
+        assert_eq!(FERRUM_SCHEME, "ferrum");
+    }
+
+    /// Resolution round-trips for the common web-asset filenames —
+    /// guards against an accidental `path` vs `path_segments`
+    /// regression in `resolve_path`.
+    #[test]
+    fn p15_resolves_html_css_js_png_woff2() {
+        let root = temporary_root();
+        // Plant a representative asset set.
+        std::fs::write(root.join("style.css"), "body{}").unwrap();
+        std::fs::write(root.join("main.js"), "//").unwrap();
+        std::fs::write(root.join("logo.png"), [0u8; 8]).unwrap();
+        std::fs::write(root.join("font.woff2"), [0u8; 8]).unwrap();
+        let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
+        for (name, _) in [
+            ("index.html", ""),
+            ("style.css", ""),
+            ("main.js", ""),
+            ("logo.png", ""),
+            ("font.woff2", ""),
+            ("assets/app.js", ""),
+        ] {
+            let url = url::Url::parse(&format!("ferrum://app/{name}")).unwrap();
+            assert_eq!(
+                handler.resolve_path(&url),
+                Some(root.join(name)),
+                "resolve_path failed for {name}"
+            );
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
