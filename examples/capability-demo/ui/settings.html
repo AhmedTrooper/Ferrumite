@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Capability Demo - Settings</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body class="settings">
+    <header class="titlebar" data-ferrum-drag>
+        <div class="title">Settings</div>
+        <div class="titlebar-actions">
+            <button class="titlebar-btn" data-ferrum-cmd="window:minimize" aria-label="Minimize">─</button>
+            <button class="titlebar-btn titlebar-btn-close" data-ferrum-cmd="window:close" aria-label="Close">×</button>
+        </div>
+    </header>
+
+    <main class="layout settings-layout">
+        <h1>Settings</h1>
+        <p class="muted">
+            This window is declared in <code>ferrum.config.json</code>'s
+            <code>windows[]</code> array with <code>visible: false</code> — it's
+            lazy-spawned when the main window calls
+            <code>window.ferrum.window.create({ label: 'settings' })</code>.
+        </p>
+
+        <section class="card">
+            <h2>App info</h2>
+            <button id="refresh-info" type="button">Refresh app info</button>
+            <pre id="info-out" class="result">No invocation yet.</pre>
+        </section>
+
+        <section class="card">
+            <h2>Permission catalogue</h2>
+            <p class="muted">Permissions declared on this app's <code>permissions.rules</code>:</p>
+            <ul id="perm-list" class="perm-list">
+                <li><code>window:create</code> · required to spawn new windows</li>
+                <li><code>window:close</code> · close any window by label</li>
+                <li><code>window:drag</code> · drag titlebar</li>
+                <li><code>window:minimize</code> · minimize window</li>
+                <li><code>window:maximize</code> · maximize / restore</li>
+                <li><code>demo:fs-read</code> · read file path argument</li>
+                <li><code>demo:updater-check</code> · run updater dry-run</li>
+            </ul>
+        </section>
+
+        <button id="close-self" type="button" class="secondary">Close this window</button>
+    </main>
+
+    <script src="settings.js"></script>
+</body>
+</html>

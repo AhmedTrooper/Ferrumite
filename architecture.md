@@ -546,7 +546,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `STARTED` (D1 partial): `examples/capability-demo/` ships main window + lazy-spawn `settings` window + four IPC paths (ungated `greet`, capability-gated `demo:fs-read`, capability-gated `demo:updater-check`, `window:create`/`window:close`). D8 work: real `ferrum-plugin-fs` wiring (needs wasm32-wasip1 build), tray icon, dashboard under `examples/dashboard/` if desired. |
 | **Why** | The framework is proven by a **minimal multi-window capability demo**, not a SaaS dashboard skin. |
 | **How to solve** | Replace default UI with: main window, settings window, gated `fs:read`, denied path test button, updater dry-run stub, tray optional. Keep dashboard under `examples/dashboard` if desired. |
 | **Primary files** | `ui/`, `demo-app/`, scaffold templates |
