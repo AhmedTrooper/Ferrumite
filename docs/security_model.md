@@ -1,0 +1,118 @@
+# Security model (P-05 / P-25 / P-26)
+
+Ferrumite's security stance is **layered defence** — no single
+mechanism is asked to do all the work. This page documents what each
+layer actually enforces, what it doesn't, and how the layers compose
+into a defensible threat model.
+
+## Honest comparison vs Electron / Tauri
+
+| | Electron (production) | Tauri v2 | Ferrumite |
+|---|---|---|---|
+| JS ⇄ Rust bridge world | Isolated world (`contextBridge`) | Isolated world (`@tauri-apps/api`) | **Same world** — see P-05 below |
+| Default render-process sandbox | `sandbox: true` | OS webview sandbox (WebView2 / WKWebView / WebKitGTK) | App helper applies OS profile; `core.kernel_isolation_active()` is the truth |
+| IPC surface | `ipcRenderer.invoke` + capability list | `invoke` + capability list | `window.ferrum.invoke` + `permissions.rules` allowlist |
+| Default CSP | User's responsibility | Tauri ships `default-src 'self'` by default | `ferrum.config.template.json` ships self-only CSP |
+| Navigation allowlist | App's responsibility | Capability-based | `allow_navigation` glob list, enforced on every `NavigationRequest` (P-25) |
+
+**The single biggest gap today** is the bridge world — Electron and
+Tauri both run page scripts in a JS world that cannot reach the
+privileged IPC object. Servo doesn't yet expose an isolated-world
+API, so the bridge (`window.ferrum`) and the page scripts share the
+same world. P-05 documents the mitigations we ship today and the
+long-term path.
+
+## P-05: bridge hardening (current)
+
+Three guarantees the shim provides even from the page world:
+
+1. **`window.ferrum` is non-writable** — page code cannot run
+   `window.ferrum = {...}` and silently swap the bridge. V8 enforces
+   this via the property descriptor; in strict mode the assignment
+   throws, in sloppy mode it's silently dropped.
+2. **`window.ferrum` is non-configurable** — `delete window.ferrum`
+   fails, so a malicious script can't remove the binding and
+   replace it from scratch.
+3. **The bridge object is frozen** — even if a page reaches
+   `window.ferrum.invoke`, it cannot replace the function with
+   `window.ferrum.invoke = evilFn`. V8 throws on assignment to a
+   frozen property.
+
+The contract is enforced and tested by
+`packages/test/test_shim_isolation.js`. Ten assertions, runnable
+locally with `bun run packages/test/test_shim_isolation.js`.
+
+### What this DOES NOT defend
+
+- **Page code that genuinely has the bridge can still call it.** If
+  a page is trusted enough to load, it's trusted enough to call any
+  handler the user granted. The capability enforcer
+  (`CentralizedCapabilityEnforcer`) is the real permission boundary —
+  a compromised page can't bypass it just by reaching
+  `window.ferrum.invoke('process:spawn', ...)`.
+- **The shim itself can be replaced by reinstalling itself.** The
+  shim is plain JS in the same world; anything that can rewrite the
+  UserScript injection point (which is in the helper process, not
+  the page) can defeat any shim-from-the-same-world scheme. This is
+  why Electron's `contextBridge` uses a true isolated world.
+- **DOM-level event hijacking.** A page can still
+  `window.addEventListener('ferrum-event', ...)` to intercept
+  framework-pushed events; this is the intended shape (the shim's
+  `listen` API wraps the same primitive) but it means a malicious
+  page sees every framework event the helper fans out. If your app
+  surfaces secrets via events, don't load untrusted pages.
+
+### Long-term: track Servo's isolated-world progress
+
+When Servo ships a true isolated world (analogous to
+`contextBridge.exposeInMainWorld`), P-05's hardening code becomes
+obsolete: the bridge simply runs in a world page scripts cannot
+reach. Watch the Servo roadmap; the migration is a one-liner
+behind the existing `INJECTED_SHIM` constant.
+
+## Short-term mitigation: forbid remote content by default
+
+The defensible position until Servo's isolated world lands is to
+**never load untrusted remote pages**. P-02 ships this as the
+framework default:
+
+- `allow_navigation: []` in `ferrum.config.template.json` and in the
+  `examples/*/ferrum.config.json` scaffolds.
+- The App helper's `request_navigation` (P-25) blocks any URL whose
+  scheme/host doesn't match:
+  - `about:*` (blank pages)
+  - `ferrum://` (asset protocol)
+  - `http://127.0.0.1:*` (embedded asset server)
+  - `https://*.ferrum.app` (declared custom app domains)
+  - Any pattern in the user's `allow_navigation` glob list
+
+The blocked page receives a `ferrum-navigation-blocked` CustomEvent
+so app code can offer "open in system browser" via
+`window.ferrum.shell.openUrl`.
+
+**Operational rule:** any app that adds an entry to
+`allow_navigation` should treat that origin's content as untrusted.
+Don't put user input there. Don't put authentication flows there.
+The whole point of an empty default is to force that decision
+explicitly.
+
+## Layer composition (the threat model)
+
+The framework's stance is: assume any loaded page is hostile, then
+prove it can't reach anything you didn't grant it.
+
+| Layer | What it does | Where it lives |
+|---|---|---|
+| 1. Capability enforcer | Rejects invoke commands whose `permission_id` isn't in `permissions.rules`. Default-deny. | `crates/ferrum-core/src/host/enforcer.rs` |
+| 2. Navigation allowlist (P-25) | Blocks top-level + sub-frame navigations to off-list origins. Fires `ferrum-navigation-blocked` event. | `crates/ferrum-core/src/app_process.rs` (`request_navigation`) |
+| 3. CSP injection (P-25) | Injects `Content-Security-Policy` header into every HTML response based on `SecurityConfig.csp`. | `crates/ferrum-core/src/app_process.rs` |
+| 4. Kernel sandbox (P-03) | OS-level isolation of each helper process. Strict by default; aborts on apply failure. | `crates/ferrum-sandbox/src/{linux,macos,windows}.rs` |
+| 5. Plugin mesh (P-21) | Each plugin runs in its own wasm32-wasip1 worker with a per-instance capability token; deny-by-default. | `crates/ferrum-core/src/plugin_host.rs` + `plugin_worker/` |
+| 6. Shim isolation (P-05) | Freezes the JS bridge object so page scripts can't replace it. Best-effort until Servo ships an isolated world. | `packages/api/shim.js` |
+| 7. Process registry | Every child process (binaries, shell, plugin workers, helpers) flows through one tree that can be enumerated and force-terminated. | `crates/ferrum-process-registry/src/` |
+| 8. Sandbox attestation (P-03) | Helper reports its kernel sandbox outcome to Main; `core.kernel_isolation_active()` is the source of truth for "kernel isolation" claims. | `crates/ferrum-core/src/lib.rs` |
+
+A page that bypasses one layer still has to defeat the next. The
+kernel sandbox + plugin mesh + capability enforcer + CSP
+combination is what the framework defends; the shim's freeze is
+defence in depth, not the load-bearing wall.

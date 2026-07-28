@@ -80,6 +80,14 @@ jobs:
       env:
         FERRUM_HEADLESS: '1'
 
+    # ── 4b) Shim context-isolation smoke test (P-05) ────────────────
+    # Loads the shim into a fresh V8 context and asserts the
+    # bridge hardening contract: non-writable + non-configurable
+    # + frozen. Catches regressions to the shim that would silently
+    # weaken the JS-side defence layer. P-05 short-term.
+    - name: Shim context-isolation smoke test (P-05)
+      run: node packages/test/test_shim_isolation.js
+
   build_and_test:
     name: Build and Test on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}

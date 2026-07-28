@@ -1191,4 +1191,43 @@
             }
         };
     }
+
+    // ── P-05: context isolation ────────────────────────────────────────
+    // Page scripts run in the same JS world as the shim (Servo
+    // doesn't yet expose a true isolated world). Two guarantees the
+    // shim can still provide, even from the page world:
+    //
+    //   1. `window.ferrum` is non-writable and non-configurable.
+    //      Page code cannot `window.ferrum = {...}` to swap the
+    //      bridge with a hostile one.
+    //   2. The bridge object itself is frozen, so individual methods
+    //      (`invoke`, `listen`, `emit`, etc.) cannot be replaced
+    //      via property assignment either.
+    //
+    // What this DOES NOT defend:
+    //   - Page code that genuinely needs the bridge still has it.
+    //     If a page is trusted enough to be loaded, it's trusted
+    //     enough to call any handler the user granted.
+    //   - The bridge can still be patched by reinstalling this shim
+    //     itself (it's the same world). Anything that defeats a
+    //     shim-from-the-same-world defeats contextIsolation
+    //     entirely; Electron's `contextBridge` solves this with a
+    //     true isolated world, which Servo doesn't have yet. P-05
+    //     long-term: track Servo's isolated-world progress.
+    //
+    // We re-bind through `Object.defineProperty` so the property
+    // descriptor is non-configurable; without this, a `delete`
+    // would remove the binding and `window.ferrum = {...}` would
+    // silently replace the bridge.
+    try {
+        Object.freeze(window.ferrum);
+        Object.defineProperty(window, 'ferrum', {
+            value: window.ferrum,
+            writable: false,
+            configurable: false,
+            enumerable: true,
+        });
+    } catch (e) {
+        console.error('[ferrum] failed to seal window.ferrum:', e);
+    }
 })();
