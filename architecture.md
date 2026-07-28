@@ -93,12 +93,12 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `BLOCKER` |
+| **Status** | `DONE` (closed: default `sandbox` → `Strict`, helper env-var fallback → `strict`, CSP/sandbox documented in `ferrum.config.template.json` and README) |
 | **Why** | Tauri v2 ships **minimal capabilities + strong CSP**. Electron production guides require **contextIsolation, sandbox, no Node in renderer**. Ferrumite’s root `ferrum.config.json` uses `"sandbox": "best_effort"`, CSP with `'unsafe-inline'` and third-party CDNs (jsDelivr, Google Fonts, cdnjs). That is **not** a framework default you defend to a security reviewer. |
 | **How to solve** | Framework default config template: `sandbox: strict` (or documented explicit `best_effort` only for local unprivileged dev), CSP `default-src 'self'`, empty navigation/IPC allowlists, no remote script hosts. Demo config moves under `examples/`. Enforce fail-closed when policy is `strict` (already partially in helper). |
-| **Primary files** | `ferrum.config.json`, `cli` scaffold templates, `crates/ferrum-core/src/host/config.rs` (`SecurityConfig`, `SandboxPolicy`, defaults), `crates/ferrum-helper/src/main.rs` |
+| **Primary files** | `ferrum.config.json` → `ferrum.config.template.json`, `cli` scaffold templates, `crates/ferrum-core/src/host/config.rs` (`SecurityConfig`, `SandboxPolicy`, defaults), `crates/ferrum-helper/src/main.rs` |
 | **Related** | `CentralizedCapabilityEnforcer` in `host/enforcer.rs`; asset CSP injection in `ferrum-api/src/asset_server.rs` (`FERRUM_CSP_HEADER`); `docs/configuration_engine.md` |
-| **Day** | D1 |
+| **Day** | D1 (closed) |
 
 ---
 
@@ -106,9 +106,9 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `BLOCKER` (security) |
+| **Status** | `BLOCKER` (security) — partial close via P-02: helper now defaults to `strict` and aborts boot on apply failure (env var `FERRUMITE_SANDBOX_POLICY` overrides). Remaining: structured boot diagnostic, per-OS privilege docs, runtime attestation flag, dev-only `FERRUMITE_SKIP_SANDBOX`. |
 | **Why** | Electron sandboxes renderers; Tauri relies on OS webview sandbox + capabilities. Ferrumite applies OS profiles in the helper, but on failure with `best_effort` it **logs and continues**. Primary gate becomes only the Main enforcer — good, but marketing “multi-process sandbox” overclaims if kernel layer silently missing. |
-| **How to solve** | (1) Default new apps to `strict` where CI/OS supports it. (2) Emit structured boot diagnostic: sandbox applied / skipped / failed. (3) Document per-OS privilege requirements. (4) Never claim kernel isolation without a runtime attestation flag exposed to Main. (5) Keep `FERRUMITE_SKIP_SANDBOX` **dev-only**, refuse in release builds or require explicit compile feature. |
+| **How to solve** | (1) Default new apps to `strict` where CI/OS supports it. ✓ done in P-02. (2) Emit structured boot diagnostic: sandbox applied / skipped / failed. (3) Document per-OS privilege requirements. (4) Never claim kernel isolation without a runtime attestation flag exposed to Main. (5) Keep `FERRUMITE_SKIP_SANDBOX` **dev-only**, refuse in release builds or require explicit compile feature. |
 | **Primary files** | `crates/ferrum-helper/src/main.rs`, `crates/ferrum-sandbox/src/{lib,linux,macos,windows}.rs` |
 | **Related** | `SandboxPolicy` in `host/config.rs`; spawn path in `ferrum-api/src/app.rs` (env `FERRUMITE_SANDBOX_POLICY`); process registry summaries |
 | **Day** | D1–D2 |

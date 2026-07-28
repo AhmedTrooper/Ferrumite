@@ -62,13 +62,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     };
 
-    // 3. Apply the strict kernel-level security isolation profile BEFORE
-    //    starting any system loops. The sandbox is defence-in-depth — if
-    //    it can't apply (e.g. unprivileged user, missing CAP_SYS_ADMIN,
-    //    restricted kernel) we still want the app to run; the central
-    //    capability enforcer in Main is the real security boundary.
+    // 3. Apply the kernel-level security isolation profile BEFORE
+    //    starting any system loops. The sandbox is defence-in-depth —
+    //    if it can't apply under `strict`, we abort boot; under
+    //    `best_effort` we log and continue (the central capability
+    //    enforcer in Main is still the real security boundary).
+    //
+    //    P-02: default is now `strict`. Apps that need to run in
+    //    unprivileged environments (CI containers, dev sandboxes
+    //    without CAP_SYS_ADMIN) must either set this env var or
+    //    declare `"sandbox": "best_effort"` in `ferrum.config.json`.
+    //
     //    Set `FERRUMITE_SKIP_SANDBOX=1` to bypass entirely during dev.
-    let sandbox_policy = std::env::var("FERRUMITE_SANDBOX_POLICY").unwrap_or_else(|_| "best_effort".to_string());
+    let sandbox_policy =
+        std::env::var("FERRUMITE_SANDBOX_POLICY").unwrap_or_else(|_| "strict".to_string());
 
     if std::env::var_os("FERRUMITE_SKIP_SANDBOX").is_some() || sandbox_policy == "off" {
         eprintln!(

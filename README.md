@@ -70,7 +70,7 @@ Three problems the existing frameworks do not solve together:
 | **Hello window + invoke** | Working path: Main → `ferrum-helper --type=app` → winit + Servo + injected `window.ferrum` |
 | **Process model** | **4 roles in use**: Main, App, PluginBroker, PluginWorker. GPU/renderer split is **reserved in protocol**, not a separate process today |
 | **OS APIs** | Dialogs (`rfd`), clipboard (`arboard`), notifications (`notify-rust`), shell open — **implemented** in `ferrum-os` |
-| **Security** | Capability enforcer + navigation allowlist + CSP + asset bearer token. Kernel sandbox is **best-effort** (logs and continues if apply fails; `FERRUMITE_SKIP_SANDBOX=1` for dev) |
+| **Security** | Capability enforcer + navigation allowlist + CSP `default-src 'self'` + asset bearer token. Kernel sandbox is **`strict` by default** (P-02: aborts boot on apply failure); set `"sandbox": "best_effort"` in `ferrum.config.json` for unprivileged dev/CI, or `FERRUMITE_SKIP_SANDBOX=1` to bypass entirely |
 | **JS package** | `packages/api` is a thin TypeScript façade over the injected shim (~130 LOC). Real surface lives in `INJECTED_SHIM` inside `ferrum-core` |
 | **CLI / bundle** | `ferrumite new|build|dev|bundle` exists; installers are **scaffolding** (tar.gz + optional appimagetool / makensis / codesign) |
 | **vs shipping Electron** | Not a drop-in replacement for Chromium-class apps (Servo web-compat is the gate) |
