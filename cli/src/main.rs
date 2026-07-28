@@ -824,18 +824,53 @@ fn bundle_project(
 
             let mut appimage_cmd = Command::new("appimagetool");
             appimage_cmd.arg(&stage_dir).arg(&appimage_out);
-            if let Ok(mut child) = appimage_cmd.spawn() {
-                if let Ok(status) = child.wait() {
-                    if status.success() {
+            match appimage_cmd.spawn() {
+                Ok(mut child) => match child.wait() {
+                    Ok(status) if status.success() => {
                         println!("✅ Created AppImage: {}", appimage_out.display());
-                    } else {
+                    }
+                    Ok(status) => {
+                        // P-09: respect --require-tools. Silent
+                        // failure produced a partial artifact in
+                        // older builds; CI now hard-fails so the
+                        // released bundle is always a real bundle.
+                        if effective_linux_opts.require_tools {
+                            eprintln!(
+                                "❌ appimagetool exited with non-zero status ({status}). \
+                                 Aborting because --require-tools is set."
+                            );
+                            exit(1);
+                        }
                         println!("⚠️ appimagetool exited with non-zero status.");
                     }
+                    Err(e) => {
+                        if effective_linux_opts.require_tools {
+                            eprintln!(
+                                "❌ failed to wait on appimagetool: {e}. \
+                                 Aborting because --require-tools is set."
+                            );
+                            exit(1);
+                        }
+                        println!("⚠️ failed to wait on appimagetool: {e}");
+                    }
+                },
+                Err(e) => {
+                    // P-09: hard-fail in CI / golden-path mode so a
+                    // tarball-only artifact never masquerades as a
+                    // full Linux bundle.
+                    if effective_linux_opts.require_tools {
+                        eprintln!(
+                            "❌ appimagetool not available ({e}). \
+                             Install it (https://github.com/AppImageCommunity/AppImageKit) \
+                             or unset --require-tools to skip AppImage generation. \
+                             Aborting because --require-tools is set."
+                        );
+                        exit(1);
+                    }
+                    println!(
+                        "ℹ️ appimagetool not found in PATH; skipping AppImage generation (tar.gz archive available)."
+                    );
                 }
-            } else {
-                println!(
-                    "ℹ️ appimagetool not found in PATH; skipping AppImage generation (tar.gz archive available)."
-                );
             }
         }
         "linux-snap" => {
