@@ -18,9 +18,9 @@ pub fn from_config(config: Option<&Value>, app_name: &str) -> Result<DeepLinkBun
     }
 
     let raw_schemes = match deep_links.get("schemes") {
-        Some(value) => value
-            .as_array()
-            .ok_or_else(|| "deep_links.schemes must be an array of URI scheme strings".to_string())?,
+        Some(value) => value.as_array().ok_or_else(|| {
+            "deep_links.schemes must be an array of URI scheme strings".to_string()
+        })?,
         None => return Ok(DeepLinkBundleConfig::default()),
     };
     let mut schemes = Vec::with_capacity(raw_schemes.len());

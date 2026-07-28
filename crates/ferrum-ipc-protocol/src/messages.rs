@@ -3,7 +3,9 @@
 use ipc_channel::ipc::IpcSender;
 use serde::{Deserialize, Serialize};
 
-fn default_true() -> bool { true }
+fn default_true() -> bool {
+    true
+}
 
 /// Window attributes shared across the IPC boundary so the helper process can
 /// create winit `Window`s with the exact size/title/decorations the user
@@ -237,7 +239,7 @@ pub enum MessageType {
     UpdateApplied = 57,
     /// Main → JS: the updater rolled back to the previous build.
     UpdateRolledBack = 58,
-    
+
     // ── System Tray Events (Main → App → JS) ──
     /// Main → App → JS: a tray icon was clicked or a tray menu item was selected.
     TrayEvent = 59,

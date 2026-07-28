@@ -14,6 +14,10 @@ pub struct ShmHandle {
 
 impl ShmHandle {
     pub fn new(id: impl Into<String>, byte_len: usize, owner_pid: u32) -> Self {
-        Self { id: id.into(), byte_len, owner_pid }
+        Self {
+            id: id.into(),
+            byte_len,
+            owner_pid,
+        }
     }
 }

@@ -84,7 +84,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         );
     } else if let Err(err) = ferrum_sandbox::apply_sandbox(profile) {
         if sandbox_policy == "strict" {
-            eprintln!("[helper] Sandbox could not be applied for {:?} ({:?}). Strict policy active, aborting boot.", profile, err);
+            eprintln!(
+                "[helper] Sandbox could not be applied for {:?} ({:?}). Strict policy active, aborting boot.",
+                profile, err
+            );
             std::process::exit(1);
         } else {
             eprintln!(

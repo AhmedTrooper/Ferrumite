@@ -61,17 +61,17 @@ pub mod rollback;
 pub mod staging;
 pub mod verify;
 
-pub use manifest::{ApplyStrategy, UpdaterConfig, UpdateManifest, UpdatePhase};
+pub use manifest::{ApplyStrategy, UpdateManifest, UpdatePhase, UpdaterConfig};
 pub use rollback::{RollbackOpen, RollbackRegistry, RollbackState};
 pub use runtime::{CallbackSink, UpdateProgressEvent, UpdaterRuntime};
 pub use staging::{
-    apply_update, apply_update_with_rollback_handshake, cleanup_staging, download_bundle, rollback,
-    stage_dir, BundleFormat,
+    BundleFormat, apply_update, apply_update_with_rollback_handshake, cleanup_staging,
+    download_bundle, rollback, stage_dir,
 };
-pub use verify::{verify_manifest_signature, ManifestKeyring};
+pub use verify::{ManifestKeyring, verify_manifest_signature};
 
-use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 use ferrum_net::ProxyClient;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -110,10 +110,7 @@ pub async fn check_for_update(
     Ok(Some(manifest))
 }
 
-async fn fetch_manifest(
-    url: &str,
-    proxy: &ProxyClient,
-) -> Result<UpdateManifest, UpdaterError> {
+async fn fetch_manifest(url: &str, proxy: &ProxyClient) -> Result<UpdateManifest, UpdaterError> {
     let resp = proxy
         .get(url)
         .map_err(|e| UpdaterError::Network(e.to_string()))?
@@ -127,8 +124,8 @@ async fn fetch_manifest(
         .bytes()
         .await
         .map_err(|e| UpdaterError::Network(e.to_string()))?;
-    let manifest: UpdateManifest = serde_json::from_slice(&bytes)
-        .map_err(|e| UpdaterError::BadManifest(e.to_string()))?;
+    let manifest: UpdateManifest =
+        serde_json::from_slice(&bytes).map_err(|e| UpdaterError::BadManifest(e.to_string()))?;
     Ok(manifest)
 }
 

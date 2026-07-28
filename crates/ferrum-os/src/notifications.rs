@@ -110,7 +110,10 @@ impl ActionListeners {
         for a in actions {
             label_to_id.insert(a.label.clone(), a.id.clone());
         }
-        Self { label_to_id: label_to_id, cancelled }
+        Self {
+            label_to_id: label_to_id,
+            cancelled,
+        }
     }
 }
 
@@ -160,10 +163,14 @@ impl NotificationService {
     /// Registers the notification state before calling the OS to prevent race conditions with fast clicks.
     pub fn send(self: &Arc<Self>, spec: NotificationSpec) -> OsResult<NotificationHandle> {
         if spec.title.is_empty() {
-            return Err(OsError::InvalidArgument("notification title is empty".into()));
+            return Err(OsError::InvalidArgument(
+                "notification title is empty".into(),
+            ));
         }
         let id = Uuid::new_v4();
-        let timeout_ms = spec.timeout_ms.unwrap_or(self.config.default_notification_timeout_ms);
+        let timeout_ms = spec
+            .timeout_ms
+            .unwrap_or(self.config.default_notification_timeout_ms);
         let label_to_id: BTreeMap<String, String> = spec
             .actions
             .iter()
@@ -171,8 +178,10 @@ impl NotificationService {
             .collect();
         let actions = spec.actions.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.entries
-            .insert(id, ActionListeners::new(&spec.actions, Arc::clone(&cancelled)));
+        self.entries.insert(
+            id,
+            ActionListeners::new(&spec.actions, Arc::clone(&cancelled)),
+        );
 
         let mut n = Notification::new();
         n.summary(spec.summary.as_deref().unwrap_or(&spec.title))
@@ -217,8 +226,7 @@ fn spawn_action_worker(
     service: Arc<NotificationService>,
     id: Uuid,
     raw: RawHandle,
-    #[allow(dead_code)]
-    label_to_id: BTreeMap<String, String>,
+    #[allow(dead_code)] label_to_id: BTreeMap<String, String>,
     _timeout_ms: u32,
     cancelled: Arc<AtomicBool>,
     shutdown: Arc<AtomicBool>,
@@ -243,10 +251,8 @@ fn spawn_action_worker(
                 match resp {
                     NotificationResponse::Action(key) => {
                         if let Some(action_id) = label_to_id.get(key).cloned() {
-                            let _ = tx_for_closure.send(NotificationEvent::ActionInvoked {
-                                id,
-                                action_id,
-                            });
+                            let _ = tx_for_closure
+                                .send(NotificationEvent::ActionInvoked { id, action_id });
                         }
                     }
                     NotificationResponse::Default => {
@@ -301,8 +307,14 @@ mod tests {
     fn label_to_id_lookup() {
         let cancelled = Arc::new(AtomicBool::new(false));
         let actions = vec![
-            NotificationAction { id: "view".into(), label: "View".into() },
-            NotificationAction { id: "dismiss".into(), label: "Dismiss".into() },
+            NotificationAction {
+                id: "view".into(),
+                label: "View".into(),
+            },
+            NotificationAction {
+                id: "dismiss".into(),
+                label: "Dismiss".into(),
+            },
         ];
         let listeners = ActionListeners::new(&actions, cancelled);
         assert_eq!(listeners.label_to_id.get("View").unwrap(), "view");

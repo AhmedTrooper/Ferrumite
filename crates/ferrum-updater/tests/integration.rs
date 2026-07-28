@@ -1,6 +1,6 @@
 use ferrum_updater::{
-    download_bundle, rollback, verify_manifest_signature, ManifestKeyring, RollbackRegistry,
-    UpdateManifest,
+    ManifestKeyring, RollbackRegistry, UpdateManifest, download_bundle, rollback,
+    verify_manifest_signature,
 };
 use httpmock::prelude::*;
 
@@ -66,10 +66,8 @@ async fn test_full_update_and_rollback_loop() {
 
     let pre_image = ferrum_updater::verify::canonical_serialization(&manifest);
     let sig = signing_key.sign(&pre_image);
-    manifest.signature_b64 = base64::Engine::encode(
-        &base64::engine::general_purpose::STANDARD,
-        sig.to_bytes(),
-    );
+    manifest.signature_b64 =
+        base64::Engine::encode(&base64::engine::general_purpose::STANDARD, sig.to_bytes());
 
     // Verify signature to make sure our test synthesizes it correctly
     verify_manifest_signature(&manifest, &keyring).unwrap();
@@ -79,13 +77,17 @@ async fn test_full_update_and_rollback_loop() {
     let sink = NullSink;
 
     // 1. Download
-    let (digest, size) = download_bundle(&manifest, &app_dir, &proxy, &sink).await.unwrap();
+    let (digest, size) = download_bundle(&manifest, &app_dir, &proxy, &sink)
+        .await
+        .unwrap();
     assert_eq!(digest, manifest.sha256);
     assert_eq!(size, manifest.size_bytes);
 
     // 2. Stage/Apply (simulating `apply_update_with_rollback_handshake`)
     // Because format is Raw (default since platforms is empty), the bundle replaces current directly.
-    ferrum_updater::staging::apply_update_with_rollback_handshake(&manifest, &app_dir, &sink).await.unwrap();
+    ferrum_updater::staging::apply_update_with_rollback_handshake(&manifest, &app_dir, &sink)
+        .await
+        .unwrap();
 
     assert!(app_dir.join(".previous-build").exists());
     assert!(app_dir.join("current/bundle").exists());
@@ -97,7 +99,9 @@ async fn test_full_update_and_rollback_loop() {
 
     // If watchdog expires without mark_good(), it automatically rolls back
     // by calling perform_rollback directly. We'll simulate this.
-    ferrum_updater::rollback::perform_rollback(&app_dir).await.unwrap();
+    ferrum_updater::rollback::perform_rollback(&app_dir)
+        .await
+        .unwrap();
 
     // Verify rollback restored v1
     assert!(app_dir.join("current/main.exe").exists());

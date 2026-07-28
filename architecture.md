@@ -223,7 +223,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `BLOCKER` (engineering system) |
+| **Status** | `PARTIAL` (P-12 in progress: fmt gate added as hard CI gate; workspace-wide `cargo fmt -- --check` now passes after the D1 baseline reformat. Clippy runs as a soft baseline report — promote to `-D warnings` once the pre-existing lint debt in `ferrum-shm`, `ferrum-os`, `ferrum-net`, `ferrum-process-registry`, `ferrum-sandbox`, `ferrum-config`, `ferrum-single-instance`, and the api build script is fixed. xvfb boot smoke deferred to D8.) |
 | **Why** | `AGENTS.md` requires fmt, check, clippy `-D warnings`, full tests. `.github/workflows/ci.yml` runs bridge contract, JS drift, build, test — **not** fmt/clippy as hard gates, and no real Servo window boot smoke under xvfb beyond unit tests. Competitors’ production frameworks gate style and lints. |
 | **How to solve** | Add jobs: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, optional `xvfb-run` timeout boot of minimal example. Keep bridge-contract + drift. |
 | **Primary files** | `.github/workflows/ci.yml`, `AGENTS.md` (already correct), `Makefile` |

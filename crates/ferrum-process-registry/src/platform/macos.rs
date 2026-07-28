@@ -12,8 +12,7 @@ pub fn send_signal(pid: u32, sig: Signal) -> Result<(), String> {
         Signal::Interrupt => NixSignal::SIGINT,
         Signal::Hangup => NixSignal::SIGHUP,
     };
-    signal::kill(Pid::from_raw(pid as i32), nix_sig)
-        .map_err(|e| e.to_string())
+    signal::kill(Pid::from_raw(pid as i32), nix_sig).map_err(|e| e.to_string())
 }
 
 pub fn is_alive(pid: u32) -> bool {
@@ -173,7 +172,9 @@ fn ps_children(pid: u32) -> Vec<u32> {
         let mut it = line.trim().split_whitespace();
         let Some(cp) = it.next() else { continue };
         let Some(pp) = it.next() else { continue };
-        let (Ok(cp), Ok(pp)) = (cp.parse::<u32>(), pp.parse::<u32>()) else { continue };
+        let (Ok(cp), Ok(pp)) = (cp.parse::<u32>(), pp.parse::<u32>()) else {
+            continue;
+        };
         if pp == pid {
             children.push(cp);
         }

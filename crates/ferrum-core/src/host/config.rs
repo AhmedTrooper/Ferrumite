@@ -22,9 +22,15 @@ impl Default for HelperRestartConfig {
     }
 }
 
-fn default_true() -> bool { true }
-fn default_max_attempts() -> u32 { 5 }
-fn default_backoff_ms() -> u64 { 1000 }
+fn default_true() -> bool {
+    true
+}
+fn default_max_attempts() -> u32 {
+    5
+}
+fn default_backoff_ms() -> u64 {
+    1000
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppConfig {
@@ -36,8 +42,12 @@ pub struct AppConfig {
     pub helper_restart: HelperRestartConfig,
 }
 
-fn default_app_name() -> String { "Ferrumite App".to_string() }
-fn default_app_version() -> String { "0.1.0".to_string() }
+fn default_app_name() -> String {
+    "Ferrumite App".to_string()
+}
+fn default_app_version() -> String {
+    "0.1.0".to_string()
+}
 
 fn default_serve_dir() -> String {
     "ui/".to_string()
@@ -522,8 +532,8 @@ mod tests {
                 path.display()
             )
         });
-        let cfg: FerrumConfig = serde_json::from_slice(&bytes)
-            .expect("ferrum.config.template.json must parse cleanly");
+        let cfg: FerrumConfig =
+            serde_json::from_slice(&bytes).expect("ferrum.config.template.json must parse cleanly");
         assert_eq!(
             cfg.security.sandbox,
             SandboxPolicy::Strict,
@@ -533,9 +543,7 @@ mod tests {
         // inline handlers, no external fonts. The exact string is the
         // contract — bump this in lockstep with the template file.
         assert!(
-            cfg.security
-                .csp
-                .starts_with("default-src 'self'")
+            cfg.security.csp.starts_with("default-src 'self'")
                 && !cfg.security.csp.contains("http://")
                 && !cfg.security.csp.contains("https://"),
             "template CSP must be self-only with no remote origins, got: {:?}",
@@ -570,10 +578,9 @@ mod tests {
         let cfg: FerrumConfig = serde_json::from_str(json).expect("must parse");
         assert!(cfg.plugins.instances.is_empty());
         // And the field defaults when missing entirely.
-        let cfg2: FerrumConfig = serde_json::from_str(
-            r#"{ "app": { "name": "x", "version": "0.1.0" } }"#,
-        )
-        .expect("must parse");
+        let cfg2: FerrumConfig =
+            serde_json::from_str(r#"{ "app": { "name": "x", "version": "0.1.0" } }"#)
+                .expect("must parse");
         assert!(cfg2.plugins.instances.is_empty());
     }
 

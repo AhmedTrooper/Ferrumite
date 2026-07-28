@@ -82,9 +82,7 @@ pub unsafe fn enforce_linux_namespaces(profile: SandboxProfile) -> Result<(), Sa
 /// gating the call site via `#[cfg(target_os = "linux")]`).
 #[cfg(target_os = "linux")]
 pub fn activate_seccomp_filter(profile: SandboxProfile) -> Result<(), SandboxError> {
-    use seccompiler::{
-        apply_filter, BpfProgram, SeccompAction, SeccompFilter, TargetArch,
-    };
+    use seccompiler::{BpfProgram, SeccompAction, SeccompFilter, TargetArch, apply_filter};
     use std::collections::BTreeMap;
 
     let allowlist: &[i64] = match profile {
@@ -281,7 +279,8 @@ pub fn activate_seccomp_filter(profile: SandboxProfile) -> Result<(), SandboxErr
             eprintln!(
                 "[Sandbox] target arch '{}' not in seccompiler's \
                  supported set; skipping BPF filter for profile {:?}",
-                std::env::consts::ARCH, profile
+                std::env::consts::ARCH,
+                profile
             );
             return Ok(());
         }

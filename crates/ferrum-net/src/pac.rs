@@ -3,9 +3,8 @@
 use std::sync::Arc;
 
 use boa_engine::{
-    js_string,
+    Context, JsNativeError, JsResult, JsString, JsValue, Source, js_string,
     native_function::NativeFunction,
-    Context, JsNativeError, JsResult, JsString, JsValue, Source,
 };
 use parking_lot::Mutex;
 use url::Url;

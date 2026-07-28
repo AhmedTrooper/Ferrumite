@@ -21,7 +21,8 @@ impl ShellService {
         if trimmed.is_empty() {
             return Err(OsError::InvalidArgument("URL cannot be empty".into()));
         }
-        open::that(trimmed).map_err(|e| OsError::Backend(format!("failed to open URL '{trimmed}': {e}")))?;
+        open::that(trimmed)
+            .map_err(|e| OsError::Backend(format!("failed to open URL '{trimmed}': {e}")))?;
         Ok(())
     }
 
@@ -33,7 +34,9 @@ impl ShellService {
                 path.display()
             )));
         }
-        open::that(path).map_err(|e| OsError::Backend(format!("failed to open path '{}': {e}", path.display())))?;
+        open::that(path).map_err(|e| {
+            OsError::Backend(format!("failed to open path '{}': {e}", path.display()))
+        })?;
         Ok(())
     }
 
@@ -86,7 +89,10 @@ impl ShellService {
                 path
             };
             open::that(target_dir).map_err(|e| {
-                OsError::Backend(format!("failed to open folder '{}': {e}", target_dir.display()))
+                OsError::Backend(format!(
+                    "failed to open folder '{}': {e}",
+                    target_dir.display()
+                ))
             })?;
             Ok(())
         }

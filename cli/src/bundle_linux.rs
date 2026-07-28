@@ -131,9 +131,9 @@ pub fn parse_linux_bundle_opts(args: &[String]) -> Result<LinuxBundleOptions, St
                 i += 1;
             }
             "--flatpak-runtime" => {
-                let v = args.get(i + 1).ok_or_else(|| {
-                    "missing value for --flatpak-runtime".to_string()
-                })?;
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --flatpak-runtime".to_string())?;
                 if v.is_empty() {
                     return Err("--flatpak-runtime requires a non-empty value".into());
                 }
@@ -232,10 +232,7 @@ pub fn merge_from_config(opts: &mut LinuxBundleOptions, config: &serde_json::Val
 /// Run the post-bundle pipeline. Currently a no-op for Snap /
 /// Flatpak (the store signs on upload); kept for API parity so
 /// future store-auth flows can drop in.
-pub fn run_post_bundle(
-    _artifacts: &[PathBuf],
-    _opts: &LinuxBundleOptions,
-) -> Result<(), String> {
+pub fn run_post_bundle(_artifacts: &[PathBuf], _opts: &LinuxBundleOptions) -> Result<(), String> {
     Ok(())
 }
 
@@ -256,17 +253,13 @@ pub fn build_snap_layout(
 ) -> Result<PathBuf, String> {
     let snap_dir = stage_dir.join("snap").join(app_name);
     if snap_dir.exists() {
-        fs::remove_dir_all(&snap_dir)
-            .map_err(|e| format!("clean {}: {e}", snap_dir.display()))?;
+        fs::remove_dir_all(&snap_dir).map_err(|e| format!("clean {}: {e}", snap_dir.display()))?;
     }
-    fs::create_dir_all(snap_dir.join("bin"))
-        .map_err(|e| format!("create bin: {e}"))?;
+    fs::create_dir_all(snap_dir.join("bin")).map_err(|e| format!("create bin: {e}"))?;
     fs::create_dir_all(snap_dir.join("command-chain"))
         .map_err(|e| format!("create command-chain: {e}"))?;
-    fs::create_dir_all(snap_dir.join("gui"))
-        .map_err(|e| format!("create gui: {e}"))?;
-    fs::create_dir_all(snap_dir.join("meta"))
-        .map_err(|e| format!("create meta: {e}"))?;
+    fs::create_dir_all(snap_dir.join("gui")).map_err(|e| format!("create gui: {e}"))?;
+    fs::create_dir_all(snap_dir.join("meta")).map_err(|e| format!("create meta: {e}"))?;
 
     // Copy the previously-staged tree into the snap tree so the
     // snap project ships `bin/`, `ui/`, `ferrum.config.json` etc.
@@ -279,8 +272,11 @@ pub fn build_snap_layout(
     set_unix_mode(&snap_dir.join("command-chain").join("wrapper.sh"), 0o755)?;
 
     let desktop = render_desktop_entry(app_name, app_name, app_name, schemes);
-    fs::write(snap_dir.join("gui").join(format!("{}.desktop", app_name)), desktop)
-        .map_err(|e| format!("write desktop: {e}"))?;
+    fs::write(
+        snap_dir.join("gui").join(format!("{}.desktop", app_name)),
+        desktop,
+    )
+    .map_err(|e| format!("write desktop: {e}"))?;
 
     let yaml = render_snap_yaml(app_name, app_version, opts, plugs);
     fs::write(snap_dir.join("meta").join("snap.yaml"), yaml)
@@ -310,8 +306,7 @@ pub fn render_snap_yaml(
         // Sensible default: network for the asset-server update
         // checks, home for ~/.config persistence, audio-playback
         // for media-style apps.
-        "  - network\n  - home\n  - audio-playback\n  - desktop\n  - x11\n"
-            .to_string()
+        "  - network\n  - home\n  - audio-playback\n  - desktop\n  - x11\n".to_string()
     } else {
         let mut s = String::new();
         for p in plugs {
@@ -406,10 +401,7 @@ MimeType={mime_types}
 /// Run `snapcraft pack <project-dir>`.
 pub fn run_snapcraft(project_dir: &Path, output: &Path, dry_run: bool) -> Result<(), String> {
     let mut cmd = Command::new("snapcraft");
-    cmd.arg("pack")
-        .arg("--output")
-        .arg(output)
-        .arg(project_dir);
+    cmd.arg("pack").arg("--output").arg(output).arg(project_dir);
     if dry_run {
         println!("   [dry-run] snapcraft {}", format_command(&cmd));
         return Ok(());
@@ -468,17 +460,10 @@ pub fn build_flatpak_layout(
         .clone()
         .unwrap_or_else(|| "org.freedesktop.Sdk//23.08".to_string());
 
-    let manifest_json = render_flatpak_manifest(
-        &app_id,
-        app_name,
-        app_version,
-        &runtime,
-        &sdk,
-        finish_args,
-    );
+    let manifest_json =
+        render_flatpak_manifest(&app_id, app_name, app_version, &runtime, &sdk, finish_args);
     let manifest_path = flatpak_dir.join(format!("{}.json", app_id));
-    fs::write(&manifest_path, manifest_json)
-        .map_err(|e| format!("write manifest: {e}"))?;
+    fs::write(&manifest_path, manifest_json).map_err(|e| format!("write manifest: {e}"))?;
     fs::write(
         flatpak_dir.join(format!("{app_id}.desktop")),
         render_desktop_entry(app_name, app_name, app_name, schemes),
@@ -516,7 +501,15 @@ pub fn render_flatpak_manifest(
     } else {
         finish_args.to_vec()
     };
-    let args_json: Vec<String> = args.iter().map(|a| format!("    {}\n", serde_json::to_string(a).unwrap_or_else(|_| "\"\"".to_string()))).collect();
+    let args_json: Vec<String> = args
+        .iter()
+        .map(|a| {
+            format!(
+                "    {}\n",
+                serde_json::to_string(a).unwrap_or_else(|_| "\"\"".to_string())
+            )
+        })
+        .collect();
 
     // Build a hand-rolled JSON document. We avoid pulling in
     // serde_json::Value construction so the output is deterministic
@@ -648,11 +641,7 @@ pub fn run_flatpak_build_bundle(
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn copy_dir_skipping(
-    src: &Path,
-    dst: &Path,
-    skip_components: &[&str],
-) -> Result<(), String> {
+fn copy_dir_skipping(src: &Path, dst: &Path, skip_components: &[&str]) -> Result<(), String> {
     fn recurse(src: &Path, dst: &Path, skip: &[&str]) -> Result<(), String> {
         fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
         for entry in fs::read_dir(src)
@@ -705,7 +694,8 @@ fn escape_yaml(s: &str) -> String {
     let needs_quoting = s.is_empty()
         || s.starts_with(' ')
         || s.ends_with(' ')
-        || !s.chars()
+        || !s
+            .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | '/'));
     if !needs_quoting {
         return s.to_string();
@@ -863,16 +853,10 @@ mod tests {
 
     #[test]
     fn desktop_entry_registers_uri_schemes() {
-        let desktop = render_desktop_entry(
-            "My App",
-            "my-app",
-            "my-app",
-            &[s("myapp"), s("myapp-beta")],
-        );
+        let desktop =
+            render_desktop_entry("My App", "my-app", "my-app", &[s("myapp"), s("myapp-beta")]);
         assert!(desktop.contains("Exec=my-app %u"));
-        assert!(desktop.contains(
-            "MimeType=x-scheme-handler/myapp;x-scheme-handler/myapp-beta;"
-        ));
+        assert!(desktop.contains("MimeType=x-scheme-handler/myapp;x-scheme-handler/myapp-beta;"));
     }
 
     #[test]
@@ -883,7 +867,10 @@ mod tests {
         assert!(y.contains("- removable-media"));
         // When custom plugs are supplied the default plug list is
         // not duplicated.
-        assert!(!y.contains("- home"), "default plugs leaked into override\n{y}");
+        assert!(
+            !y.contains("- home"),
+            "default plugs leaked into override\n{y}"
+        );
     }
 
     #[test]

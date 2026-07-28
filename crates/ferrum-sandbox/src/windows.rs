@@ -111,17 +111,16 @@ pub fn windows_sandbox_config_for(profile: SandboxProfile) -> WindowsSandboxConf
 unsafe fn enforce_windows_sandbox_inner(profile: SandboxProfile) -> Result<(), SandboxError> {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{
-        SetTokenInformation, TokenIntegrityLevel, TOKEN_MANDATORY_LABEL,
+        SetTokenInformation, TOKEN_MANDATORY_LABEL, TokenIntegrityLevel,
     };
     use windows_sys::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, SetInformationJobObject,
-        JobObjectBasicUIRestrictions, JobObjectExtendedLimitInformation,
-        JOBOBJECT_BASIC_UI_RESTRICTIONS, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
-        JOB_OBJECT_LIMIT_PROCESS_MEMORY, JOB_OBJECT_UILIMIT_DESKTOP,
-        JOB_OBJECT_UILIMIT_DISPLAYSETTINGS, JOB_OBJECT_UILIMIT_EXITWINDOWS,
-        JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES,
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+        JOB_OBJECT_UILIMIT_DESKTOP, JOB_OBJECT_UILIMIT_DISPLAYSETTINGS,
+        JOB_OBJECT_UILIMIT_EXITWINDOWS, JOB_OBJECT_UILIMIT_GLOBALATOMS, JOB_OBJECT_UILIMIT_HANDLES,
         JOB_OBJECT_UILIMIT_READCLIPBOARD, JOB_OBJECT_UILIMIT_SYSTEMPARAMETERS,
-        JOB_OBJECT_UILIMIT_WRITECLIPBOARD,
+        JOB_OBJECT_UILIMIT_WRITECLIPBOARD, JOBOBJECT_BASIC_UI_RESTRICTIONS,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectBasicUIRestrictions,
+        JobObjectExtendedLimitInformation, SetInformationJobObject,
     };
     use windows_sys::Win32::System::Threading::GetCurrentProcess;
 
@@ -213,7 +212,9 @@ unsafe fn enforce_windows_sandbox_inner(profile: SandboxProfile) -> Result<(), S
                     | JOB_OBJECT_UILIMIT_EXITWINDOWS
                     | JOB_OBJECT_UILIMIT_GLOBALATOMS;
             }
-            let info = JOBOBJECT_BASIC_UI_RESTRICTIONS { UIRestrictions: flags };
+            let info = JOBOBJECT_BASIC_UI_RESTRICTIONS {
+                UIRestrictions: flags,
+            };
             // SAFETY: passing a valid info struct.
             let ok = SetInformationJobObject(
                 job,
@@ -273,11 +274,7 @@ unsafe fn open_current_process_token() -> Option<windows_sys::Win32::Foundation:
     // TOKEN_ADJUST_DEFAULT = 0x0080
     let mut token: HANDLE = std::ptr::null_mut();
     let ok = OpenProcessToken(GetCurrentProcess(), 0x0080, &mut token);
-    if ok == 0 {
-        None
-    } else {
-        Some(token)
-    }
+    if ok == 0 { None } else { Some(token) }
 }
 
 #[cfg(test)]

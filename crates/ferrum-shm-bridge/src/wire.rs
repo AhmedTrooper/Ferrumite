@@ -20,6 +20,11 @@ pub struct ShmSegmentMeta {
 
 impl ShmSegmentMeta {
     pub fn new(id: impl Into<String>, byte_len: usize, owner_pid: u32, version: u64) -> Self {
-        Self { id: id.into(), byte_len, owner_pid, version }
+        Self {
+            id: id.into(),
+            byte_len,
+            owner_pid,
+            version,
+        }
     }
 }

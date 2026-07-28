@@ -168,9 +168,9 @@ pub fn parse_macos_bundle_opts(args: &[String]) -> Result<MacosBundleOptions, St
                 i += 1;
             }
             "--keychain-profile" => {
-                let v = args.get(i + 1).ok_or_else(|| {
-                    "missing value for --keychain-profile".to_string()
-                })?;
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --keychain-profile".to_string())?;
                 if v.is_empty() {
                     return Err("--keychain-profile requires a non-empty name".into());
                 }
@@ -310,7 +310,11 @@ pub fn apply_sandbox_artefacts(
         // independent of the entitlements file.
         if opts.sandbox == SandboxMode::AppStore {
             let copyright = format!("Copyright © 2026 {}. All rights reserved.", app_name);
-            augment_info_plist_for_app_store(app_bundle, "public.app-category.developer-tools", &copyright)?;
+            augment_info_plist_for_app_store(
+                app_bundle,
+                "public.app-category.developer-tools",
+                &copyright,
+            )?;
             println!(
                 "  ✅ Augmented Info.plist with App Store keys (using caller's --entitlements plist)"
             );
@@ -433,8 +437,7 @@ pub fn run_post_bundle(
 /// so the file ships with the app and can be inspected post-bundle.
 fn default_entitlements_path(app_bundle: &Path) -> Result<PathBuf, String> {
     let resources = app_bundle.join("Contents").join("Resources");
-    fs::create_dir_all(&resources)
-        .map_err(|e| format!("create {}: {e}", resources.display()))?;
+    fs::create_dir_all(&resources).map_err(|e| format!("create {}: {e}", resources.display()))?;
     Ok(resources.join("Ferrumite.entitlements"))
 }
 
@@ -467,8 +470,7 @@ fn write_default_entitlements(path: &Path) -> Result<(), String> {
 </dict>
 </plist>
 "#;
-    let mut f = fs::File::create(path)
-        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    let mut f = fs::File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
     f.write_all(BODY.as_bytes())
         .map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(())
@@ -630,8 +632,7 @@ pub fn write_app_store_entitlements(
     caps: &AppStoreCapabilities,
 ) -> Result<(), String> {
     let body = render_app_store_entitlements(caps);
-    let mut f = fs::File::create(path)
-        .map_err(|e| format!("create {}: {e}", path.display()))?;
+    let mut f = fs::File::create(path).map_err(|e| format!("create {}: {e}", path.display()))?;
     f.write_all(body.as_bytes())
         .map_err(|e| format!("write {}: {e}", path.display()))?;
     Ok(())
@@ -681,16 +682,18 @@ pub fn augment_info_plist_for_app_store(
     // by users and is small (we don't try to be a general XML
     // parser).
     let needle = "</dict>";
-    let idx = body
-        .rfind(needle)
-        .ok_or_else(|| format!("Info.plist at {} has no </dict> closing tag", info_plist.display()))?;
+    let idx = body.rfind(needle).ok_or_else(|| {
+        format!(
+            "Info.plist at {} has no </dict> closing tag",
+            info_plist.display()
+        )
+    })?;
     let mut new_body = String::with_capacity(body.len() + 256);
     new_body.push_str(&body[..idx]);
     new_body.push_str(&insertion);
     new_body.push_str(&body[idx..]);
 
-    fs::write(&info_plist, new_body)
-        .map_err(|e| format!("write {}: {e}", info_plist.display()))?;
+    fs::write(&info_plist, new_body).map_err(|e| format!("write {}: {e}", info_plist.display()))?;
     Ok(info_plist)
 }
 
@@ -722,8 +725,8 @@ fn sign_frameworks(
     if !frameworks.is_dir() {
         return Ok(());
     }
-    let entries = fs::read_dir(&frameworks)
-        .map_err(|e| format!("read_dir {}: {e}", frameworks.display()))?;
+    let entries =
+        fs::read_dir(&frameworks).map_err(|e| format!("read_dir {}: {e}", frameworks.display()))?;
     // Sort for deterministic ordering in dry-run logs.
     let mut paths: Vec<PathBuf> = entries
         .flatten()
@@ -866,9 +869,7 @@ fn run_notarytool_submit(dmg: &Path, opts: &MacosBundleOptions) -> Result<(), St
         .stdout(Stdio::piped())
         .output()
         .map_err(|e| {
-            format!(
-                "failed to spawn xcrun notarytool: {e} (is Xcode CLI Tools installed?)"
-            )
+            format!("failed to spawn xcrun notarytool: {e} (is Xcode CLI Tools installed?)")
         })?;
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
@@ -952,10 +953,9 @@ mod tests {
 
     #[test]
     fn parse_sign_with_equals_form() {
-        let opts = parse_macos_bundle_opts(
-            &args(["--sign=Developer ID Application: Foo (TEAMID)"]),
-        )
-        .unwrap();
+        let opts =
+            parse_macos_bundle_opts(&args(["--sign=Developer ID Application: Foo (TEAMID)"]))
+                .unwrap();
         assert_eq!(
             opts.sign_identity.as_deref(),
             Some("Developer ID Application: Foo (TEAMID)")
@@ -1002,8 +1002,7 @@ mod tests {
 
     #[test]
     fn parse_entitlements_equals_form() {
-        let opts =
-            parse_macos_bundle_opts(&args(["--entitlements=/tmp/x.entitlements"])).unwrap();
+        let opts = parse_macos_bundle_opts(&args(["--entitlements=/tmp/x.entitlements"])).unwrap();
         assert_eq!(
             opts.entitlements.as_deref().map(|p| p.to_str().unwrap()),
             Some("/tmp/x.entitlements")
@@ -1120,7 +1119,10 @@ mod tests {
             SandboxMode::AppStore
         );
         assert_eq!(parse_sandbox_mode("store").unwrap(), SandboxMode::AppStore);
-        assert_eq!(parse_sandbox_mode("sandbox").unwrap(), SandboxMode::AppStore);
+        assert_eq!(
+            parse_sandbox_mode("sandbox").unwrap(),
+            SandboxMode::AppStore
+        );
     }
 
     #[test]
@@ -1134,8 +1136,7 @@ mod tests {
         let opts = parse_macos_bundle_opts(&args(["--sandbox", "app-store"])).unwrap();
         assert_eq!(opts.sandbox, SandboxMode::AppStore);
 
-        let opts =
-            parse_macos_bundle_opts(&args(["--sandbox=off"])).unwrap();
+        let opts = parse_macos_bundle_opts(&args(["--sandbox=off"])).unwrap();
         assert_eq!(opts.sandbox, SandboxMode::Off);
 
         // Missing value rejected.
@@ -1329,9 +1330,12 @@ mod tests {
         std::fs::write(contents.join("Info.plist"), plist).unwrap();
 
         let copyright = "Copyright © 2026 Acme. All rights reserved.";
-        let result =
-            augment_info_plist_for_app_store(&app, "public.app-category.developer-tools", copyright)
-                .unwrap();
+        let result = augment_info_plist_for_app_store(
+            &app,
+            "public.app-category.developer-tools",
+            copyright,
+        )
+        .unwrap();
         let body = std::fs::read_to_string(&result).unwrap();
         for must in [
             "LSApplicationCategoryType",
@@ -1372,8 +1376,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = dir.path().join("App.app");
         std::fs::create_dir_all(&app).unwrap();
-        let err =
-            augment_info_plist_for_app_store(&app, "x", "y").unwrap_err();
+        let err = augment_info_plist_for_app_store(&app, "x", "y").unwrap_err();
         assert!(err.contains("Info.plist not found"));
     }
 
@@ -1440,11 +1443,7 @@ mod tests {
         let app = dir.path().join("App.app");
         let _contents = app.join("Contents");
         let custom = dir.path().join("mine.entitlements");
-        std::fs::write(
-            &custom,
-            "<plist><dict><key>SENTINEL</key></dict></plist>",
-        )
-        .unwrap();
+        std::fs::write(&custom, "<plist><dict><key>SENTINEL</key></dict></plist>").unwrap();
 
         let opts = MacosBundleOptions {
             sandbox: SandboxMode::AppStore,
@@ -1472,7 +1471,10 @@ mod tests {
         let caps = AppStoreCapabilities::default();
         apply_sandbox_artefacts(&app, "myapp", "0.1.0", &opts, &caps).unwrap();
         if !cfg!(target_os = "macos") {
-            let ent = app.join("Contents").join("Resources").join("Ferrumite.entitlements");
+            let ent = app
+                .join("Contents")
+                .join("Resources")
+                .join("Ferrumite.entitlements");
             assert!(!ent.exists());
         }
     }

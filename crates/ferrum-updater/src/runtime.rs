@@ -7,8 +7,8 @@
 use crate::manifest::{ApplyStrategy, UpdateManifest};
 use parking_lot::Mutex;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Cheaply-cloned handle.
 #[derive(Clone)]

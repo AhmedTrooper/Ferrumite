@@ -3,8 +3,7 @@
 
 use windows::Win32::Foundation::CloseHandle;
 use windows::Win32::System::Threading::{
-    OpenProcess, TerminateProcess, PROCESS_QUERY_LIMITED_INFORMATION,
-    PROCESS_TERMINATE,
+    OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE, TerminateProcess,
 };
 
 use crate::Signal;
@@ -18,23 +17,25 @@ pub fn send_signal(pid: u32, sig: Signal) -> Result<(), String> {
         Signal::Term | Signal::Kill | Signal::Interrupt | Signal::Hangup => 1,
     };
     let res = unsafe { TerminateProcess(handle, code) };
-    unsafe { let _ = CloseHandle(handle); };
+    unsafe {
+        let _ = CloseHandle(handle);
+    };
     res.map_err(|e| e.to_string())
 }
 
 pub fn is_alive(pid: u32) -> bool {
-    let Ok(handle) = (unsafe {
-        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-    }) else {
+    let Ok(handle) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }) else {
         return false;
     };
-    unsafe { let _ = CloseHandle(handle); }
+    unsafe {
+        let _ = CloseHandle(handle);
+    }
     true
 }
 
 pub fn collect_descendants(root_pid: u32) -> Vec<u32> {
     use windows::Win32::System::Diagnostics::ToolHelp::{
-        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
     };
 
     let mut children = Vec::new();

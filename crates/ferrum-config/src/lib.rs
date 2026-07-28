@@ -2,10 +2,10 @@
 
 pub mod error;
 pub mod scope;
-pub mod store;
 pub mod secret;
+pub mod store;
 
 pub use error::{ConfigError, ConfigResult, SecretError, SecretResult};
 pub use scope::Scope;
-pub use store::{ConfigChangeOrigin, ConfigStore, ConfigValue, ConfigChange};
 pub use secret::SecretStore;
+pub use store::{ConfigChange, ConfigChangeOrigin, ConfigStore, ConfigValue};

@@ -14,12 +14,7 @@ pub trait ProcessListener: Send + Sync + 'static {
         let _ = (id, status);
     }
     /// Fires when a child exits on its own.
-    fn on_exited(
-        &self,
-        id: ProcessId,
-        exit_code: Option<i32>,
-        signal: Option<String>,
-    ) {
+    fn on_exited(&self, id: ProcessId, exit_code: Option<i32>, signal: Option<String>) {
         let _ = (id, exit_code, signal);
     }
     /// Fires when the registry cannot supervise the process any more

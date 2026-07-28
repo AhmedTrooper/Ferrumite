@@ -100,8 +100,8 @@ impl FsWatcherRegistry {
         let id_for_cb = id.clone();
         let path_for_cb = path.clone();
 
-        let mut watcher: RecommendedWatcher = notify::recommended_watcher(
-            move |res: notify::Result<Event>| {
+        let mut watcher: RecommendedWatcher =
+            notify::recommended_watcher(move |res: notify::Result<Event>| {
                 let event = match res {
                     Ok(ev) => ev,
                     Err(_) => return,
@@ -121,14 +121,17 @@ impl FsWatcherRegistry {
                     if let Ok(handle) = tokio::runtime::Handle::try_current() {
                         handle.spawn(async move {
                             let _ = router
-                                .emit_event("ferrum-fs-change".to_string(), serde_json::to_value(&payload).unwrap_or(serde_json::Value::Null))
+                                .emit_event(
+                                    "ferrum-fs-change".to_string(),
+                                    serde_json::to_value(&payload)
+                                        .unwrap_or(serde_json::Value::Null),
+                                )
                                 .await;
                         });
                     }
                 }
-            },
-        )
-        .map_err(|e| format!("create watcher: {e}"))?;
+            })
+            .map_err(|e| format!("create watcher: {e}"))?;
 
         let mode = if recursive {
             RecursiveMode::Recursive
@@ -163,8 +166,8 @@ impl FsWatcherRegistry {
 }
 
 fn classify_event_kind(kind: &notify::EventKind) -> FsChangeKind {
-    use notify::event::{ModifyKind, RenameMode};
     use notify::EventKind::*;
+    use notify::event::{ModifyKind, RenameMode};
     match kind {
         Create(_) => FsChangeKind::Created,
         Remove(_) => FsChangeKind::Removed,

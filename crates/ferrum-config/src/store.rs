@@ -93,13 +93,7 @@ impl ConfigStore {
             _ => BTreeMap::new(),
         };
         let mut scopes = self.scopes.write();
-        scopes.insert(
-            scope.clone(),
-            ScopeState {
-                values,
-                file,
-            },
-        );
+        scopes.insert(scope.clone(), ScopeState { values, file });
     }
 
     fn scope_file(&self, scope: &Scope) -> PathBuf {
@@ -182,8 +176,13 @@ impl ConfigStore {
     pub fn remove(self: &Arc<Self>, scope: Scope, path: &str) -> ConfigResult<()> {
         let removed = {
             let mut scopes = self.scopes.write();
-            let state = scopes.get_mut(&scope).ok_or_else(|| ConfigError::NotFound(path.into()))?;
-            state.values.remove(path).ok_or_else(|| ConfigError::NotFound(path.into()))?
+            let state = scopes
+                .get_mut(&scope)
+                .ok_or_else(|| ConfigError::NotFound(path.into()))?;
+            state
+                .values
+                .remove(path)
+                .ok_or_else(|| ConfigError::NotFound(path.into()))?
         };
         *self.dirty.lock() = true;
         self.flush_scope(&scope)?;
@@ -232,7 +231,9 @@ impl ConfigStore {
     fn flush_scope(&self, scope: &Scope) -> ConfigResult<()> {
         let (file, body) = {
             let scopes = self.scopes.read();
-            let state = scopes.get(scope).ok_or_else(|| ConfigError::NotFound(format!("{scope:?}")))?;
+            let state = scopes
+                .get(scope)
+                .ok_or_else(|| ConfigError::NotFound(format!("{scope:?}")))?;
             let body = serde_json::to_vec_pretty(&state.values)?;
             (state.file.clone(), body)
         };
@@ -260,22 +261,23 @@ impl ConfigStore {
     pub fn watch(self: &Arc<Self>) -> ConfigResult<()> {
         use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
         let store = Arc::clone(self);
-        let mut watcher: RecommendedWatcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
-            let event = match res {
-                Ok(ev) => ev,
-                Err(_) => return,
-            };
-            if !matches!(event.kind, notify::EventKind::Modify(_)) {
-                return;
-            }
-            for path in event.paths {
-                if let Some(scope) = store.scope_from_path(&path) {
-                    store.load_scope(&scope);
-                    store.dispatch_disk_change(&scope);
+        let mut watcher: RecommendedWatcher =
+            notify::recommended_watcher(move |res: notify::Result<Event>| {
+                let event = match res {
+                    Ok(ev) => ev,
+                    Err(_) => return,
+                };
+                if !matches!(event.kind, notify::EventKind::Modify(_)) {
+                    return;
                 }
-            }
-        })
-        .map_err(|e| ConfigError::Watcher(e.to_string()))?;
+                for path in event.paths {
+                    if let Some(scope) = store.scope_from_path(&path) {
+                        store.load_scope(&scope);
+                        store.dispatch_disk_change(&scope);
+                    }
+                }
+            })
+            .map_err(|e| ConfigError::Watcher(e.to_string()))?;
         watcher
             .watch(&self.root_dir, RecursiveMode::NonRecursive)
             .map_err(|e| ConfigError::Watcher(e.to_string()))?;
@@ -301,7 +303,12 @@ impl ConfigStore {
     fn dispatch_disk_change(&self, scope: &Scope) {
         // We don't know exactly which path changed, so we re-emit a
         // synthetic "*" event with the new full document body.
-        let values = self.scopes.read().get(scope).map(|s| s.values.clone()).unwrap_or_default();
+        let values = self
+            .scopes
+            .read()
+            .get(scope)
+            .map(|s| s.values.clone())
+            .unwrap_or_default();
         for cb in self.listeners.read().iter() {
             cb(ConfigChange {
                 scope: scope.clone(),
@@ -316,7 +323,13 @@ impl ConfigStore {
 fn sanitize(label: &str) -> String {
     label
         .chars()
-        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
         .collect()
 }
 
@@ -350,14 +363,27 @@ mod tests {
             .unwrap();
         store
             .set(
-                Scope::Window { label: "main".into() },
+                Scope::Window {
+                    label: "main".into(),
+                },
                 "ui.scale",
                 serde_json::json!(2.0),
             )
             .unwrap();
-        assert!(Scope::Window { label: "main".into() }.overrides(&Scope::App));
+        assert!(
+            Scope::Window {
+                label: "main".into()
+            }
+            .overrides(&Scope::App)
+        );
         let v = store.get_with_fallback(
-            &[Scope::Window { label: "main".into() }, Scope::App, Scope::Global],
+            &[
+                Scope::Window {
+                    label: "main".into(),
+                },
+                Scope::App,
+                Scope::Global,
+            ],
             "ui.scale",
         );
         assert_eq!(v, Some(serde_json::json!(2.0)));

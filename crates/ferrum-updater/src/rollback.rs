@@ -90,7 +90,10 @@ impl RollbackRegistry {
         };
 
         if let Err(e) = std::fs::create_dir_all(&dir) {
-            return (RollbackOpen::Error(format!("mkdir {}: {e}", dir.display())), reg);
+            return (
+                RollbackOpen::Error(format!("mkdir {}: {e}", dir.display())),
+                reg,
+            );
         }
 
         let prior = std::fs::read(&state_file)

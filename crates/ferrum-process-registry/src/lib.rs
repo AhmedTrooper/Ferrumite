@@ -118,10 +118,12 @@ impl ProcessRegistry {
             }
         }
 
-        let child = cmd.spawn().map_err(|e| RegistryError::Spawn(e.to_string()))?;
-        let pid = child.id().ok_or_else(|| {
-            RegistryError::Spawn("child has no pid (already reaped?)".into())
-        })?;
+        let child = cmd
+            .spawn()
+            .map_err(|e| RegistryError::Spawn(e.to_string()))?;
+        let pid = child
+            .id()
+            .ok_or_else(|| RegistryError::Spawn("child has no pid (already reaped?)".into()))?;
         let id = ProcessId::new();
 
         let entry = ProcessEntry::new(
@@ -214,10 +216,7 @@ impl ProcessRegistry {
     pub fn kill(&self, id: ProcessId, signal: Signal) -> Result<(), RegistryError> {
         let (pid, kill_on_parent_exit) = {
             let state = self.inner.state.lock();
-            let entry = state
-                .by_id
-                .get(&id)
-                .ok_or(RegistryError::NotFound(id))?;
+            let entry = state.by_id.get(&id).ok_or(RegistryError::NotFound(id))?;
             (entry.pid, entry.kill_on_parent_exit)
         };
         if kill_on_parent_exit {
@@ -229,13 +228,10 @@ impl ProcessRegistry {
     }
 
     /// walks the real OS process tree instead of trusting our internal map to catch grandchildren reliably
-    pub fn kill_tree(&self, id: ProcessId, grace_ms: u64) -> Result< usize, RegistryError> {
+    pub fn kill_tree(&self, id: ProcessId, grace_ms: u64) -> Result<usize, RegistryError> {
         let pid = {
             let state = self.inner.state.lock();
-            let entry = state
-                .by_id
-                .get(&id)
-                .ok_or(RegistryError::NotFound(id))?;
+            let entry = state.by_id.get(&id).ok_or(RegistryError::NotFound(id))?;
             entry.pid
         };
         // Gather the full descendant set first so we can signal from
@@ -306,9 +302,7 @@ impl ProcessRegistry {
     pub fn drain_stdout(&self, id: ProcessId) -> Vec<ProcessStdoutLine> {
         let mut state = self.inner.state.lock();
         if let Some(entry) = state.by_id.get_mut(&id) {
-            std::mem::take(&mut entry.stdout_ring)
-                .into_iter()
-            .collect()
+            std::mem::take(&mut entry.stdout_ring).into_iter().collect()
         } else {
             VecDeque::new().into_iter().collect()
         }
@@ -316,11 +310,7 @@ impl ProcessRegistry {
 
     /// Internal: supervisor task. Awaits child exit, captures output,
     /// transitions status, fires listeners. Owned by `spawn`.
-    async fn supervise(
-        &self,
-        id: ProcessId,
-        mut child: tokio::process::Child,
-    ) {
+    async fn supervise(&self, id: ProcessId, mut child: tokio::process::Child) {
         // Pump status to Running as soon as we land.
         let pid_now = {
             let state = self.inner.state.lock();
@@ -372,16 +362,10 @@ impl ProcessRegistry {
 
         // Wait for std pumps to drain (best-effort, short timeout).
         if let Some(t) = stdout_task {
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_millis(250),
-                t,
-            ).await;
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), t).await;
         }
         if let Some(t) = stderr_task {
-            let _ = tokio::time::timeout(
-                std::time::Duration::from_millis(250),
-                t,
-            ).await;
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), t).await;
         }
 
         match exit {

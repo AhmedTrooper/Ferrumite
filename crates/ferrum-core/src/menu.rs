@@ -1,9 +1,7 @@
 // Inside /crates/ferrum-core/src/menu.rs
 
+use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu, accelerator::Accelerator};
 use serde::{Deserialize, Serialize};
-use muda::{
-    accelerator::Accelerator, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu,
-};
 
 /// JSON-serialisable menu item tree node for building application menus.
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -71,43 +69,74 @@ fn build_menu_item(item: &MenuItemConfig) -> Result<Option<Box<dyn muda::IsMenuI
     }
 
     if let Some(checked) = item.checked {
-        let id = item.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let id = item
+            .id
+            .clone()
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
         let label = item.label.as_deref().unwrap_or("");
         let enabled = item.enabled.unwrap_or(true);
-        let accel = item.accelerator.as_deref().and_then(|a| a.parse::<Accelerator>().ok());
+        let accel = item
+            .accelerator
+            .as_deref()
+            .and_then(|a| a.parse::<Accelerator>().ok());
         let check_item = CheckMenuItem::with_id(id, label, enabled, checked, accel);
         return Ok(Some(Box::new(check_item)));
     }
 
-    let id = item.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let id = item
+        .id
+        .clone()
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let label = item.label.as_deref().unwrap_or("");
     let enabled = item.enabled.unwrap_or(true);
-    let accel = item.accelerator.as_deref().and_then(|a| a.parse::<Accelerator>().ok());
+    let accel = item
+        .accelerator
+        .as_deref()
+        .and_then(|a| a.parse::<Accelerator>().ok());
     let m_item = MenuItem::with_id(id, label, enabled, accel);
     Ok(Some(Box::new(m_item)))
 }
 
 /// Returns a default macOS Edit menu structure so Undo/Redo/Cut/Copy/Paste/SelectAll work in text fields.
 pub fn build_default_macos_edit_menu() -> Vec<MenuItemConfig> {
-    vec![
-        MenuItemConfig {
-            id: None,
-            label: Some("Edit".to_string()),
-            accelerator: None,
-            enabled: Some(true),
-            checked: None,
-            predefined: None,
-            children: Some(vec![
-                MenuItemConfig { predefined: Some("undo".to_string()), ..Default::default() },
-                MenuItemConfig { predefined: Some("redo".to_string()), ..Default::default() },
-                MenuItemConfig { predefined: Some("separator".to_string()), ..Default::default() },
-                MenuItemConfig { predefined: Some("cut".to_string()), ..Default::default() },
-                MenuItemConfig { predefined: Some("copy".to_string()), ..Default::default() },
-                MenuItemConfig { predefined: Some("paste".to_string()), ..Default::default() },
-                MenuItemConfig { predefined: Some("select_all".to_string()), ..Default::default() },
-            ]),
-        }
-    ]
+    vec![MenuItemConfig {
+        id: None,
+        label: Some("Edit".to_string()),
+        accelerator: None,
+        enabled: Some(true),
+        checked: None,
+        predefined: None,
+        children: Some(vec![
+            MenuItemConfig {
+                predefined: Some("undo".to_string()),
+                ..Default::default()
+            },
+            MenuItemConfig {
+                predefined: Some("redo".to_string()),
+                ..Default::default()
+            },
+            MenuItemConfig {
+                predefined: Some("separator".to_string()),
+                ..Default::default()
+            },
+            MenuItemConfig {
+                predefined: Some("cut".to_string()),
+                ..Default::default()
+            },
+            MenuItemConfig {
+                predefined: Some("copy".to_string()),
+                ..Default::default()
+            },
+            MenuItemConfig {
+                predefined: Some("paste".to_string()),
+                ..Default::default()
+            },
+            MenuItemConfig {
+                predefined: Some("select_all".to_string()),
+                ..Default::default()
+            },
+        ]),
+    }]
 }
 
 /// Attach a [`muda::Menu`] to a winit window or the macOS application menu bar.
@@ -120,7 +149,8 @@ pub fn attach_menu_to_window(menu: &Menu, window: &winit::window::Window) -> Res
     {
         use winit::raw_window_handle::HasWindowHandle;
         if let Ok(handle) = window.window_handle() {
-            if let winit::raw_window_handle::RawWindowHandle::Win32(win32_handle) = handle.as_raw() {
+            if let winit::raw_window_handle::RawWindowHandle::Win32(win32_handle) = handle.as_raw()
+            {
                 let hwnd = win32_handle.hwnd.get();
                 let _ = menu.init_for_hwnd(hwnd as _);
             }
