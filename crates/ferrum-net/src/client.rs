@@ -38,8 +38,15 @@ impl ProxyClient {
         pac_source: Option<String>,
         caller: Option<String>,
     ) -> ProxyResult<Self> {
+        // P-28: redirects are disabled by default. A permitted
+        // `https://safe.example.com/` could 302-redirect to
+        // `http://169.254.169.254/latest/meta-data/` and bypass the
+        // host-range gate; reqwest's default policy follows up to
+        // 10 hops automatically. Disable redirects at the client
+        // level so every caller inherits the safe default.
         let direct = ClientBuilder::new()
             .timeout(Duration::from_secs(30))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|e| ProxyError::Http(e.to_string()))?;
         let resolver: Arc<dyn ProxyResolver> = static_resolver.clone();
@@ -110,8 +117,12 @@ impl ProxyClient {
                     Ok(p) => p,
                     Err(_) => return self.inner.direct.clone(),
                 };
+                // P-28: see comment in `new()` — disable redirects
+                // here too so per-proxy clients inherit the safe
+                // default.
                 let client = ClientBuilder::new()
                     .timeout(Duration::from_secs(30))
+                    .redirect(reqwest::redirect::Policy::none())
                     .proxy(proxy)
                     .build()
                     .unwrap_or_else(|_| self.inner.direct.clone());
