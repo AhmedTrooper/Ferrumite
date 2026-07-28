@@ -2579,13 +2579,39 @@ impl WebViewDelegate for WindowDelegate {
     fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
         let url = load.request().url.clone();
 
-        // P-01: Dedicated protocol hook for IPC
-        if url.scheme() == "http" && url.host_str() == Some("ferrum.invoke") {
-            if let Some(query) = url.query() {
-                if let Some(payload_str) = query.strip_prefix("payload=") {
-                    if let Ok(decoded) = urlencoding::decode(payload_str) {
-                        self.handle_invoke_message(&decoded);
-                    }
+        // P-04: dedicated protocol hook for IPC. The bridge URL is
+        // `http://ferrum.invoke/?payload=…` and the payload is the
+        // URL-encoded JSON body the shim posted. The full parse +
+        // size-cap logic lives in `security_policy::extract_invoke_payload`
+        // so it can be unit-tested without Servo.
+        if url.scheme() == "http" && url.host_str() == Some(crate::security_policy::IPC_BRIDGE_HOST)
+        {
+            match crate::security_policy::extract_invoke_payload(url.as_str()) {
+                Ok(decoded) => self.handle_invoke_message(&decoded),
+                Err(crate::security_policy::InvokePayloadError::NotInvokeUrl) => {
+                    // Should be unreachable — the scheme/host guard
+                    // above would have hit the next branch — but we
+                    // handle it explicitly so a future refactor
+                    // doesn't accidentally alter the bridge shape.
+                    eprintln!(
+                        "[App] P-04: invoke URL matched host but extract_invoke_payload \
+                         refused it as not invoke: {url}"
+                    );
+                }
+                Err(crate::security_policy::InvokePayloadError::PayloadTooLarge { size, cap }) => {
+                    eprintln!(
+                        "[App] P-04: invoke payload rejected for size {size} bytes (cap {cap})"
+                    );
+                }
+                Err(crate::security_policy::InvokePayloadError::DecodeFailed) => {
+                    eprintln!("[App] P-04: invoke payload failed URL decoding");
+                }
+                Err(crate::security_policy::InvokePayloadError::MissingQuery)
+                | Err(crate::security_policy::InvokePayloadError::MissingPayload) => {
+                    // The shim itself produced an incomplete URL. We
+                    // silently drop and let the request finish — the
+                    // JS-side promise will never resolve, which is
+                    // the documented behaviour for malformed invokes.
                 }
             }
 
