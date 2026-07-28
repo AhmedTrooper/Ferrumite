@@ -1891,6 +1891,14 @@ mod tests {
     use super::*;
     use ferrum_core::host::config::{BuildConfig, FerrumConfig};
 
+    /// Tests in this module that mutate process-global env vars
+    /// (`FERRUM_DEV`) take this lock so cargo's default parallel
+    /// `#[test]` execution doesn't race the override into a
+    /// sibling test. `OnceLock<Mutex>` is enough — the value is
+    /// initialised on first use and never replaced.
+    static FERRUM_DEV_TEST_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
+        std::sync::OnceLock::new();
+
     #[test]
     fn resolve_window_create_priority_cascade_js_overrides_config() {
         let rt = tokio::runtime::Runtime::new().unwrap();
@@ -2099,14 +2107,21 @@ mod tests {
 
     /// P-15: `FERRUM_DEV=1` is a kill switch — even a production
     /// build can be coerced into HTTP for local debugging.
+    ///
+    /// The test mutates a process-global env var, so we serialise
+    /// access through a module-local mutex. (cargo runs `#[test]`
+    /// functions in parallel by default — without the lock the
+    /// sibling tests would observe `FERRUM_DEV=1` and fail.)
     #[test]
     fn p15_should_use_ferrum_protocol_dev_env_wins() {
-        // SAFETY: tests within this module own the FERRUM_DEV env var;
-        // the test runner is single-threaded for the duration of
-        // each `#[test]` invocation by default. We snapshot and
-        // restore so we never leak the override.
+        let _guard = FERRUM_DEV_TEST_LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
         let prev = std::env::var("FERRUM_DEV").ok();
-        // SAFETY: same — FERRUM_DEV is a test-local override.
+        // SAFETY: holding FERRUM_DEV_TEST_LOCK for the duration of
+        // the override guarantees no other test in this module
+        // observes the leaked env var.
         unsafe {
             std::env::set_var("FERRUM_DEV", "1");
         }

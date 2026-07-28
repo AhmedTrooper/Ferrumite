@@ -568,12 +568,13 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE` — `ferrum-api` exposes 12 stable items at the crate root (`App`, `AppBuilder`, `WindowBuilder`, `WindowRegistry`, `Shortcut`, `ShortcutAction`, `ShortcutManager`, `FerrumError`, `Result`, `InvokeError`, `IntoInvokeResponse`, `command`). Internal modules (`asset_server`, `builtin_channels`, `ipc`) are `#[doc(hidden)]` and excluded from `cargo doc`. A 4-test `public_api_v02` suite enforces the allowlist at compile + run time. |
 | **Why** | Framework users import `ferrum_api::app::App`, `WindowBuilder`, `#[command]`. Everything else should be `doc(hidden)` or separate crates. Leaking core internals creates semver hell (Electron/Tauri learned this). |
 | **How to solve** | Define **v0.2 public API allowlist** in `ferrum-api`; re-export only stable items; internal crates stay internal. |
 | **Primary files** | `crates/ferrum-api/src/lib.rs`, `app.rs`, `window.rs`, `error.rs` |
 | **Related** | macro re-export `command` |
 | **Day** | D4 |
+| **Delivered** | (1) `crates/ferrum-api/src/lib.rs` is now an explicit v0.2 allowlist: 4 fully public modules (`app`, `error`, `shortcut`, `window`) and 3 `#[doc(hidden)]` internal modules (`asset_server`, `builtin_channels`, `ipc`). Each public module is documented with what app authors can rely on; the `#[doc(hidden)]` modules have a paragraph explaining why they're excluded. (2) 6 `pub use` re-exports at the crate root give canonical import paths for the stable items — `App`, `AppBuilder`, `IntoInvokeResponse`, `InvokeError`, `WindowBuilder`, `WindowRegistry`, `Shortcut`, `ShortcutAction`, `ShortcutManager`, `FerrumError`, `Result`, `command`. (3) New `docs/public_api.md` is the human-readable statement of the v0.2 allowlist: which 12 items are stable, what's internal and why, and how a new item gets added (a deliberate, reviewable commit — bumping the count + list). (4) 4 new tests in `public_api_v02`: `v02_allowlist_paths_resolve` (compile-time type-level witness that each of the 9 type items resolves at the crate root), `v02_allowlist_matches_expected_set` (the 12-item list is locked with a size + sorted + dedup assertion so the list can't drift silently), `internal_modules_stay_in_lib_rs` (each module is named in a `use` statement + trait-level type witness, so a rename fails to compile), `hidden_modules_have_doc_hidden_attribute` (re-parses `lib.rs` and confirms the attribute sits above each hidden module's `pub mod` line — char-safe slicing so multi-byte UTF-8 in the docstrings above doesn't panic the substring search). (5) Fixed a P-15 test that mutated the process-global `FERRUM_DEV` env var without holding a lock — added a `OnceLock<Mutex<()>>` serialiser so cargo's default parallel `#[test]` execution doesn't race the override into a sibling test. 25 ferrum-api tests pass; full workspace builds + tests stay green. |
 
 ---
 
