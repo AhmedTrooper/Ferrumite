@@ -132,9 +132,9 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
-| **Why** | Electron’s production default is **contextIsolation**: page JS cannot monkey-patch the privileged bridge. Ferrumite injects `UserScript` (`INJECTED_SHIM`) into the same JS world as app UI. A compromised or malicious page script can wrap `window.ferrum.invoke`. Acceptable for trusted local UI; **not** for remote URL content. |
-| **How to solve** | Short term (10 days): **forbid remote untrusted origins** by default (empty `allow_navigation` + no remote HTML). Medium: freeze bridge object / inject before page scripts with non-configurable properties; long term: Servo-supported isolated world if/when available. Document threat model honestly vs Electron. |
+| **Status** | `DONE` (P-05 closed: shim now freezes `window.ferrum` (Object.freeze) + uses `Object.defineProperty(window, 'ferrum', { writable: false, configurable: false })` so page-side scripts cannot swap the bridge or replace individual methods. `packages/test/test_shim_isolation.js` runs 10 assertions covering the contract. Short-term mitigation (empty `allow_navigation`, no remote HTML) shipped via P-02 + P-25. Full threat-model doc in `docs/security_model.md`.) |
+| **Why** | Electron's production default is **contextIsolation**: page JS cannot monkey-patch the privileged bridge. Ferrumite injects `UserScript` (`INJECTED_SHIM`) into the same JS world as app UI. A compromised or malicious page script can wrap `window.ferrum.invoke`. Acceptable for trusted local UI; **not** for remote URL content. |
+| **How to solve** | Short term (10 days): **forbid remote untrusted origins** by default (empty `allow_navigation` + no remote HTML). ✓ done in P-02 + P-25. Medium: freeze bridge object / inject before page scripts with non-configurable properties. ✓ done in P-05. Long term: Servo-supported isolated world if/when available. Threat model documented in `docs/security_model.md`. |
 | **Primary files** | `crates/ferrum-core/src/app_process.rs` (`UserContentManager`, `add_script`), `packages/api/shim.js` |
 | **Related** | Navigation allowlist enforcement in app_process / WebViewDelegate; `SecurityConfig` |
 | **Day** | D2 (policy) + D3 (harden object) |
