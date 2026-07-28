@@ -41,11 +41,6 @@ use winit::keyboard::{Key as WinitKey, NamedKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
 
-/// P-25: Lightweight glob matcher for URL allowlist patterns.
-fn glob_match(pattern: &str, text: &str) -> bool {
-    crate::glob::glob_match(pattern, text)
-}
-
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Wake,
@@ -313,6 +308,11 @@ struct SharedDelegateState {
     /// P-25: Security policy snapshot. Set once via `ApplySecurityPolicy`
     /// and read on every navigation request / resource load.
     security_policy: std::sync::RwLock<SecurityPolicyPayload>,
+    /// P-25 (start): per-window last-navigated URL, used to consult
+    /// `allow_ipc` for the IPC allowlist enforcement. Touched only
+    /// on the Servo event loop thread, so a `RefCell<HashMap>` is
+    /// sufficient (no `Mutex` overhead).
+    window_origins: std::cell::RefCell<HashMap<String, String>>,
 }
 
 /// Actions queued by `WebViewDelegate` callbacks for AppProcess to drain.
@@ -334,6 +334,7 @@ impl SharedDelegateState {
             pending: std::sync::Mutex::new(HashMap::new()),
             actions: std::sync::Mutex::new(VecDeque::new()),
             security_policy: std::sync::RwLock::new(SecurityPolicyPayload::default()),
+            window_origins: std::cell::RefCell::new(HashMap::new()),
         }
     }
 
@@ -2408,6 +2409,50 @@ impl WindowDelegate {
             return;
         };
 
+        // P-25 (start): IPC allowlist enforcement. The shim's invoke
+        // delivery is a `fetch('http://ferrum.invoke/?payload=...')`
+        // that flows through `load_web_resource` into this method.
+        // The originating document URL is whichever window the
+        // WebView belongs to; we recorded that on the last permitted
+        // navigation in `request_navigation`.
+        //
+        // Empty/missing origin means the window has not navigated
+        // yet. Treat it as the asset-server origin so first-frame
+        // invokes still work; the asset-server is the only always-
+        // allowed host by default.
+        let document_origin = self
+            .shared
+            .window_origins
+            .borrow()
+            .get(&self.window_label)
+            .cloned()
+            .unwrap_or_else(|| "http://127.0.0.1/".to_string());
+        let allow_ipc = {
+            let policy = self
+                .shared
+                .security_policy
+                .read()
+                .unwrap_or_else(|e| e.into_inner());
+            policy.allow_ipc.clone()
+        };
+        if !crate::security_policy::is_ipc_origin_permitted(&document_origin, &allow_ipc) {
+            eprintln!(
+                "[App] P-25: IPC denied: window '{}' document origin '{}' is not in allow_ipc list \
+                 (cmd={})",
+                self.window_label, document_origin, body.cmd
+            );
+            // Surface the rejection back to JS so the caller sees an
+            // error rather than a silent drop. We can't use
+            // `webview.evaluate_javascript` here (no WebView handle
+            // is in scope), so we leave a trace log; the shim's
+            // pre-registered callback resolves either when the
+            // response arrives or — for silent drops — never. A
+            // follow-up would be to wire the `_webview` reference
+            // through this method so we can dispatch the rejection
+            // JS. For now the log is the auditable side-effect.
+            return;
+        }
+
         // Intercept local AppProcess commands
         if body.cmd == "tray:set-tooltip" {
             let tooltip = body
@@ -2470,58 +2515,54 @@ impl WebViewDelegate for WindowDelegate {
     ///
     /// Servo's `NavigationRequest` auto-allows if `response_sent` is
     /// `false` when dropped, so we must call `.allow()` or `.deny()`
-    /// explicitly.
+    /// explicitly. The decision logic lives in
+    /// [`crate::security_policy::is_navigation_permitted`] for unit
+    /// testability — this method just translates the boolean into
+    /// Servo's allow/deny API plus the JS side-effect.
     fn request_navigation(&self, webview: WebView, request: NavigationRequest) {
         let url = request.url.clone();
         let url_str = url.as_str().to_string();
 
         // Read the current policy snapshot.
-        let (allow_patterns, _csp) = {
+        let allow_patterns = {
             let policy = self
                 .shared
                 .security_policy
                 .read()
                 .unwrap_or_else(|e| e.into_inner());
-            (policy.allow_navigation.clone(), policy.csp.clone())
+            policy.allow_navigation.clone()
         };
 
-        // Built-in allowlist: always permit the embedded asset server
-        // origin (`http://127.0.0.1:*`), `https://*.ferrum.app` custom app domains,
-        // `ferrum://` scheme, and `about:*` blank pages.
-        let always_allow = url.scheme() == "about"
-            || url.scheme() == "ferrum"
-            || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
-            || (url.scheme() == "https"
-                && url.host_str().map_or(false, |h| h.ends_with(".ferrum.app")));
-
-        if always_allow {
-            request.allow();
-            return;
-        }
-
-        // Check developer-declared patterns.
-        let permitted = allow_patterns
-            .iter()
-            .any(|pattern| glob_match(pattern, &url_str));
+        // The shared policy helper handles: dangerous-scheme guard,
+        // built-in always-allowed origins, and the user-supplied glob
+        // list. It returns a single boolean so the same logic can be
+        // unit-tested without spinning up Servo.
+        let permitted = crate::security_policy::is_navigation_permitted(&url_str, &allow_patterns);
 
         if permitted {
             request.allow();
-        } else {
-            eprintln!(
-                "[App] P-25: navigation blocked: {} (not in allow_navigation list)",
-                url_str
-            );
-            // Deny the navigation in Servo.
-            request.deny();
-            // Fire a JS event so app code can respond (e.g. open in
-            // system browser, show a toast, update an address bar).
-            let script = format!(
-                "window.dispatchEvent(new CustomEvent('ferrum-navigation-blocked', \
-                 {{ detail: {{ url: {} }} }}));",
-                serde_json::to_string(&url_str).unwrap_or_else(|_| "\"\"".to_string())
-            );
-            let _ = webview.evaluate_javascript(&script, |_| ());
+            // P-25 (start): track the document origin so the IPC
+            // allowlist has a real document URL to consult when this
+            // window next sends an invoke.
+            self.shared
+                .window_origins
+                .borrow_mut()
+                .insert(self.window_label.clone(), url_str);
+            return;
         }
+
+        eprintln!(
+            "[App] P-25: navigation blocked: {} (not in allow_navigation list)",
+            url_str
+        );
+        // Deny the navigation in Servo.
+        request.deny();
+        // Fire a JS event so app code can respond (e.g. open in
+        // system browser, show a toast, update an address bar). The
+        // script body comes from `security_policy::nav_blocked_event_script`
+        // so the encoding is testable in isolation.
+        let script = crate::security_policy::nav_blocked_event_script(&url_str);
+        let _ = webview.evaluate_javascript(&script, |_| ());
     }
 
     /// P-25 — CSP header injection.
@@ -2708,6 +2749,7 @@ mod tests {
                 allow_navigation: vec![],
                 allow_ipc: vec![],
             }),
+            window_origins: std::cell::RefCell::new(std::collections::HashMap::new()),
         });
 
         let delegate = crate::app_process::WindowDelegate {
@@ -2732,6 +2774,146 @@ mod tests {
             shared.pending.lock().unwrap().len(),
             100,
             "Should have 100 pending callbacks"
+        );
+    }
+
+    /// P-25 (start): `handle_invoke_message` must consult the
+    /// `allow_ipc` allowlist against the most recently navigated
+    /// origin of the calling window. With an empty allow_ipc
+    /// (default) and a non-asset-server origin, the invoke must be
+    /// dropped silently (no IPC packet sent). With an explicit
+    /// allow_ipc glob matching the origin, the invoke must pass.
+    #[test]
+    fn p25_handle_invoke_message_respects_allow_ipc() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let proxy = event_loop.create_proxy();
+        let (tx, rx) = ipc::channel().unwrap();
+        let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState {
+            main_sender: tx,
+            proxy,
+            next_seq_id: std::sync::atomic::AtomicU32::new(1),
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            actions: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            security_policy: std::sync::RwLock::new(crate::app_process::SecurityPolicyPayload {
+                csp: "".to_string(),
+                allow_navigation: vec![],
+                allow_ipc: vec![],
+            }),
+            window_origins: std::cell::RefCell::new(std::collections::HashMap::new()),
+        });
+        let delegate = crate::app_process::WindowDelegate {
+            shared: shared.clone(),
+            window_label: "test".to_string(),
+            first_frame_seen: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            close_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+
+        // Step 1 — the window navigated to a remote origin. Record
+        // it the way `request_navigation` does on `.allow()`.
+        shared.window_origins.borrow_mut().insert(
+            "test".to_string(),
+            "https://evil.example.com/page".to_string(),
+        );
+
+        // Step 2 — try to invoke an IPC command from that origin.
+        // With the default empty `allow_ipc`, the helper rejects it
+        // and no IPC packet is sent.
+        let json = r#"{"id":"cb_evil","cmd":"process:spawn","args":{}}"#;
+        delegate.handle_invoke_message(json);
+
+        // Poll briefly: the receiver should remain empty because
+        // the call was dropped. We use try_recv in a loop because
+        // the helper doesn't block and the channel is sync.
+        let mut received = false;
+        for _ in 0..5 {
+            match rx.try_recv() {
+                Ok(_) => {
+                    received = true;
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        assert!(
+            !received,
+            "IPC must NOT be delivered for an origin not in allow_ipc"
+        );
+
+        // Step 3 — extend the allowlist to include the remote
+        // origin's glob, then retry the same invoke. It must now
+        // reach the receiver.
+        shared.security_policy.write().unwrap().allow_ipc =
+            vec!["https://*.example.com/**".to_string()];
+        delegate.handle_invoke_message(json);
+        let msg = rx
+            .recv()
+            .expect("IPC must be delivered once allow_ipc matches");
+        assert!(!msg.is_empty());
+    }
+
+    /// P-25 (start): the dangerous-scheme guard must block any IPC
+    /// even when `allow_ipc` is wide open. The defence-in-depth
+    /// promise: the URL allowlist is the LAST check, not the FIRST.
+    #[test]
+    fn p25_handle_invoke_message_denies_dangerous_schemes() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let proxy = event_loop.create_proxy();
+        let (tx, rx) = ipc::channel().unwrap();
+        let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState {
+            main_sender: tx,
+            proxy,
+            next_seq_id: std::sync::atomic::AtomicU32::new(1),
+            pending: std::sync::Mutex::new(std::collections::HashMap::new()),
+            actions: std::sync::Mutex::new(std::collections::VecDeque::new()),
+            security_policy: std::sync::RwLock::new(crate::app_process::SecurityPolicyPayload {
+                csp: "".to_string(),
+                allow_navigation: vec![],
+                allow_ipc: vec!["javascript:*".to_string()], // bypass attempt
+            }),
+            window_origins: std::cell::RefCell::new(std::collections::HashMap::new()),
+        });
+        let delegate = crate::app_process::WindowDelegate {
+            shared: shared.clone(),
+            window_label: "test".to_string(),
+            first_frame_seen: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            close_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        };
+        shared
+            .window_origins
+            .borrow_mut()
+            .insert("test".to_string(), "javascript:alert(1)".to_string());
+        delegate.handle_invoke_message(r#"{"id":"cb_x","cmd":"process:spawn","args":{}}"#);
+        let mut received = false;
+        for _ in 0..5 {
+            if rx.try_recv().is_ok() {
+                received = true;
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(
+            !received,
+            "javascript: origin must NEVER reach IPC, even with an explicit allow_ipc glob"
         );
     }
 
@@ -2764,6 +2946,7 @@ mod tests {
                 allow_navigation: vec![],
                 allow_ipc: vec![],
             }),
+            window_origins: std::cell::RefCell::new(std::collections::HashMap::new()),
         });
 
         // Register a pending query from window "test_window" with JS callback "cb_query_123"
