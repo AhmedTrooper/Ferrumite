@@ -15,8 +15,7 @@ pub fn send_signal(pid: u32, sig: Signal) -> Result<(), String> {
         Signal::Interrupt => NixSignal::SIGINT,
         Signal::Hangup => NixSignal::SIGHUP,
     };
-    signal::kill(Pid::from_raw(pid as i32), nix_sig)
-        .map_err(|e| e.to_string())
+    signal::kill(Pid::from_raw(pid as i32), nix_sig).map_err(|e| e.to_string())
 }
 
 /// Returns `true` if `kill(pid, 0)` succeeds (process exists and we have
@@ -46,7 +45,9 @@ pub fn collect_descendants(root_pid: u32) -> Vec<u32> {
             // Each `Task` from `tasks()` is itself a `ProcResult`.
             let Ok(task) = t else { continue };
             // `Task::children()` returns `ProcResult<Vec<u32>>`.
-            let Ok(children) = task.children() else { continue };
+            let Ok(children) = task.children() else {
+                continue;
+            };
             for cid in children {
                 if visited.insert(cid) {
                     out.push(cid);

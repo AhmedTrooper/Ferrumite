@@ -16,8 +16,8 @@
 //! 4. **AwaitingGoodBoot**: leave the active process running on the
 //!    old build; the new build will be picked up at next launch.
 
-use crate::manifest::UpdateManifest;
 use crate::UpdaterError;
+use crate::manifest::UpdateManifest;
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
 
@@ -171,7 +171,8 @@ pub async fn apply_update(
             .map_err(|e| UpdaterError::Swap(format!("current → previous: {e}")))?;
     }
     // Step 2: rename .next-build → current.
-    std::fs::rename(&next, &current).map_err(|e| UpdaterError::Swap(format!("next → current: {e}")))?;
+    std::fs::rename(&next, &current)
+        .map_err(|e| UpdaterError::Swap(format!("next → current: {e}")))?;
     // Step 3: if the bundle is tar.gz / zip, extract on top.
     let fmt = manifest
         .platforms
@@ -212,59 +213,80 @@ pub struct UpdateApplyOutcome {
     pub current: PathBuf,
 }
 
-async fn extract_tar_gz(
-    bundle: &Path,
-    dest: &Path,
-) -> Result<(), UpdaterError> {
-    let file = std::fs::File::open(bundle).map_err(|e| UpdaterError::Staging(format!("tar.gz open: {}", e)))?;
+async fn extract_tar_gz(bundle: &Path, dest: &Path) -> Result<(), UpdaterError> {
+    let file = std::fs::File::open(bundle)
+        .map_err(|e| UpdaterError::Staging(format!("tar.gz open: {}", e)))?;
     let tar = flate2::read::GzDecoder::new(file);
     let mut archive = tar::Archive::new(tar);
-    
-    for entry in archive.entries().map_err(|e| UpdaterError::Staging(format!("tar entries: {}", e)))? {
+
+    for entry in archive
+        .entries()
+        .map_err(|e| UpdaterError::Staging(format!("tar entries: {}", e)))?
+    {
         let mut entry = entry.map_err(|e| UpdaterError::Staging(format!("tar entry: {}", e)))?;
-        
+
         let raw_path_bytes = entry.path_bytes();
         let raw_path_str = String::from_utf8_lossy(&raw_path_bytes);
         println!("raw_path_str: {}", raw_path_str);
-        
+
         if raw_path_str.contains("..") || raw_path_str.starts_with('/') {
-            return Err(UpdaterError::Staging("zip-slip path traversal attempt in tar.gz".into()));
+            return Err(UpdaterError::Staging(
+                "zip-slip path traversal attempt in tar.gz".into(),
+            ));
         }
-        
-        entry.unpack_in(dest).map_err(|e| UpdaterError::Staging(format!("tar unpack_in: {}", e)))?;
+
+        entry
+            .unpack_in(dest)
+            .map_err(|e| UpdaterError::Staging(format!("tar unpack_in: {}", e)))?;
     }
     Ok(())
 }
 
 async fn extract_zip(bundle: &Path, dest: &Path) -> Result<(), UpdaterError> {
-    let file = std::fs::File::open(bundle).map_err(|e| UpdaterError::Staging(format!("zip open: {}", e)))?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|e| UpdaterError::Staging(format!("zip archive: {}", e)))?;
+    let file = std::fs::File::open(bundle)
+        .map_err(|e| UpdaterError::Staging(format!("zip open: {}", e)))?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|e| UpdaterError::Staging(format!("zip archive: {}", e)))?;
 
     for i in 0..archive.len() {
-        let mut file = archive.by_index(i).map_err(|e| UpdaterError::Staging(format!("zip index {}: {}", i, e)))?;
+        let mut file = archive
+            .by_index(i)
+            .map_err(|e| UpdaterError::Staging(format!("zip index {}: {}", i, e)))?;
         let outpath = match file.enclosed_name() {
             Some(path) => path.to_owned(),
             None => {
-                return Err(UpdaterError::Staging("zip-slip path traversal attempt in zip".into()));
+                return Err(UpdaterError::Staging(
+                    "zip-slip path traversal attempt in zip".into(),
+                ));
             }
         };
 
-        if outpath.is_absolute() || outpath.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-             return Err(UpdaterError::Staging("zip-slip path traversal attempt in zip".into()));
+        if outpath.is_absolute()
+            || outpath
+                .components()
+                .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            return Err(UpdaterError::Staging(
+                "zip-slip path traversal attempt in zip".into(),
+            ));
         }
 
         let outpath = dest.join(outpath);
 
         if file.name().ends_with('/') {
-            std::fs::create_dir_all(&outpath).map_err(|e| UpdaterError::Staging(format!("zip create_dir: {}", e)))?;
+            std::fs::create_dir_all(&outpath)
+                .map_err(|e| UpdaterError::Staging(format!("zip create_dir: {}", e)))?;
         } else {
             if let Some(p) = outpath.parent() {
                 if !p.exists() {
-                    std::fs::create_dir_all(&p).map_err(|e| UpdaterError::Staging(format!("zip parent dir: {}", e)))?;
+                    std::fs::create_dir_all(&p)
+                        .map_err(|e| UpdaterError::Staging(format!("zip parent dir: {}", e)))?;
                 }
             }
-            let mut outfile = std::fs::File::create(&outpath).map_err(|e| UpdaterError::Staging(format!("zip create_file: {}", e)))?;
-            std::io::copy(&mut file, &mut outfile).map_err(|e| UpdaterError::Staging(format!("zip copy: {}", e)))?;
+            let mut outfile = std::fs::File::create(&outpath)
+                .map_err(|e| UpdaterError::Staging(format!("zip create_file: {}", e)))?;
+            std::io::copy(&mut file, &mut outfile)
+                .map_err(|e| UpdaterError::Staging(format!("zip copy: {}", e)))?;
         }
 
         #[cfg(unix)]
@@ -287,7 +309,9 @@ pub async fn rollback(app_dir: &Path) -> Result<(), UpdaterError> {
     let next = stage_dir(app_dir);
     let previous = app_dir.join(".previous-build");
     if !previous.exists() {
-        return Err(UpdaterError::Swap("no previous build to roll back to".into()));
+        return Err(UpdaterError::Swap(
+            "no previous build to roll back to".into(),
+        ));
     }
     if current.exists() {
         let _ = std::fs::remove_dir_all(&next);
@@ -308,7 +332,10 @@ pub fn cleanup_staging(app_dir: &Path) {
     let next = stage_dir(app_dir);
     if next.exists() {
         if let Err(e) = std::fs::remove_dir_all(&next) {
-            eprintln!("[updater] failed to remove staged dir '{}': {e}", next.display());
+            eprintln!(
+                "[updater] failed to remove staged dir '{}': {e}",
+                next.display()
+            );
         }
     }
 }
@@ -335,8 +362,7 @@ pub async fn apply_update_with_rollback_handshake(
     // is now in place; if the new build never calls `mark_good()` the
     // watchdog / next-launch logic will call `perform_rollback` and
     // restore it.
-    let (_, _registry) =
-        crate::rollback::RollbackRegistry::open(app_dir, &manifest.version);
+    let (_, _registry) = crate::rollback::RollbackRegistry::open(app_dir, &manifest.version);
     Ok(outcome)
 }
 
@@ -368,11 +394,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_extract_tar_gz_valid_and_slip() {
-        use tempfile::tempdir;
-        use flate2::write::GzEncoder;
         use flate2::Compression;
+        use flate2::write::GzEncoder;
         use std::fs;
         use std::io::Write;
+        use tempfile::tempdir;
 
         let dir = tempdir().unwrap();
         let archive_path = dir.path().join("test.tar.gz");
@@ -397,11 +423,11 @@ mod tests {
         let mut header2 = tar::Header::new_gnu();
         header2.set_size(5);
         header2.set_mode(0o644);
-        
+
         let mut raw_header = header2.as_bytes().clone();
         let slip_path = b"../escape.txt\0";
         raw_header[0..slip_path.len()].copy_from_slice(slip_path);
-        
+
         let mut cksum = 0;
         for (i, b) in raw_header.iter().enumerate() {
             if i >= 148 && i < 156 {
@@ -429,9 +455,9 @@ mod tests {
 
     #[tokio::test]
     async fn test_extract_zip_valid_and_slip() {
-        use tempfile::tempdir;
-        use std::io::Write;
         use std::fs;
+        use std::io::Write;
+        use tempfile::tempdir;
 
         let dir = tempdir().unwrap();
         let archive_path = dir.path().join("test.zip");
@@ -459,10 +485,10 @@ mod tests {
 
     #[tokio::test]
     async fn test_extract_tar_gz_valid_only() {
-        use tempfile::tempdir;
-        use flate2::write::GzEncoder;
         use flate2::Compression;
+        use flate2::write::GzEncoder;
         use std::fs;
+        use tempfile::tempdir;
 
         let dir = tempdir().unwrap();
         let archive_path = dir.path().join("test.tar.gz");
@@ -477,8 +503,9 @@ mod tests {
         header.set_size(11);
         header.set_mode(0o755);
         header.set_cksum();
-        tar.append_data(&mut header, "valid/script.sh", b"hello world".as_ref()).unwrap();
-        
+        tar.append_data(&mut header, "valid/script.sh", b"hello world".as_ref())
+            .unwrap();
+
         tar.into_inner().unwrap().finish().unwrap();
 
         extract_tar_gz(&archive_path, &extract_path).await.unwrap();
@@ -489,7 +516,11 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let meta = fs::metadata(extract_path.join("valid/script.sh")).unwrap();
-            assert_eq!(meta.permissions().mode() & 0o111, 0o111, "executable bit preserved");
+            assert_eq!(
+                meta.permissions().mode() & 0o111,
+                0o111,
+                "executable bit preserved"
+            );
         }
     }
 }

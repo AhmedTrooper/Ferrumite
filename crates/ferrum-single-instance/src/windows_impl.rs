@@ -12,9 +12,9 @@ use std::io::{Error as IoError, Write};
 use std::path::PathBuf;
 
 use thiserror::Error;
-use windows::core::PCWSTR;
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, HANDLE};
 use windows::Win32::System::Threading::CreateMutexExW;
+use windows::core::PCWSTR;
 
 #[derive(Debug, Error)]
 pub enum PlatformLockError {
@@ -46,7 +46,10 @@ pub fn meta_path(bundle_id: &str) -> PathBuf {
         .join("instance.meta.json")
 }
 
-pub fn try_acquire(path: &std::path::Path, bundle_id: &str) -> Result<PlatformLock, PlatformLockError> {
+pub fn try_acquire(
+    path: &std::path::Path,
+    bundle_id: &str,
+) -> Result<PlatformLock, PlatformLockError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(map_io)?;
     }

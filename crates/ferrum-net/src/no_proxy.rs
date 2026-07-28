@@ -46,7 +46,10 @@ impl NoProxyMatcher {
             }
             if let Some((addr, prefix)) = token.split_once('/') {
                 if let (Ok(ip), Ok(p)) = (addr.parse::<IpAddr>(), prefix.parse::<u8>()) {
-                    rules.push(NoProxyRule::Cidr { addr: ip, prefix: p });
+                    rules.push(NoProxyRule::Cidr {
+                        addr: ip,
+                        prefix: p,
+                    });
                     continue;
                 }
             }
@@ -119,14 +122,22 @@ fn in_cidr(ip: IpAddr, network: IpAddr, prefix: u8) -> bool {
             if prefix > 32 {
                 return false;
             }
-            let mask = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u32::MAX << (32 - prefix)
+            };
             (u32::from(a) & mask) == (u32::from(n) & mask)
         }
         (IpAddr::V6(a), IpAddr::V6(n)) => {
             if prefix > 128 {
                 return false;
             }
-            let mask = if prefix == 0 { 0 } else { u128::MAX << (128 - prefix) };
+            let mask = if prefix == 0 {
+                0
+            } else {
+                u128::MAX << (128 - prefix)
+            };
             (u128::from(a) & mask) == (u128::from(n) & mask)
         }
         _ => false,

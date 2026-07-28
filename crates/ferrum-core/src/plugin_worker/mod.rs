@@ -26,17 +26,17 @@ pub mod host_calls;
 
 use std::sync::Arc;
 
+use crate::host::enforcer::CentralizedCapabilityEnforcer;
 use ferrum_ipc_protocol::messages::{
     HandshakeMessage, MessageHeader, MessageType, PluginWorkerExecPayload,
     PluginWorkerReadyPayload, PluginWorkerResultPayload,
 };
+use host_calls::{FerrumHostCallBinder, WasmPluginStoreData};
 use ipc_channel::ipc::{self, IpcSender};
 use wasmtime::{Config, Engine, Linker, Module, Store};
 use wasmtime_wasi::WasiCtxBuilder;
 use wasmtime_wasi::preview1::WasiP1Ctx;
 use wasmtime_wasi::{DirPerms, FilePerms};
-use crate::host::enforcer::CentralizedCapabilityEnforcer;
-use host_calls::{FerrumHostCallBinder, WasmPluginStoreData};
 
 /// Called by `ferrum-helper` when `--type=plugin-worker`. Runs in a
 /// maximally-isolated child process. Loads one WASM module from
@@ -83,7 +83,8 @@ pub fn run_plugin_worker(
             crate::host::config::PermissionsConfig::default()
         }
         Some(p) => match std::fs::read_to_string(p) {
-            Ok(text) => match serde_json::from_str::<crate::host::config::PermissionsConfig>(&text) {
+            Ok(text) => match serde_json::from_str::<crate::host::config::PermissionsConfig>(&text)
+            {
                 Ok(cfg) => {
                     println!(
                         "[Plugin Worker {}] loaded manifest with {} rule(s) from {}",
@@ -186,7 +187,7 @@ pub fn run_plugin_worker(
         enforcer: Arc::new(CentralizedCapabilityEnforcer::new(manifest_config)),
         broker_sender: broker_sender.clone(),
     };
-    
+
     // Give each plugin a durable, isolated data directory. The guest
     // sees it as `/tmp` for ABI compatibility and receives the same
     // path through `FERRUM_APP_DATA`.
@@ -206,10 +207,7 @@ pub fn run_plugin_worker(
     let instance = match linker.instantiate(&mut store, &module) {
         Ok(i) => i,
         Err(e) => {
-            let msg = format!(
-                "instantiate WASM module for plugin '{}': {e}",
-                plugin_id
-            );
+            let msg = format!("instantiate WASM module for plugin '{}': {e}", plugin_id);
             eprintln!("[Plugin Worker {}] {}", plugin_id, msg);
             return Err(msg.into());
         }
@@ -256,10 +254,7 @@ pub fn run_plugin_worker(
                 let exec = match bincode::deserialize::<PluginWorkerExecPayload>(payload) {
                     Ok(p) => p,
                     Err(e) => {
-                        eprintln!(
-                            "[Plugin Worker {}] bad exec payload: {e}",
-                            plugin_id
-                        );
+                        eprintln!("[Plugin Worker {}] bad exec payload: {e}", plugin_id);
                         continue;
                     }
                 };
@@ -347,10 +342,7 @@ fn invoke_export(
     let memory = match instance.get_memory(&mut *store, "memory") {
         Some(m) => m,
         None => {
-            return (
-                false,
-                b"plugin module does not export a `memory`".to_vec(),
-            );
+            return (false, b"plugin module does not export a `memory`".to_vec());
         }
     };
 
@@ -367,10 +359,7 @@ fn invoke_export(
         let out_ptr: i32 = payload.len() as i32 + 16; // 16-byte alignment gap
         let out_cap: i32 = 64 * 1024;
         if let Err(e) = memory.write(&mut *store, in_ptr as usize, payload) {
-            return (
-                false,
-                format!("memory write failed: {e:?}").into_bytes(),
-            );
+            return (false, format!("memory write failed: {e:?}").into_bytes());
         }
         match typed.call(
             &mut *store,
@@ -380,10 +369,7 @@ fn invoke_export(
                 let written = (written as usize).min(out_cap as usize);
                 let mut buf = vec![0u8; written];
                 if let Err(e) = memory.read(&*store, out_ptr as usize, &mut buf) {
-                    return (
-                        false,
-                        format!("memory read failed: {e:?}").into_bytes(),
-                    );
+                    return (false, format!("memory read failed: {e:?}").into_bytes());
                 }
                 return (true, buf);
             }
@@ -401,10 +387,7 @@ fn invoke_export(
     if let Ok(typed) = func.typed::<(i32, i32), i32>(&*store) {
         let in_ptr: i32 = 0;
         if let Err(e) = memory.write(&mut *store, in_ptr as usize, payload) {
-            return (
-                false,
-                format!("memory write failed: {e:?}").into_bytes(),
-            );
+            return (false, format!("memory write failed: {e:?}").into_bytes());
         }
         match typed.call(&mut *store, (in_ptr, payload.len() as i32)) {
             Ok(written) => {
@@ -524,7 +507,9 @@ mod tests {
         let wasi_ctx = WasiCtxBuilder::new().build_p1();
         let mut store = Store::new(&engine, (store_data(), wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
         // First sanity-check that we can call the wasm directly.
         let func = instance
@@ -533,9 +518,7 @@ mod tests {
         let typed = func
             .typed::<(i32, i32), i32>(&store)
             .expect("run_simple typed");
-        let direct = typed
-            .call(&mut store, (0, 0))
-            .expect("direct call");
+        let direct = typed.call(&mut store, (0, 0)).expect("direct call");
         assert_eq!(direct, 0, "smoke: direct call with len=0 should return 0");
 
         let payload = b"hello, wasm".to_vec();
@@ -557,12 +540,18 @@ mod tests {
         let wasi_ctx = WasiCtxBuilder::new().build_p1();
         let mut store = Store::new(&engine, (store_data(), wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
         let payload = b"abcdefg".to_vec();
         let (success, returned) = invoke_export(&mut store, &instance, "run", &payload);
         assert!(success, "expected success");
-        assert_eq!(returned, b"gfedcba".to_vec(), "reverse plugin returned the wrong bytes");
+        assert_eq!(
+            returned,
+            b"gfedcba".to_vec(),
+            "reverse plugin returned the wrong bytes"
+        );
     }
 
     #[test]
@@ -573,7 +562,9 @@ mod tests {
         wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
         let wasi_ctx = WasiCtxBuilder::new().build_p1();
         let mut store = Store::new(&engine, (store_data(), wasi_ctx));
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
         let (success, returned) = invoke_export(&mut store, &instance, "no_such_func", b"x");
         assert!(!success, "expected failure");
@@ -600,15 +591,14 @@ mod tests {
         wasmtime_wasi::preview1::add_to_linker_sync(&mut linker, |(_, wasi)| wasi).unwrap();
         let wasi_ctx = WasiCtxBuilder::new().build_p1();
         let mut store = Store::new(&engine, (store_data(), wasi_ctx));
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
         let (success, returned) = invoke_export(&mut store, &instance, "stranger", b"x");
         assert!(!success);
         let msg = String::from_utf8_lossy(&returned);
-        assert!(
-            msg.contains("unsupported signature"),
-            "diagnostic: {msg}"
-        );
+        assert!(msg.contains("unsupported signature"), "diagnostic: {msg}");
     }
 
     #[test]
@@ -619,10 +609,10 @@ mod tests {
 
     #[test]
     fn host_call_capability_enforcement_allow_vs_deny() {
+        use crate::host::config::{PermissionRule, PermissionScope, PermissionsConfig};
         use crate::plugin_worker::host_calls::FerrumHostCallBinder;
-        use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
         use ferrum_ipc_protocol::codec::serialize_header;
-        use crate::host::config::{PermissionsConfig, PermissionRule, PermissionScope};
+        use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
 
         let engine = test_engine();
         let wat = r#"
@@ -649,7 +639,7 @@ mod tests {
             }],
         };
         let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(config));
-        
+
         let plugin_id = 99;
         let token = 12345;
         // Grant the token the `1 << 0` bit (default check flag)
@@ -667,7 +657,9 @@ mod tests {
 
         let mut store = Store::new(&engine, (data, wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
         // Helper to invoke run_simple with a specific fs:read path
         let test_path = |store: &mut Store<(WasmPluginStoreData, WasiP1Ctx)>, path: &str| -> u64 {
@@ -676,7 +668,13 @@ mod tests {
                 args: serde_json::json!({ "path": path }),
             };
             let payload = serde_json::to_vec(&req).unwrap();
-            let header = MessageHeader::new(MessageType::InvokeCommand, 0, plugin_id, token, payload.len() as u32);
+            let header = MessageHeader::new(
+                MessageType::InvokeCommand,
+                0,
+                plugin_id,
+                token,
+                payload.len() as u32,
+            );
             let mut packet = serialize_header(&header).to_vec();
             packet.extend_from_slice(&payload);
 
@@ -690,7 +688,10 @@ mod tests {
 
         // 2. Test ALLOW path
         let res_allow = test_path(&mut store, "/allowed/file.txt");
-        assert_ne!(res_allow, 0, "allowed path should return success ptr (non-zero)");
+        assert_ne!(
+            res_allow, 0,
+            "allowed path should return success ptr (non-zero)"
+        );
 
         // 3. Test DENY path
         let res_deny = test_path(&mut store, "/denied/secret.txt");
@@ -714,7 +715,7 @@ mod tests {
     /// is exactly the manifest the worker booted with.
     #[test]
     fn p37_worker_enforces_per_plugin_manifest_scope() {
-        use crate::host::config::{PermissionsConfig, PermissionRule, PermissionScope};
+        use crate::host::config::{PermissionRule, PermissionScope, PermissionsConfig};
         use ferrum_ipc_protocol::codec::serialize_header;
         use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
         use ferrum_plugin_api::capabilities::Capabilities;
@@ -739,7 +740,9 @@ mod tests {
         let manifest = PermissionsConfig {
             rules: vec![PermissionRule {
                 identifier: "fs:read".to_string(),
-                allow: vec![PermissionScope::Simple("/tmp/ferrumite-plugin/**".to_string())],
+                allow: vec![PermissionScope::Simple(
+                    "/tmp/ferrumite-plugin/**".to_string(),
+                )],
                 deny: vec![PermissionScope::Simple(
                     "/tmp/ferrumite-plugin/secret.key".to_string(),
                 )],
@@ -762,29 +765,32 @@ mod tests {
         let wasi_ctx = WasiCtxBuilder::new().build_p1();
         let mut store = Store::new(&engine, (data, wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
-        let send_fs_read = |store: &mut Store<(WasmPluginStoreData, WasiP1Ctx)>, path: &str| -> u64 {
-            let req = CommandRequest {
-                name: "fs:read".to_string(),
-                args: serde_json::json!({ "path": path }),
+        let send_fs_read =
+            |store: &mut Store<(WasmPluginStoreData, WasiP1Ctx)>, path: &str| -> u64 {
+                let req = CommandRequest {
+                    name: "fs:read".to_string(),
+                    args: serde_json::json!({ "path": path }),
+                };
+                let payload = serde_json::to_vec(&req).unwrap();
+                let header = MessageHeader::new(
+                    MessageType::InvokeCommand,
+                    0,
+                    plugin_id,
+                    token,
+                    payload.len() as u32,
+                );
+                let mut packet = serialize_header(&header).to_vec();
+                packet.extend_from_slice(&payload);
+                let (success, returned) = invoke_export(store, &instance, "run_simple", &packet);
+                assert!(success, "run_simple should not trap");
+                let mut buf = [0u8; 8];
+                buf.copy_from_slice(&returned[..8]);
+                u64::from_le_bytes(buf)
             };
-            let payload = serde_json::to_vec(&req).unwrap();
-            let header = MessageHeader::new(
-                MessageType::InvokeCommand,
-                0,
-                plugin_id,
-                token,
-                payload.len() as u32,
-            );
-            let mut packet = serialize_header(&header).to_vec();
-            packet.extend_from_slice(&payload);
-            let (success, returned) = invoke_export(store, &instance, "run_simple", &packet);
-            assert!(success, "run_simple should not trap");
-            let mut buf = [0u8; 8];
-            buf.copy_from_slice(&returned[..8]);
-            u64::from_le_bytes(buf)
-        };
 
         // 1. In-scope path → host call returns a non-zero pointer
         //    (the call succeeded all the way through the broker).
@@ -827,7 +833,9 @@ mod tests {
         FerrumHostCallBinder::bind_host_abi_primitives(&mut linker).unwrap();
 
         // Empty manifest.
-        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(PermissionsConfig::default()));
+        let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(
+            PermissionsConfig::default(),
+        ));
         let plugin_id = 9001_u64;
         let token = 0xBADBEEF_u64;
         // Even when the token is granted the fs:read bit, the
@@ -844,7 +852,9 @@ mod tests {
         let wasi_ctx = WasiCtxBuilder::new().build_p1();
         let mut store = Store::new(&engine, (data, wasi_ctx));
         store.set_fuel(u64::MAX / 2).expect("fuel");
-        let instance = linker.instantiate(&mut store, &module).expect("instantiate");
+        let instance = linker
+            .instantiate(&mut store, &module)
+            .expect("instantiate");
 
         let req = CommandRequest {
             name: "fs:read".to_string(),

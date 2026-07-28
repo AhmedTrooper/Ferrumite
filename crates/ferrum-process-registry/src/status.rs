@@ -36,8 +36,7 @@ impl ProcessStatus {
 
     pub fn pid(&self) -> Option<u32> {
         match self {
-            ProcessStatus::Spawning { pid }
-            | ProcessStatus::Running { pid } => Some(*pid),
+            ProcessStatus::Spawning { pid } | ProcessStatus::Running { pid } => Some(*pid),
             _ => None,
         }
     }

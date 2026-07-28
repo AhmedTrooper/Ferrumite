@@ -105,8 +105,8 @@ impl FerrumShm {
         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
         {
             // Windows uses CreateFileMapping handles, not POSIX names.
-            // Ownership model: On Windows, shared memory mappings are reference-counted 
-            // by the OS kernel. The mapping is automatically destroyed when the last 
+            // Ownership model: On Windows, shared memory mappings are reference-counted
+            // by the OS kernel. The mapping is automatically destroyed when the last
             // handle (i.e., the last `Shmem` instance) is closed (dropped).
             // No explicit unlink operation is required or supported by the OS.
             // As long as all instances are properly dropped, no leaks will occur,
@@ -189,7 +189,7 @@ mod tests {
         let master_buffer = master_shm.as_slice();
         assert_eq!(master_buffer[0], 0xAA);
         assert_eq!(master_buffer[1023], 0xFF);
-        
+
         // Cleanup after test
         drop(client_shm);
         drop(master_shm);
@@ -221,7 +221,7 @@ mod tests {
         // Second creation with the identical identifier
         // If handles were leaked or not released properly, this might fail or map to old data.
         let shm2 = FerrumShm::create(unique_shm_id, allocation_size).unwrap();
-        
+
         // Since it's a new allocation, the state should default to 0 (Idle)
         assert_eq!(shm2.get_state(), 0);
 

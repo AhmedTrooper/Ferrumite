@@ -94,9 +94,7 @@ impl DeepLinkConfig {
     fn looks_like_deep_link(&self, arg: &str) -> bool {
         if let Some((scheme, _)) = arg.split_once("://") {
             let lower = scheme.to_ascii_lowercase();
-            self.schemes
-                .iter()
-                .any(|s| s.eq_ignore_ascii_case(&lower))
+            self.schemes.iter().any(|s| s.eq_ignore_ascii_case(&lower))
         } else {
             false
         }
@@ -216,11 +214,14 @@ pub fn acquire(
                         return Err(SingleInstanceError::MetaWrite(
                             meta_path.clone(),
                             e.to_string(),
-                        ))
+                        ));
                     }
                 };
                 if let Err(e) = f.write_all(&bytes) {
-                    return Err(SingleInstanceError::MetaWrite(meta_path.clone(), e.to_string()));
+                    return Err(SingleInstanceError::MetaWrite(
+                        meta_path.clone(),
+                        e.to_string(),
+                    ));
                 }
             }
 
@@ -247,11 +248,12 @@ pub fn acquire(
                         match current_server.accept() {
                             Ok((_, payload)) => {
                                 let split = split_deep_links(&payload.argv, &deep_links_for_thread);
-                                let _ = tx_for_thread.send(SingleInstanceEvent::SecondaryLaunched {
-                                    from_pid: payload.pid,
-                                    argv: payload.argv,
-                                    deep_links: split.deep_links,
-                                });
+                                let _ =
+                                    tx_for_thread.send(SingleInstanceEvent::SecondaryLaunched {
+                                        from_pid: payload.pid,
+                                        argv: payload.argv,
+                                        deep_links: split.deep_links,
+                                    });
                             }
                             Err(e) => {
                                 tracing::warn!(?e, "single-instance one-shot server accept failed");
@@ -271,7 +273,9 @@ pub fn acquire(
                             "state": "rebind",
                         });
                         if let Ok(mut f) = std::fs::File::create(&meta_path_for_thread) {
-                            let _ = f.write_all(&serde_json::to_vec(&tombstone_meta).unwrap_or_default());
+                            let _ = f.write_all(
+                                &serde_json::to_vec(&tombstone_meta).unwrap_or_default(),
+                            );
                         }
                         match ipc_channel::ipc::IpcOneShotServer::<SecondaryPayload>::new() {
                             Ok((s, name)) => {
@@ -310,17 +314,14 @@ pub fn acquire(
         }
         Err(platform::PlatformLockError::AlreadyHeld) => {
             // We're secondary. Read meta, connect, ship argv, exit.
-            let bytes = std::fs::read(&meta_path).map_err(|e| {
-                SingleInstanceError::NoPrimary(meta_path.clone(), e.to_string())
-            })?;
-            let meta: serde_json::Value =
-                serde_json::from_slice(&bytes).map_err(|e| SingleInstanceError::MetaRead(e.to_string()))?;
+            let bytes = std::fs::read(&meta_path)
+                .map_err(|e| SingleInstanceError::NoPrimary(meta_path.clone(), e.to_string()))?;
+            let meta: serde_json::Value = serde_json::from_slice(&bytes)
+                .map_err(|e| SingleInstanceError::MetaRead(e.to_string()))?;
             let channel_name = meta
                 .get("channel_name")
                 .and_then(|v| v.as_str())
-                .ok_or_else(|| {
-                    SingleInstanceError::MetaRead("missing channel_name".into())
-                })?
+                .ok_or_else(|| SingleInstanceError::MetaRead("missing channel_name".into()))?
                 .to_string();
             if channel_name.is_empty() {
                 return Err(SingleInstanceError::NoPrimary(
@@ -499,7 +500,10 @@ mod tests {
         let s = split_deep_links(&argv, &cfg);
         assert_eq!(
             s.deep_links,
-            vec!["myapp://open?id=42".to_string(), "myapp://settings".to_string()]
+            vec![
+                "myapp://open?id=42".to_string(),
+                "myapp://settings".to_string()
+            ]
         );
         assert_eq!(
             s.plain,

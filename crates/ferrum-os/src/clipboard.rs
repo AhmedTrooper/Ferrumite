@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::config::OsServiceConfig;
 use crate::error::{OsError, OsResult};
@@ -23,7 +23,11 @@ impl ClipboardImage {
     /// either dimension is zero.
     pub fn new(width: u32, height: u32, rgba: Vec<u8>, cfg: &OsServiceConfig) -> OsResult<Self> {
         validate_clipboard_image(width, height, rgba.len(), cfg)?;
-        Ok(Self { width, height, rgba })
+        Ok(Self {
+            width,
+            height,
+            rgba,
+        })
     }
 
     /// Encode to the wire format (`width`, `height`, `rgba_base64`).
@@ -32,7 +36,12 @@ impl ClipboardImage {
     }
 
     /// Decode from the wire format.
-    pub fn from_wire(width: u32, height: u32, rgba_base64: &str, cfg: &OsServiceConfig) -> OsResult<Self> {
+    pub fn from_wire(
+        width: u32,
+        height: u32,
+        rgba_base64: &str,
+        cfg: &OsServiceConfig,
+    ) -> OsResult<Self> {
         let bytes = BASE64
             .decode(rgba_base64)
             .map_err(|e| OsError::InvalidPayload(format!("base64 decode: {e}")))?;
@@ -54,12 +63,12 @@ pub fn validate_clipboard_image(
             "clipboard image dimensions must be non-zero (got {width}x{height})"
         )));
     }
-    let pixels = (width as u64)
-        .checked_mul(height as u64)
-        .ok_or_else(|| OsError::InvalidPayload("clipboard image: pixel count overflows u64".into()))?;
-    let bytes_required = pixels
-        .checked_mul(4)
-        .ok_or_else(|| OsError::InvalidPayload("clipboard image: byte count overflows u64".into()))?;
+    let pixels = (width as u64).checked_mul(height as u64).ok_or_else(|| {
+        OsError::InvalidPayload("clipboard image: pixel count overflows u64".into())
+    })?;
+    let bytes_required = pixels.checked_mul(4).ok_or_else(|| {
+        OsError::InvalidPayload("clipboard image: byte count overflows u64".into())
+    })?;
     if pixels > cfg.max_clipboard_image_pixels {
         return Err(OsError::InvalidPayload(format!(
             "clipboard image has {pixels} pixels, exceeds limit {}",
@@ -133,7 +142,11 @@ impl ClipboardService {
                 let height = img.height as u32;
                 let bytes = img.bytes.into_owned();
                 match validate_clipboard_image(width, height, bytes.len(), &self.config) {
-                    Ok(()) => Ok(Some(ClipboardImage { width, height, rgba: bytes })),
+                    Ok(()) => Ok(Some(ClipboardImage {
+                        width,
+                        height,
+                        rgba: bytes,
+                    })),
                     Err(OsError::InvalidPayload(msg)) => {
                         tracing::warn!(reason = %msg, "clipboard read_image rejected by size cap");
                         Ok(None)
@@ -235,7 +248,13 @@ mod tests {
     #[test]
     fn wire_roundtrip() {
         let cfg = cfg_with(64, 64);
-        let img = ClipboardImage::new(2, 2, vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16], &cfg).unwrap();
+        let img = ClipboardImage::new(
+            2,
+            2,
+            vec![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+            &cfg,
+        )
+        .unwrap();
         let (w, h, b64) = img.to_wire();
         let decoded = ClipboardImage::from_wire(w, h, &b64, &cfg).unwrap();
         assert_eq!(img, decoded);

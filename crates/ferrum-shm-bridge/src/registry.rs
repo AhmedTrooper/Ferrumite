@@ -1,7 +1,7 @@
 //! `ShmRegistry` — process-local map of allocated SHM segments keyed by OS id.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use dashmap::DashMap;
 use ferrum_shm::{FerrumShm, ShmState};
@@ -76,7 +76,12 @@ impl ShmRegistry {
         let version = self.next_version.fetch_add(1, Ordering::Relaxed);
         self.segments.insert(
             id.clone(),
-            SegmentRecord { shm: Arc::new(shm), byte_len, owner_pid, version },
+            SegmentRecord {
+                shm: Arc::new(shm),
+                byte_len,
+                owner_pid,
+                version,
+            },
         );
 
         Ok(ShmHandle::new(id, byte_len, owner_pid))
@@ -113,7 +118,12 @@ impl ShmRegistry {
         let version = self.next_version.fetch_add(1, Ordering::Relaxed);
         self.segments.insert(
             os_id.to_string(),
-            SegmentRecord { shm: Arc::new(shm), byte_len, owner_pid, version },
+            SegmentRecord {
+                shm: Arc::new(shm),
+                byte_len,
+                owner_pid,
+                version,
+            },
         );
         Ok(ShmHandle::new(os_id, byte_len, owner_pid))
     }
@@ -139,7 +149,12 @@ impl ShmRegistry {
             .segments
             .get(id)
             .ok_or_else(|| ShmError::NotFound(id.to_string()))?;
-        Ok(ShmSegmentMeta::new(id, rec.byte_len, rec.owner_pid, rec.version))
+        Ok(ShmSegmentMeta::new(
+            id,
+            rec.byte_len,
+            rec.owner_pid,
+            rec.version,
+        ))
     }
 
     pub fn free(&self, id: &str) -> ShmResult<()> {

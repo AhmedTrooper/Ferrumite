@@ -95,7 +95,9 @@ fn pick_from_config(cfg: &ProxyConfig) -> Option<ProxyDecision> {
     if matches!(cfg.kind, ProxySourceKind::Off) {
         return Some(ProxyDecision::Direct);
     }
-    cfg.fallback.as_ref().map(|u| ProxyDecision::Proxy(u.clone()))
+    cfg.fallback
+        .as_ref()
+        .map(|u| ProxyDecision::Proxy(u.clone()))
 }
 
 /// Default resolver — backed by four in-memory configs.
@@ -145,10 +147,7 @@ impl StaticResolver {
 }
 
 impl ProxyResolver for StaticResolver {
-    fn resolve_window(
-        &self,
-        window_label: Option<&str>,
-    ) -> ProxyResult<Option<ProxyDecision>> {
+    fn resolve_window(&self, window_label: Option<&str>) -> ProxyResult<Option<ProxyDecision>> {
         if let Some(cfg) = self.window.read().as_ref() {
             if cfg.scope_id.is_none() || cfg.scope_id.as_deref() == window_label {
                 return Ok(pick_from_config(cfg));
@@ -178,9 +177,7 @@ pub fn parse_pac_directive(s: &str) -> ProxyDecision {
             direct = true;
             continue;
         }
-        let (kind, rest) = token
-            .split_once(char::is_whitespace)
-            .unwrap_or((token, ""));
+        let (kind, rest) = token.split_once(char::is_whitespace).unwrap_or((token, ""));
         let rest = rest.trim();
         if rest.is_empty() {
             continue;

@@ -54,7 +54,10 @@ fn add_two_numbers() {
 #[test]
 fn add_missing_arg_errors() {
     let e = add(json!({ "a": 2 })).expect_err("should fail");
-    assert_eq!(e["err"], json!("failed to parse argument 'b': invalid type: null, expected i64"));
+    assert_eq!(
+        e["err"],
+        json!("failed to parse argument 'b': invalid type: null, expected i64")
+    );
 }
 
 #[test]

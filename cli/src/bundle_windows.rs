@@ -133,9 +133,9 @@ pub fn parse_windows_bundle_opts(args: &[String]) -> Result<WindowsBundleOptions
                 i += 1;
             }
             "--cert-pfx-password" => {
-                let v = args.get(i + 1).ok_or_else(|| {
-                    "missing value for --cert-pfx-password".to_string()
-                })?;
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --cert-pfx-password".to_string())?;
                 if v.is_empty() {
                     return Err("--cert-pfx-password requires a non-empty value".into());
                 }
@@ -155,9 +155,9 @@ pub fn parse_windows_bundle_opts(args: &[String]) -> Result<WindowsBundleOptions
                 i += 1;
             }
             "--cert-thumbprint" => {
-                let v = args.get(i + 1).ok_or_else(|| {
-                    "missing value for --cert-thumbprint".to_string()
-                })?;
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --cert-thumbprint".to_string())?;
                 if v.is_empty() {
                     return Err("--cert-thumbprint requires a non-empty value".into());
                 }
@@ -191,9 +191,9 @@ pub fn parse_windows_bundle_opts(args: &[String]) -> Result<WindowsBundleOptions
                 i += 1;
             }
             "--timestamp-url" => {
-                let v = args.get(i + 1).ok_or_else(|| {
-                    "missing value for --timestamp-url".to_string()
-                })?;
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --timestamp-url".to_string())?;
                 if v.is_empty() {
                     return Err("--timestamp-url requires a non-empty URL".into());
                 }
@@ -227,13 +227,11 @@ pub fn parse_windows_bundle_opts(args: &[String]) -> Result<WindowsBundleOptions
                 i += 1;
             }
             "--publisher-display-name" => {
-                let v = args.get(i + 1).ok_or_else(|| {
-                    "missing value for --publisher-display-name".to_string()
-                })?;
+                let v = args
+                    .get(i + 1)
+                    .ok_or_else(|| "missing value for --publisher-display-name".to_string())?;
                 if v.is_empty() {
-                    return Err(
-                        "--publisher-display-name requires a non-empty value".into(),
-                    );
+                    return Err("--publisher-display-name requires a non-empty value".into());
                 }
                 opts.publisher_display_name = Some(v.clone());
                 i += 2;
@@ -241,9 +239,7 @@ pub fn parse_windows_bundle_opts(args: &[String]) -> Result<WindowsBundleOptions
             v if v.starts_with("--publisher-display-name=") => {
                 let val = &v["--publisher-display-name=".len()..];
                 if val.is_empty() {
-                    return Err(
-                        "--publisher-display-name requires a non-empty value".into(),
-                    );
+                    return Err("--publisher-display-name requires a non-empty value".into());
                 }
                 opts.publisher_display_name = Some(val.to_string());
                 i += 1;
@@ -265,9 +261,7 @@ pub fn parse_windows_bundle_opts(args: &[String]) -> Result<WindowsBundleOptions
     // overlap; we reject the combination to avoid ambiguity in CI
     // logs.
     if opts.cert_pfx.is_some() && opts.cert_thumbprint.is_some() {
-        return Err(
-            "--cert-pfx and --cert-thumbprint are mutually exclusive (pick one)".into(),
-        );
+        return Err("--cert-pfx and --cert-thumbprint are mutually exclusive (pick one)".into());
     }
 
     Ok(opts)
@@ -332,10 +326,7 @@ pub fn merge_from_config(opts: &mut WindowsBundleOptions, config: &serde_json::V
 /// artifact. The set of artifacts to sign is decided by the caller —
 /// this helper centralises the `signtool` invocations and
 /// cross-platform guard.
-pub fn run_post_bundle(
-    artifacts: &[PathBuf],
-    opts: &WindowsBundleOptions,
-) -> Result<(), String> {
+pub fn run_post_bundle(artifacts: &[PathBuf], opts: &WindowsBundleOptions) -> Result<(), String> {
     if !cfg!(target_os = "windows") {
         if opts.active() {
             return Err(format!(
@@ -385,11 +376,9 @@ pub fn build_msix_layout(
 ) -> Result<PathBuf, String> {
     let layout = stage_dir.join("msix_layout");
     if layout.exists() {
-        fs::remove_dir_all(&layout)
-            .map_err(|e| format!("clean {}: {e}", layout.display()))?;
+        fs::remove_dir_all(&layout).map_err(|e| format!("clean {}: {e}", layout.display()))?;
     }
-    fs::create_dir_all(&layout)
-        .map_err(|e| format!("create {}: {e}", layout.display()))?;
+    fs::create_dir_all(&layout).map_err(|e| format!("create {}: {e}", layout.display()))?;
 
     // Mirror the staging tree into the MSIX layout. `makeappx pack
     // /d` ships whatever lives under the layout directory verbatim,
@@ -398,7 +387,8 @@ pub fn build_msix_layout(
     // paranoid).
     copy_dir_skipping(stage_dir, &layout, &["msix_layout"])?;
 
-    let manifest = render_appx_manifest(app_name, app_version, opts, publisher_display_name, schemes);
+    let manifest =
+        render_appx_manifest(app_name, app_version, opts, publisher_display_name, schemes);
     fs::write(layout.join("AppxManifest.xml"), manifest)
         .map_err(|e| format!("write AppxManifest.xml: {e}"))?;
 
@@ -506,9 +496,7 @@ fn to_msix_version(v: &str) -> String {
             // MSIX allows only digits per segment — strip everything
             // else so the build doesn't fail loudly on
             // `1.2.3-beta1`.
-            p.chars()
-                .filter(|c| c.is_ascii_digit())
-                .collect::<String>()
+            p.chars().filter(|c| c.is_ascii_digit()).collect::<String>()
         })
         .map(|s| if s.is_empty() { "0".to_string() } else { s })
         .collect();
@@ -534,15 +522,13 @@ fn escape_xml(s: &str) -> String {
 }
 
 /// Run `makeappx.exe pack /d <layout> /p <out>`.
-pub fn run_makeappx(
-    layout: &Path,
-    output: &Path,
-    dry_run: bool,
-) -> Result<(), String> {
+pub fn run_makeappx(layout: &Path, output: &Path, dry_run: bool) -> Result<(), String> {
     let mut cmd = Command::new("makeappx.exe");
     cmd.arg("pack")
-        .arg("/d").arg(layout)
-        .arg("/p").arg(output)
+        .arg("/d")
+        .arg(layout)
+        .arg("/p")
+        .arg(output)
         .arg("/o"); // overwrite existing
     if dry_run {
         println!("   [dry-run] makeappx.exe {}", format_command(&cmd));
@@ -580,16 +566,13 @@ pub fn build_wix_source(
 ) -> Result<PathBuf, String> {
     let wix_dir = stage_dir.join("wix");
     if wix_dir.exists() {
-        fs::remove_dir_all(&wix_dir)
-            .map_err(|e| format!("clean {}: {e}", wix_dir.display()))?;
+        fs::remove_dir_all(&wix_dir).map_err(|e| format!("clean {}: {e}", wix_dir.display()))?;
     }
-    fs::create_dir_all(&wix_dir)
-        .map_err(|e| format!("create {}: {e}", wix_dir.display()))?;
+    fs::create_dir_all(&wix_dir).map_err(|e| format!("create {}: {e}", wix_dir.display()))?;
 
     let wxs = render_wix_product(app_name, app_version, app_exe, schemes);
     let wxs_path = wix_dir.join(format!("{}.wxs", app_name));
-    fs::write(&wxs_path, wxs)
-        .map_err(|e| format!("write {}: {e}", wxs_path.display()))?;
+    fs::write(&wxs_path, wxs).map_err(|e| format!("write {}: {e}", wxs_path.display()))?;
 
     Ok(wix_dir)
 }
@@ -696,11 +679,7 @@ pub fn render_nsis_protocol_install(app_exe: &str, schemes: &[String]) -> String
 }
 
 /// Run `candle.exe -out <wixobj> <wxs>`.
-pub fn run_candle(
-    wxs_path: &Path,
-    wixobj_dir: &Path,
-    dry_run: bool,
-) -> Result<PathBuf, String> {
+pub fn run_candle(wxs_path: &Path, wixobj_dir: &Path, dry_run: bool) -> Result<PathBuf, String> {
     let obj_path = wixobj_dir.join(format!(
         "{}.wixobj",
         wxs_path
@@ -731,15 +710,13 @@ pub fn run_candle(
 }
 
 /// Run `light.exe -ext WixUIExtension -cultures:en-US -out <msi> <wixobj>`.
-pub fn run_light(
-    wixobj: &Path,
-    msi_path: &Path,
-    dry_run: bool,
-) -> Result<(), String> {
+pub fn run_light(wixobj: &Path, msi_path: &Path, dry_run: bool) -> Result<(), String> {
     let mut cmd = Command::new("light.exe");
-    cmd.arg("-ext").arg("WixUIExtension")
+    cmd.arg("-ext")
+        .arg("WixUIExtension")
         .arg("-cultures:en-US")
-        .arg("-out").arg(msi_path)
+        .arg("-out")
+        .arg(msi_path)
         .arg(wixobj);
     if dry_run {
         println!("   [dry-run] light.exe {}", format_command(&cmd));
@@ -837,16 +814,8 @@ pub fn signtool_sign(artifact: &Path, opts: &WindowsBundleOptions) -> Result<(),
 // Helpers
 // ---------------------------------------------------------------------------
 
-fn copy_dir_skipping(
-    src: &Path,
-    dst: &Path,
-    skip_components: &[&str],
-) -> Result<(), String> {
-    fn recurse(
-        src: &Path,
-        dst: &Path,
-        skip: &[&str],
-    ) -> Result<(), String> {
+fn copy_dir_skipping(src: &Path, dst: &Path, skip_components: &[&str]) -> Result<(), String> {
+    fn recurse(src: &Path, dst: &Path, skip: &[&str]) -> Result<(), String> {
         fs::create_dir_all(dst).map_err(|e| format!("create {}: {e}", dst.display()))?;
         for entry in fs::read_dir(src)
             .map_err(|e| format!("read_dir {}: {e}", src.display()))?
@@ -870,7 +839,8 @@ fn copy_dir_skipping(
                 // reliably anyway.
                 continue;
             } else {
-                fs::copy(&sp, &dp).map_err(|e| format!("copy {} -> {}: {e}", sp.display(), dp.display()))?;
+                fs::copy(&sp, &dp)
+                    .map_err(|e| format!("copy {} -> {}: {e}", sp.display(), dp.display()))?;
             }
         }
         Ok(())
@@ -933,7 +903,10 @@ mod tests {
             s("--dry-run"),
         ];
         let opts = parse_windows_bundle_opts(&args).unwrap();
-        assert_eq!(opts.cert_pfx.as_deref().unwrap().to_str().unwrap(), "C:/certs/foo.pfx");
+        assert_eq!(
+            opts.cert_pfx.as_deref().unwrap().to_str().unwrap(),
+            "C:/certs/foo.pfx"
+        );
         assert_eq!(opts.cert_pfx_password.as_deref(), Some("hunter2"));
         assert_eq!(
             opts.timestamp_url.as_deref(),
@@ -952,10 +925,7 @@ mod tests {
             s("--timestamp-url=http://ts.sectigo.com"),
         ];
         let opts = parse_windows_bundle_opts(&args).unwrap();
-        assert_eq!(
-            opts.cert_thumbprint.as_deref(),
-            Some("abcdef0123456789")
-        );
+        assert_eq!(opts.cert_thumbprint.as_deref(), Some("abcdef0123456789"));
         assert_eq!(opts.cert_store.as_deref(), Some("Root"));
         assert_eq!(opts.timestamp_url.as_deref(), Some("http://ts.sectigo.com"));
     }
@@ -1047,13 +1017,7 @@ mod tests {
     #[test]
     fn appx_manifest_registers_protocol_extensions() {
         let opts = WindowsBundleOptions::default();
-        let xml = render_appx_manifest(
-            "myapp",
-            "1.0.0",
-            &opts,
-            "My App",
-            &["myapp".to_string()],
-        );
+        let xml = render_appx_manifest("myapp", "1.0.0", &opts, "My App", &["myapp".to_string()]);
         assert!(xml.contains("Category=\"windows.protocol\""));
         assert!(xml.contains("<uap:Protocol Name=\"myapp\" />"));
     }
@@ -1085,7 +1049,10 @@ mod tests {
 
     #[test]
     fn escape_xml_handles_reserved_chars() {
-        assert_eq!(escape_xml("a&b<c>d\"e'f"), "a&amp;b&lt;c&gt;d&quot;e&apos;f");
+        assert_eq!(
+            escape_xml("a&b<c>d\"e'f"),
+            "a&amp;b&lt;c&gt;d&quot;e&apos;f"
+        );
     }
 
     #[test]
@@ -1136,10 +1103,7 @@ mod tests {
         assert_eq!(opts.cert_store.as_deref(), Some("Root"));
         assert_eq!(opts.publisher.as_deref(), Some("CN=Foo"));
         assert_eq!(opts.publisher_display_name.as_deref(), Some("Foo Inc"));
-        assert_eq!(
-            opts.timestamp_url.as_deref(),
-            Some("http://ts.example")
-        );
+        assert_eq!(opts.timestamp_url.as_deref(), Some("http://ts.example"));
         assert_eq!(
             opts.cert_pfx.as_deref().unwrap().to_str().unwrap(),
             "C:\\certs\\x.pfx"
@@ -1182,7 +1146,10 @@ mod tests {
         let args = vec![s("--cert-pfx-password-empty"), s("--cert-pfx"), s("/x.pfx")];
         let opts = parse_windows_bundle_opts(&args).unwrap();
         assert!(opts.cert_pfx_password_empty);
-        assert_eq!(opts.cert_pfx.as_deref().unwrap().to_str().unwrap(), "/x.pfx");
+        assert_eq!(
+            opts.cert_pfx.as_deref().unwrap().to_str().unwrap(),
+            "/x.pfx"
+        );
     }
 
     #[test]

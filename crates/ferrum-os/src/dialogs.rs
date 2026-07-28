@@ -107,21 +107,31 @@ impl DialogService {
     }
 
     fn title<'a>(&'a self, title: &'a Option<String>) -> &'a str {
-        title.as_deref().unwrap_or(&self.config.default_dialog_title)
+        title
+            .as_deref()
+            .unwrap_or(&self.config.default_dialog_title)
     }
 
     /// Show an open-file dialog. Returns `Ok(None)` when the user
     /// cancels.
     pub fn open_file(&self, opts: OpenFileOpts) -> OsResult<Option<PathBuf>> {
         let dlg = build_file_dialog(self.title(&opts.title), &opts.filters);
-        let dlg = with_initial(dlg, opts.initial_directory.as_ref(), opts.initial_file_name.as_ref());
+        let dlg = with_initial(
+            dlg,
+            opts.initial_directory.as_ref(),
+            opts.initial_file_name.as_ref(),
+        );
         Ok(dlg.pick_file())
     }
 
     /// Show a multi-select open-file dialog.
     pub fn open_files(&self, opts: OpenFileOpts) -> OsResult<Option<Vec<PathBuf>>> {
         let dlg = build_file_dialog(self.title(&opts.title), &opts.filters);
-        let dlg = with_initial(dlg, opts.initial_directory.as_ref(), opts.initial_file_name.as_ref());
+        let dlg = with_initial(
+            dlg,
+            opts.initial_directory.as_ref(),
+            opts.initial_file_name.as_ref(),
+        );
         Ok(dlg.pick_files())
     }
 
@@ -183,10 +193,16 @@ impl DialogService {
             dlg = dlg.set_buttons(typed.unwrap());
         }
         if let Some(idx) = opts.default_button {
-            tracing::debug!(button_index = idx, "default button requested (rfd uses platform default)");
+            tracing::debug!(
+                button_index = idx,
+                "default button requested (rfd uses platform default)"
+            );
         }
         if let Some(idx) = opts.cancel_button {
-            tracing::debug!(button_index = idx, "cancel button requested (rfd uses platform default)");
+            tracing::debug!(
+                button_index = idx,
+                "cancel button requested (rfd uses platform default)"
+            );
         }
         let result = match dlg.show() {
             MessageDialogResult::Ok => MessageResponse::Ok,
@@ -253,16 +269,31 @@ mod tests {
 
     #[test]
     fn dialog_filter_comparison() {
-        let a = DialogFilter { name: "text".into(), extensions: vec!["txt".into()] };
-        let b = DialogFilter { name: "text".into(), extensions: vec!["txt".into()] };
+        let a = DialogFilter {
+            name: "text".into(),
+            extensions: vec!["txt".into()],
+        };
+        let b = DialogFilter {
+            name: "text".into(),
+            extensions: vec!["txt".into()],
+        };
         assert_eq!(a, b);
     }
 
     #[test]
     fn message_level_kind_mapping() {
-        assert!(matches!(MessageLevelKind::Info.to_rfd(), MessageLevel::Info));
-        assert!(matches!(MessageLevelKind::Warning.to_rfd(), MessageLevel::Warning));
-        assert!(matches!(MessageLevelKind::Error.to_rfd(), MessageLevel::Error));
+        assert!(matches!(
+            MessageLevelKind::Info.to_rfd(),
+            MessageLevel::Info
+        ));
+        assert!(matches!(
+            MessageLevelKind::Warning.to_rfd(),
+            MessageLevel::Warning
+        ));
+        assert!(matches!(
+            MessageLevelKind::Error.to_rfd(),
+            MessageLevel::Error
+        ));
     }
 
     #[test]
@@ -276,7 +307,10 @@ mod tests {
     fn message_empty_body_rejected() {
         let cfg = Arc::new(OsServiceConfig::default());
         let svc = DialogService::new(cfg);
-        let res = svc.message(MessageOpts { message: String::new(), ..Default::default() });
+        let res = svc.message(MessageOpts {
+            message: String::new(),
+            ..Default::default()
+        });
         assert!(matches!(res, Err(OsError::InvalidArgument(_))));
     }
 

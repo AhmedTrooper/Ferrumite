@@ -40,7 +40,10 @@ pub fn meta_path(bundle_id: &str) -> PathBuf {
     dir.join(format!("{}.meta.json", safe))
 }
 
-pub fn try_acquire(path: &std::path::Path, _bundle_id: &str) -> Result<PlatformLock, PlatformLockError> {
+pub fn try_acquire(
+    path: &std::path::Path,
+    _bundle_id: &str,
+) -> Result<PlatformLock, PlatformLockError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(map_io)?;
     }

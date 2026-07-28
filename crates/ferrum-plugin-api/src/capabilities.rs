@@ -33,7 +33,10 @@ impl CapabilityMask {
                 "network:fetch" => mask |= Capabilities::NETWORK_HTTP,
                 "clipboard" => mask |= Capabilities::SYSTEM_CLIPBOARD,
                 _ => {
-                    eprintln!("[Capabilities] Warning: Unknown permission '{}' requested. Failing closed for this bit.", id);
+                    eprintln!(
+                        "[Capabilities] Warning: Unknown permission '{}' requested. Failing closed for this bit.",
+                        id
+                    );
                 }
             }
         }

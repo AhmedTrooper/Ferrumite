@@ -1,7 +1,7 @@
 use headers::{ContentLength, ContentType, HeaderMapExt};
 use servo::protocol_handler::{
-    DoneChannel, FetchContext, HttpStatus, ProtocolHandler, Request, ResourceFetchTiming,
-    Response, ResponseBody,
+    DoneChannel, FetchContext, HttpStatus, ProtocolHandler, Request, ResourceFetchTiming, Response,
+    ResponseBody,
 };
 use std::future::{Future, ready};
 use std::path::{Component, Path, PathBuf};
@@ -15,11 +15,14 @@ pub struct FerrumProtocolHandler {
 
 impl FerrumProtocolHandler {
     pub fn new(asset_root: PathBuf) -> Result<Self, String> {
-        let asset_root = asset_root
-            .canonicalize()
-            .map_err(|error| format!("canonicalize asset root {}: {error}", asset_root.display()))?;
+        let asset_root = asset_root.canonicalize().map_err(|error| {
+            format!("canonicalize asset root {}: {error}", asset_root.display())
+        })?;
         if !asset_root.is_dir() {
-            return Err(format!("asset root {} is not a directory", asset_root.display()));
+            return Err(format!(
+                "asset root {} is not a directory",
+                asset_root.display()
+            ));
         }
         Ok(Self { asset_root })
     }
@@ -76,10 +79,22 @@ impl ProtocolHandler for FerrumProtocolHandler {
         }
 
         let Some(path) = self.resolve_path(request.current_url().as_url()) else {
-            return Box::pin(ready(Self::response(request, 404, b"Not Found", Vec::new(), 0)));
+            return Box::pin(ready(Self::response(
+                request,
+                404,
+                b"Not Found",
+                Vec::new(),
+                0,
+            )));
         };
         let Ok(bytes) = std::fs::read(&path) else {
-            return Box::pin(ready(Self::response(request, 404, b"Not Found", Vec::new(), 0)));
+            return Box::pin(ready(Self::response(
+                request,
+                404,
+                b"Not Found",
+                Vec::new(),
+                0,
+            )));
         };
         let content_length = bytes.len() as u64;
         let mut response = Self::response(

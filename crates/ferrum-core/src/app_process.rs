@@ -19,21 +19,20 @@ use std::sync::{Arc, Mutex};
 
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
-    CloseConfirmPayload, CommandRequest, ConfigChangeWireOrigin,
-    ConfigChangedPayload, ConfigScope, HandshakeMessage, MessageHeader, MessageType,
-    NotificationEventPayload, ProcessEventPayload, SecurityPolicyPayload, WindowCommandPayload,
-    WindowConfig, WindowCreatePayload, WindowEventKind, WindowEventPayload,
-    WindowQueryResultPayload,
+    CloseConfirmPayload, CommandRequest, ConfigChangeWireOrigin, ConfigChangedPayload, ConfigScope,
+    HandshakeMessage, MessageHeader, MessageType, NotificationEventPayload, ProcessEventPayload,
+    SecurityPolicyPayload, WindowCommandPayload, WindowConfig, WindowCreatePayload,
+    WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
 
-use servo::{
-    InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction,
-    MouseButtonEvent, NavigationRequest, Preferences, RenderingContext, Servo, ServoBuilder,
-    UserContentManager, UserScript, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate,
-    WebViewPoint, WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
-};
 use servo::protocol_handler::ProtocolRegistry;
+use servo::{
+    InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
+    NavigationRequest, Preferences, RenderingContext, Servo, ServoBuilder, UserContentManager,
+    UserScript, WebResourceLoad, WebView, WebViewBuilder, WebViewDelegate, WebViewPoint,
+    WheelDelta, WheelEvent, WheelMode, WindowRenderingContext,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::{LogicalPosition, LogicalSize};
 use winit::event::{ElementState, MouseScrollDelta, WindowEvent as WinitWindowEvent};
@@ -110,10 +109,7 @@ fn attrs_from_config(cfg: &WindowConfig) -> WindowAttributes {
 ///
 /// `None` is treated as "explicitly no vibrancy" so callers can clear a
 /// previously-applied effect by setting the field to `"none"`.
-pub fn apply_vibrancy_for_cfg<W: HasWindowHandle>(
-    window: &W,
-    cfg: &WindowConfig,
-) {
+pub fn apply_vibrancy_for_cfg<W: HasWindowHandle>(window: &W, cfg: &WindowConfig) {
     let Some(vibrancy) = cfg.vibrancy.as_deref() else {
         return;
     };
@@ -177,7 +173,7 @@ pub fn apply_vibrancy_for_str<W: HasWindowHandle>(window: &W, vibrancy: &str) {
 
 #[cfg(target_os = "macos")]
 fn apply_vibrancy_macos<W: HasWindowHandle>(window: &W, name: &str) {
-    use window_vibrancy::{apply_vibrancy, NSVisualEffectMaterial};
+    use window_vibrancy::{NSVisualEffectMaterial, apply_vibrancy};
     let material = match name {
         "sidebar" => NSVisualEffectMaterial::Sidebar,
         "header-view" => NSVisualEffectMaterial::HeaderView,
@@ -220,7 +216,6 @@ pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
     println!("[App] Handshake complete, entering winit EventLoop.");
     let _ = std::io::Write::flush(&mut std::io::stdout());
 
-
     println!("[App] Building winit EventLoop...");
     let _ = std::io::Write::flush(&mut std::io::stdout());
     let event_loop = EventLoop::<AppEvent>::with_user_event()
@@ -236,7 +231,10 @@ pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
     std::thread::spawn(move || {
         println!("[App] my_receiver thread spawned");
         while let Ok(packet) = my_receiver.recv() {
-            println!("[App] my_receiver thread received packet of len {}", packet.len());
+            println!(
+                "[App] my_receiver thread received packet of len {}",
+                packet.len()
+            );
             incoming_for_thread.lock().unwrap().push(packet);
             let res = proxy_for_thread.send_event(AppEvent::Wake);
             println!("[App] send_event(Wake) result: {:?}", res);
@@ -398,10 +396,7 @@ impl WindowRegistry {
     }
 
     fn cursor_pos(&self, wid: WindowId) -> (f64, f64) {
-        self.cursor_pos
-            .get(&wid)
-            .copied()
-            .unwrap_or((0.0, 0.0))
+        self.cursor_pos.get(&wid).copied().unwrap_or((0.0, 0.0))
     }
 
     fn set_cursor_pos(&mut self, wid: WindowId, x: f64, y: f64) {
@@ -472,14 +467,18 @@ impl AppProcess {
             },
             global_hotkey_manager: global_hotkey::GlobalHotKeyManager::new().ok(),
             global_hotkeys: std::collections::HashMap::new(),
-            window_states: crate::window_state::load_window_states(&crate::window_state::window_state_file_path()),
+            window_states: crate::window_state::load_window_states(
+                &crate::window_state::window_state_file_path(),
+            ),
             window_state_dirty: false,
             last_window_state_change: None,
         }
     }
 
     fn update_window_state(&mut self, label: &str) {
-        let Some(entry) = self.registry.get(label) else { return };
+        let Some(entry) = self.registry.get(label) else {
+            return;
+        };
         if !entry.config.remember_state {
             return;
         }
@@ -515,7 +514,7 @@ impl AppProcess {
                     continue;
                 }
             };
-            
+
             if let Some(size) = pending_resize {
                 if let Some(entry) = self.registry.get_mut(&label) {
                     entry.webview.resize(size);
@@ -529,18 +528,19 @@ impl AppProcess {
                     })),
                 );
             }
-            
+
             if let Some(position) = pending_mousemove {
                 if let Some(entry) = self.registry.get_mut(&label) {
                     let point = WebViewPoint::Device(servo::DevicePoint::new(
                         position.x as f32,
                         position.y as f32,
                     ));
-                    let _ = entry.webview
-                        .notify_input_event(InputEvent::MouseMove(servo::MouseMoveEvent::new(point)));
+                    let _ = entry.webview.notify_input_event(InputEvent::MouseMove(
+                        servo::MouseMoveEvent::new(point),
+                    ));
                 }
             }
-            
+
             if let Some(delta) = pending_scroll {
                 let (dx, dy, mode) = match delta {
                     MouseScrollDelta::LineDelta(x, y) => {
@@ -555,9 +555,12 @@ impl AppProcess {
                     mode,
                 };
                 let cursor = self.registry.cursor_pos(window_id);
-                let point = WebViewPoint::Device(servo::DevicePoint::new(cursor.0 as f32, cursor.1 as f32));
+                let point =
+                    WebViewPoint::Device(servo::DevicePoint::new(cursor.0 as f32, cursor.1 as f32));
                 if let Some(entry) = self.registry.get_mut(&label) {
-                    let _ = entry.webview.notify_input_event(InputEvent::Wheel(WheelEvent::new(wheel_delta, point)));
+                    let _ = entry
+                        .webview
+                        .notify_input_event(InputEvent::Wheel(WheelEvent::new(wheel_delta, point)));
                 }
             }
         }
@@ -589,7 +592,7 @@ impl AppProcess {
         for packet in packets.drain(..) {
             self.handle_ipc_packet(&packet);
         }
-        
+
         // Poll tray events and dispatch to WebViews
         while let Ok(event) = tray_icon::TrayIconEvent::receiver().try_recv() {
             let (kind, btn) = match &event {
@@ -600,7 +603,7 @@ impl AppProcess {
                         tray_icon::MouseButton::Middle => "middle",
                     };
                     ("click", Some(b.to_string()))
-                },
+                }
                 tray_icon::TrayIconEvent::DoubleClick { button, .. } => {
                     let b = match button {
                         tray_icon::MouseButton::Left => "left",
@@ -608,19 +611,20 @@ impl AppProcess {
                         tray_icon::MouseButton::Middle => "middle",
                     };
                     ("double-click", Some(b.to_string()))
-                },
+                }
                 tray_icon::TrayIconEvent::Enter { .. } => ("enter", None),
                 tray_icon::TrayIconEvent::Move { .. } => ("move", None),
                 tray_icon::TrayIconEvent::Leave { .. } => ("leave", None),
                 _ => ("unknown", None),
             };
-            
-            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { 
+
+            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload {
                 kind: kind.to_string(),
                 id: event.id().0.clone(),
                 button: btn,
             };
-            let body_str = serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
+            let body_str =
+                serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
             if self.registry.is_empty() {
                 // Forward to Main when zero windows exist (keep-alive mode).
                 if let Ok(payload_bytes) = serde_json::to_vec(&payload_struct) {
@@ -650,12 +654,13 @@ impl AppProcess {
             }
         }
         while let Ok(event) = tray_icon::menu::MenuEvent::receiver().try_recv() {
-            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload { 
+            let payload_struct = ferrum_ipc_protocol::messages::TrayEventPayload {
                 kind: "menu".to_string(),
                 id: event.id().0.clone(),
                 button: None,
             };
-            let body_str = serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
+            let body_str =
+                serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
             if self.registry.is_empty() {
                 if let Ok(payload_bytes) = serde_json::to_vec(&payload_struct) {
                     let seq = self.shared.alloc_seq();
@@ -689,7 +694,8 @@ impl AppProcess {
             let payload_struct = ferrum_ipc_protocol::messages::MenuEventPayload {
                 id: event.id().0.clone(),
             };
-            let body_str = serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
+            let body_str =
+                serde_json::to_string(&payload_struct).unwrap_or_else(|_| "null".to_string());
             if self.registry.is_empty() {
                 if let Ok(payload_bytes) = serde_json::to_vec(&payload_struct) {
                     let seq = self.shared.alloc_seq();
@@ -777,17 +783,27 @@ impl AppProcess {
         println!("[App] handle_ipc_packet called with len={}", packet.len());
         let header_size = std::mem::size_of::<MessageHeader>();
         if packet.len() < header_size {
-            println!("[App] handle_ipc_packet: packet len {} < header_size {}", packet.len(), header_size);
+            println!(
+                "[App] handle_ipc_packet: packet len {} < header_size {}",
+                packet.len(),
+                header_size
+            );
             return;
         }
         let header = match ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
             Ok(h) => h,
             Err(e) => {
-                println!("[App] handle_ipc_packet: deserialize_header failed: {:?}", e);
+                println!(
+                    "[App] handle_ipc_packet: deserialize_header failed: {:?}",
+                    e
+                );
                 return;
             }
         };
-        println!("[App] handle_ipc_packet: header deserialized msg_type={:?}", header.msg_type);
+        println!(
+            "[App] handle_ipc_packet: header deserialized msg_type={:?}",
+            header.msg_type
+        );
         let payload = &packet[header_size..];
         match header.msg_type {
             MessageType::ApplySecurityPolicy => {
@@ -807,9 +823,14 @@ impl AppProcess {
             MessageType::WindowCreate => {
                 match serde_json::from_slice::<WindowCreatePayload>(payload) {
                     Ok(p) => {
-                        println!("[App] handle_ipc_packet: WindowCreate received for label={}", p.config.label);
+                        println!(
+                            "[App] handle_ipc_packet: WindowCreate received for label={}",
+                            p.config.label
+                        );
                         if let Some(proxy) = self.proxy.as_ref() {
-                            if let Err(e) = proxy.send_event(AppEvent::CreateWindow(p.config, p.url)) {
+                            if let Err(e) =
+                                proxy.send_event(AppEvent::CreateWindow(p.config, p.url))
+                            {
                                 println!("[App] proxy.send_event failed: {e:?}");
                             }
                         } else {
@@ -836,10 +857,9 @@ impl AppProcess {
                 // registry and dispatch only to that one WebView; if no
                 // window matches, drop silently (no listener exists on
                 // other windows — there is nowhere else to send it).
-                if let Ok(p) =
-                    serde_json::from_slice::<ferrum_ipc_protocol::messages::EmitEventToPayload>(
-                        payload,
-                    )
+                if let Ok(p) = serde_json::from_slice::<
+                    ferrum_ipc_protocol::messages::EmitEventToPayload,
+                >(payload)
                 {
                     if let Some(entry) = self.registry.get(&p.target_label) {
                         // Reuse the broadcast dispatch path by synthesising the
@@ -849,10 +869,9 @@ impl AppProcess {
                         // whether the event arrived targeted or broadcast.
                         let name_bytes = p.name.as_bytes();
                         let name_len = name_bytes.len() as u32;
-                        let json_body = serde_json::to_vec(&p.data)
-                            .unwrap_or_else(|_| b"null".to_vec());
-                        let mut frame =
-                            Vec::with_capacity(4 + name_bytes.len() + json_body.len());
+                        let json_body =
+                            serde_json::to_vec(&p.data).unwrap_or_else(|_| b"null".to_vec());
+                        let mut frame = Vec::with_capacity(4 + name_bytes.len() + json_body.len());
                         frame.extend_from_slice(&name_len.to_be_bytes());
                         frame.extend_from_slice(name_bytes);
                         frame.extend_from_slice(&json_body);
@@ -879,7 +898,12 @@ impl AppProcess {
             _ => {
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {
-                        dispatch_packet_to_webview(&entry.webview, header.msg_type, payload, header.sequence_id);
+                        dispatch_packet_to_webview(
+                            &entry.webview,
+                            header.msg_type,
+                            payload,
+                            header.sequence_id,
+                        );
                     }
                 }
             }
@@ -915,7 +939,10 @@ impl AppProcess {
                             (false, String::new())
                         }
                     } else {
-                        (true, "tray not initialised; call tray:init first".to_string())
+                        (
+                            true,
+                            "tray not initialised; call tray:init first".to_string(),
+                        )
                     };
                     if is_err {
                         eprintln!("[App] tray:set-tooltip: {}", err_msg);
@@ -948,8 +975,12 @@ impl AppProcess {
                 }
                 "tray:set-menu" => {
                     if let Some(items_val) = cmd.args.get("items") {
-                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(items_val.clone()) {
-                            fn build_tray_menu(items: &[crate::menu::MenuItemConfig]) -> Result<tray_icon::menu::Menu, String> {
+                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(
+                            items_val.clone(),
+                        ) {
+                            fn build_tray_menu(
+                                items: &[crate::menu::MenuItemConfig],
+                            ) -> Result<tray_icon::menu::Menu, String> {
                                 let menu = tray_icon::menu::Menu::new();
                                 for item in items {
                                     if let Some(sub) = build_tray_menu_item(item)? {
@@ -958,23 +989,37 @@ impl AppProcess {
                                 }
                                 Ok(menu)
                             }
-                            fn build_tray_menu_item(item: &crate::menu::MenuItemConfig) -> Result<Option<Box<dyn tray_icon::menu::IsMenuItem>>, String> {
+                            fn build_tray_menu_item(
+                                item: &crate::menu::MenuItemConfig,
+                            ) -> Result<Option<Box<dyn tray_icon::menu::IsMenuItem>>, String>
+                            {
                                 if let Some(predef) = &item.predefined {
                                     let text = item.label.as_deref();
-                                    let p_item: Box<dyn tray_icon::menu::IsMenuItem> = match predef.to_lowercase().as_str() {
-                                        "separator" => Box::new(tray_icon::menu::PredefinedMenuItem::separator()),
-                                        "quit" => Box::new(tray_icon::menu::PredefinedMenuItem::quit(text)),
-                                        _ => Box::new(tray_icon::menu::PredefinedMenuItem::separator()),
-                                    };
+                                    let p_item: Box<dyn tray_icon::menu::IsMenuItem> =
+                                        match predef.to_lowercase().as_str() {
+                                            "separator" => Box::new(
+                                                tray_icon::menu::PredefinedMenuItem::separator(),
+                                            ),
+                                            "quit" => Box::new(
+                                                tray_icon::menu::PredefinedMenuItem::quit(text),
+                                            ),
+                                            _ => Box::new(
+                                                tray_icon::menu::PredefinedMenuItem::separator(),
+                                            ),
+                                        };
                                     return Ok(Some(p_item));
                                 }
-                                let id = item.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                                let id = item
+                                    .id
+                                    .clone()
+                                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                                 let label = item.label.as_deref().unwrap_or("");
                                 let enabled = item.enabled.unwrap_or(true);
-                                let m_item = tray_icon::menu::MenuItem::with_id(id, label, enabled, None);
+                                let m_item =
+                                    tray_icon::menu::MenuItem::with_id(id, label, enabled, None);
                                 Ok(Some(Box::new(m_item)))
                             }
-                            
+
                             if let Ok(menu) = build_tray_menu(&items) {
                                 if let Some(tray) = self.tray.as_mut() {
                                     tray.set_menu(Some(Box::new(menu)));
@@ -985,7 +1030,9 @@ impl AppProcess {
                 }
                 "menu:set" => {
                     if let Some(items_val) = cmd.args.get("items") {
-                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(items_val.clone()) {
+                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(
+                            items_val.clone(),
+                        ) {
                             if let Ok(menu) = crate::menu::build_muda_menu(&items) {
                                 #[cfg(target_os = "macos")]
                                 let _ = menu.init_for_nsapp();
@@ -994,7 +1041,10 @@ impl AppProcess {
                                 {
                                     for label in self.registry.labels() {
                                         if let Some(entry) = self.registry.get(label) {
-                                            let _ = crate::menu::attach_menu_to_window(&menu, entry.window.as_ref());
+                                            let _ = crate::menu::attach_menu_to_window(
+                                                &menu,
+                                                entry.window.as_ref(),
+                                            );
                                         }
                                     }
                                 }
@@ -1008,12 +1058,13 @@ impl AppProcess {
                     use std::str::FromStr;
                     if let (Some(accel), Some(id)) = (
                         cmd.args.get("accelerator").and_then(|v| v.as_str()),
-                        cmd.args.get("id").and_then(|v| v.as_str())
+                        cmd.args.get("id").and_then(|v| v.as_str()),
                     ) {
                         if let Ok(hk) = global_hotkey::hotkey::HotKey::from_str(accel) {
                             if let Some(m) = &self.global_hotkey_manager {
                                 if let Ok(_) = m.register(hk) {
-                                    self.global_hotkeys.insert(hk.id(), (accel.to_string(), id.to_string(), hk));
+                                    self.global_hotkeys
+                                        .insert(hk.id(), (accel.to_string(), id.to_string(), hk));
                                 } else {
                                     eprintln!("[App] Failed to register global hotkey: {}", accel);
                                 }
@@ -1071,7 +1122,12 @@ impl AppProcess {
                     None => {
                         let next = !win.is_maximized();
                         win.set_maximized(next);
-                        self.send_query_result(&cmd.window_label, "is_maximized", next, sequence_id);
+                        self.send_query_result(
+                            &cmd.window_label,
+                            "is_maximized",
+                            next,
+                            sequence_id,
+                        );
                     }
                 }
             }
@@ -1105,7 +1161,12 @@ impl AppProcess {
                         } else {
                             Some(Fullscreen::Borderless(None))
                         });
-                        self.send_query_result(&cmd.window_label, "is_fullscreen", !is_fs, sequence_id);
+                        self.send_query_result(
+                            &cmd.window_label,
+                            "is_fullscreen",
+                            !is_fs,
+                            sequence_id,
+                        );
                     }
                 }
             }
@@ -1146,10 +1207,12 @@ impl AppProcess {
                     let monitor_size = monitor.size();
                     let window_size = win.outer_size();
                     let position = monitor.position();
-                    
-                    let x = position.x + (monitor_size.width.saturating_sub(window_size.width)) as i32 / 2;
-                    let y = position.y + (monitor_size.height.saturating_sub(window_size.height)) as i32 / 2;
-                    
+
+                    let x = position.x
+                        + (monitor_size.width.saturating_sub(window_size.width)) as i32 / 2;
+                    let y = position.y
+                        + (monitor_size.height.saturating_sub(window_size.height)) as i32 / 2;
+
                     win.set_outer_position(winit::dpi::PhysicalPosition::new(x, y));
                 }
             }
@@ -1157,16 +1220,26 @@ impl AppProcess {
                 let _ = win.drag_window();
             }
             "go_back" => {
-                let _ = entry.webview.evaluate_javascript("window.history.back();", |_| ());
+                let _ = entry
+                    .webview
+                    .evaluate_javascript("window.history.back();", |_| ());
             }
             "go_forward" => {
-                let _ = entry.webview.evaluate_javascript("window.history.forward();", |_| ());
+                let _ = entry
+                    .webview
+                    .evaluate_javascript("window.history.forward();", |_| ());
             }
             "reload" => {
-                let _ = entry.webview.evaluate_javascript("window.location.reload();", |_| ());
+                let _ = entry
+                    .webview
+                    .evaluate_javascript("window.location.reload();", |_| ());
             }
             "always_on_top" => {
-                let always = cmd.args.get("always_on_top").and_then(|v| v.as_bool()).unwrap_or(false);
+                let always = cmd
+                    .args
+                    .get("always_on_top")
+                    .and_then(|v| v.as_bool())
+                    .unwrap_or(false);
                 let level = if always {
                     winit::window::WindowLevel::AlwaysOnTop
                 } else {
@@ -1183,7 +1256,11 @@ impl AppProcess {
                         }
                     }
                     let width = cmd.args.get("width").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
-                    let height = cmd.args.get("height").and_then(|v| v.as_u64()).unwrap_or(32) as u32;
+                    let height = cmd
+                        .args
+                        .get("height")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(32) as u32;
                     if let Ok(icon) = winit::window::Icon::from_rgba(rgba, width, height) {
                         win.set_window_icon(Some(icon));
                     }
@@ -1191,7 +1268,9 @@ impl AppProcess {
                     if let Ok(img) = image::open(path) {
                         let rgba = img.into_rgba8();
                         let (width, height) = rgba.dimensions();
-                        if let Ok(icon) = winit::window::Icon::from_rgba(rgba.into_raw(), width, height) {
+                        if let Ok(icon) =
+                            winit::window::Icon::from_rgba(rgba.into_raw(), width, height)
+                        {
                             win.set_window_icon(Some(icon));
                         }
                     }
@@ -1211,7 +1290,9 @@ impl AppProcess {
                 }
             }
             "get_position" => {
-                let pos = win.outer_position().unwrap_or(winit::dpi::PhysicalPosition::new(0, 0));
+                let pos = win
+                    .outer_position()
+                    .unwrap_or(winit::dpi::PhysicalPosition::new(0, 0));
                 let v = serde_json::json!({ "x": pos.x, "y": pos.y });
                 self.send_query_result_value(&cmd.window_label, "get_position", v, sequence_id);
             }
@@ -1348,13 +1429,7 @@ impl AppProcess {
             Ok(p) => p,
             Err(_) => return,
         };
-        let header = MessageHeader::new(
-            MessageType::WindowEvent,
-            0,
-            0,
-            0,
-            payload.len() as u32,
-        );
+        let header = MessageHeader::new(MessageType::WindowEvent, 0, 0, 0, payload.len() as u32);
         let mut pkt = serialize_header(&header).to_vec();
         pkt.extend_from_slice(&payload);
         let _ = self.shared.main_sender.send(pkt);
@@ -1538,7 +1613,8 @@ impl AppProcess {
                         width: m.size().width,
                         height: m.size().height,
                     });
-                let clamped = crate::window_state::clamp_geometry_to_monitors(saved, &monitors, primary);
+                let clamped =
+                    crate::window_state::clamp_geometry_to_monitors(saved, &monitors, primary);
                 cfg.x = Some(clamped.x as f64);
                 cfg.y = Some(clamped.y as f64);
                 cfg.width = clamped.width as f64;
@@ -1702,7 +1778,11 @@ impl ApplicationHandler<AppEvent> for AppProcess {
         }
         self.pump_ipc();
 
-        let Some(label) = self.registry.label_for_winit(window_id).map(|s| s.to_string()) else {
+        let Some(label) = self
+            .registry
+            .label_for_winit(window_id)
+            .map(|s| s.to_string())
+        else {
             return;
         };
         let entry = match self.registry.get(&label) {
@@ -1762,7 +1842,9 @@ impl ApplicationHandler<AppEvent> for AppProcess {
             }
             WinitWindowEvent::ScaleFactorChanged { scale_factor, .. } => {
                 if let Some(entry) = self.registry.get_mut(&label) {
-                    entry.webview.set_hidpi_scale_factor(Scale::new(scale_factor as f32));
+                    entry
+                        .webview
+                        .set_hidpi_scale_factor(Scale::new(scale_factor as f32));
                 }
                 self.emit_window_event(
                     &label,
@@ -1773,7 +1855,8 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                 );
             }
             WinitWindowEvent::CursorMoved { position, .. } => {
-                self.registry.set_cursor_pos(window_id, position.x, position.y);
+                self.registry
+                    .set_cursor_pos(window_id, position.x, position.y);
                 if let Some(entry) = self.registry.get_mut(&label) {
                     entry.pending_mousemove = Some(position);
                 }
@@ -1850,11 +1933,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
             }
             WinitWindowEvent::HoveredFileCancelled => {
                 // P-11: previous hover ended without a drop.
-                self.emit_window_event(
-                    &label,
-                    WindowEventKind::DragHoverCancelled,
-                    None,
-                );
+                self.emit_window_event(&label, WindowEventKind::DragHoverCancelled, None);
             }
             _ => {}
         }
@@ -1943,7 +2022,8 @@ fn dispatch_packet_to_webview(
                         let data = serde_json::from_slice::<serde_json::Value>(body)
                             .unwrap_or(serde_json::Value::Null);
                         let detail = serde_json::json!({ "event": name_str, "data": data });
-                        let body_str = serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
+                        let body_str =
+                            serde_json::to_string(&detail).unwrap_or_else(|_| "null".to_string());
                         let script = format!(
                             "window.dispatchEvent(new CustomEvent('ferrum-event', \
                              {{ detail: {body} }}));",
@@ -2023,7 +2103,9 @@ fn dispatch_packet_to_webview(
             }
         }
         MessageType::ShmSegmentHandle => {
-            if let Ok(p) = serde_json::from_slice::<ferrum_ipc_protocol::messages::ShmSegmentMeta>(payload) {
+            if let Ok(p) =
+                serde_json::from_slice::<ferrum_ipc_protocol::messages::ShmSegmentMeta>(payload)
+            {
                 let body = serde_json::to_string(&serde_json::json!({
                     "id": p.id,
                     "byteLen": p.byte_len,
@@ -2031,15 +2113,15 @@ fn dispatch_packet_to_webview(
                     "version": p.version,
                 }))
                 .unwrap_or_else(|_| "null".into());
-                let script = format!(
-                    "window.__ferrum_last_shm_handle = {body};",
-                    body = body
-                );
+                let script = format!("window.__ferrum_last_shm_handle = {body};", body = body);
                 let _ = webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::ProcessStreamChunk => {
-            if let Ok(p) = serde_json::from_slice::<ferrum_ipc_protocol::messages::ProcessStreamChunkWire>(payload) {
+            if let Ok(p) = serde_json::from_slice::<
+                ferrum_ipc_protocol::messages::ProcessStreamChunkWire,
+            >(payload)
+            {
                 let channel_str = match p.channel {
                     ferrum_ipc_protocol::messages::StreamChannel::Stdout => "stdout",
                     ferrum_ipc_protocol::messages::StreamChannel::Stderr => "stderr",
@@ -2063,11 +2145,13 @@ fn dispatch_packet_to_webview(
         MessageType::DeepLinkEvent => {
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::DeepLinkEventPayload,
-            >(payload) {
+            >(payload)
+            {
                 let origin_str = match p.origin {
                     ferrum_ipc_protocol::messages::DeepLinkOrigin::ColdStart => "cold-start",
-                    ferrum_ipc_protocol::messages::DeepLinkOrigin::SecondaryInstance =>
-                        "secondary-instance",
+                    ferrum_ipc_protocol::messages::DeepLinkOrigin::SecondaryInstance => {
+                        "secondary-instance"
+                    }
                 };
                 let detail = serde_json::json!({
                     "urls": p.urls,
@@ -2082,8 +2166,7 @@ fn dispatch_packet_to_webview(
                      }} \
                      window.dispatchEvent(new CustomEvent('ferrum-deeplink', \
                       {{ detail: {body} }}));",
-                    argv_body = serde_json::to_string(&p.argv)
-                        .unwrap_or_else(|_| "[]".into()),
+                    argv_body = serde_json::to_string(&p.argv).unwrap_or_else(|_| "[]".into()),
                     body = body
                 );
                 let _ = webview.evaluate_javascript(&script, |_| ());
@@ -2092,7 +2175,8 @@ fn dispatch_packet_to_webview(
         MessageType::SecondaryInstance => {
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::SecondaryInstancePayload,
-            >(payload) {
+            >(payload)
+            {
                 let detail = serde_json::json!({
                     "from_pid": p.from_pid,
                     "argv": p.argv,
@@ -2110,7 +2194,8 @@ fn dispatch_packet_to_webview(
         MessageType::UpdateAvailable => {
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateAvailablePayload,
-            >(payload) {
+            >(payload)
+            {
                 let detail = serde_json::json!({
                     "manifest": p.manifest,
                     "currentSupported": p.current_supported,
@@ -2127,7 +2212,8 @@ fn dispatch_packet_to_webview(
         MessageType::UpdateProgress => {
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateProgressPayload,
-            >(payload) {
+            >(payload)
+            {
                 let detail = serde_json::json!({
                     "phase": p.phase,
                     "percent": p.percent,
@@ -2146,7 +2232,8 @@ fn dispatch_packet_to_webview(
         MessageType::UpdateApplied => {
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateAppliedPayload,
-            >(payload) {
+            >(payload)
+            {
                 let detail = serde_json::json!({
                     "newVersion": p.new_version,
                     "strategy": p.strategy,
@@ -2163,7 +2250,8 @@ fn dispatch_packet_to_webview(
         MessageType::UpdateRolledBack => {
             if let Ok(p) = serde_json::from_slice::<
                 ferrum_ipc_protocol::messages::UpdateRolledBackPayload,
-            >(payload) {
+            >(payload)
+            {
                 let detail = serde_json::json!({
                     "failedBuild": p.failed_build,
                     "restoredBuild": p.restored_build,
@@ -2217,7 +2305,7 @@ fn resolve_command_response(
             return;
         }
     };
-    
+
     let webview = match registry.get(&window_label) {
         Some(entry) => &entry.webview,
         None => return,
@@ -2233,8 +2321,9 @@ fn resolve_command_response(
             )
         }
         None => {
-            let ok_lit = serde_json::to_string(envelope.get("ok").unwrap_or(&serde_json::Value::Null))
-                .unwrap_or_else(|_| "null".into());
+            let ok_lit =
+                serde_json::to_string(envelope.get("ok").unwrap_or(&serde_json::Value::Null))
+                    .unwrap_or_else(|_| "null".into());
             format!(
                 "if(window.__ferrum_callbacks['{js_id}']){{window.__ferrum_callbacks['{js_id}'].resolve({ok});delete window.__ferrum_callbacks['{js_id}'];}}",
                 js_id = js_id,
@@ -2244,7 +2333,6 @@ fn resolve_command_response(
     };
     let _ = webview.evaluate_javascript(&snippet, |_| ());
 }
-
 
 /// Per-window WebView delegate. Each window has one of these; they all
 /// share a single `Rc<SharedDelegateState>` for IPC and sequence IDs.
@@ -2269,16 +2357,26 @@ impl WindowDelegate {
         let Ok(body) = serde_json::from_str::<InvokeBody>(json_str) else {
             return;
         };
-        
+
         // Intercept local AppProcess commands
         if body.cmd == "tray:set-tooltip" {
-            let tooltip = body.args.get("tooltip").and_then(|v| v.as_str()).unwrap_or("").to_string();
-            self.shared.push_action(DelegateAction::TraySetTooltip(self.window_label.clone(), body.id.clone(), tooltip));
+            let tooltip = body
+                .args
+                .get("tooltip")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            self.shared.push_action(DelegateAction::TraySetTooltip(
+                self.window_label.clone(),
+                body.id.clone(),
+                tooltip,
+            ));
             return;
         }
 
         let seq = self.shared.alloc_seq();
-        self.shared.register_pending(seq, self.window_label.clone(), body.id.clone());
+        self.shared
+            .register_pending(seq, self.window_label.clone(), body.id.clone());
         let req = CommandRequest {
             name: body.cmd,
             args: body.args,
@@ -2329,7 +2427,10 @@ impl WebViewDelegate for WindowDelegate {
 
         // Read the current policy snapshot.
         let (allow_patterns, _csp) = {
-            let policy = self.shared.security_policy.read()
+            let policy = self
+                .shared
+                .security_policy
+                .read()
                 .unwrap_or_else(|e| e.into_inner());
             (policy.allow_navigation.clone(), policy.csp.clone())
         };
@@ -2339,8 +2440,7 @@ impl WebViewDelegate for WindowDelegate {
         // `ferrum://` scheme, and `about:*` blank pages.
         let always_allow = url.scheme() == "about"
             || url.scheme() == "ferrum"
-            || (url.scheme() == "http"
-                && url.host_str() == Some("127.0.0.1"))
+            || (url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
             || (url.scheme() == "https"
                 && url.host_str().map_or(false, |h| h.ends_with(".ferrum.app")));
 
@@ -2397,7 +2497,7 @@ impl WebViewDelegate for WindowDelegate {
                     }
                 }
             }
-            
+
             // Intercept to prevent actual network fetch. Dropping `intercepted` finishes it.
             let response = servo::WebResourceResponse::new(url.clone());
             let _intercepted = load.intercept(response);
@@ -2414,13 +2514,16 @@ impl WebViewDelegate for WindowDelegate {
                 let path = url.path();
                 let query = url.query().map(|q| format!("?{}", q)).unwrap_or_default();
                 let target_url = format!("{}{}{}", asset_base, path, query);
-                
+
                 let response = servo::WebResourceResponse::new(url.clone());
                 let mut intercepted = load.intercept(response);
-                
+
                 // InterceptedWebResourceLoad is not Send, so we must fetch synchronously.
                 // Since we are proxying to localhost, this is virtually instantaneous.
-                if let Ok(rt) = tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
                     rt.block_on(async move {
                         if let Ok(mut client_resp) = reqwest::get(&target_url).await {
                             while let Ok(Some(chunk)) = client_resp.chunk().await {
@@ -2437,7 +2540,10 @@ impl WebViewDelegate for WindowDelegate {
         }
 
         let csp_value = {
-            let policy = self.shared.security_policy.read()
+            let policy = self
+                .shared
+                .security_policy
+                .read()
                 .unwrap_or_else(|e| e.into_inner());
             policy.csp.clone()
         };
@@ -2529,18 +2635,18 @@ mod tests {
         use winit::event_loop::EventLoop;
         #[cfg(target_os = "linux")]
         use winit::platform::x11::EventLoopBuilderExtX11;
-        
+
         let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
         #[cfg(target_os = "linux")]
         builder.with_any_thread(true);
-        
+
         let Ok(event_loop) = builder.build() else {
             return;
         };
 
         let proxy = event_loop.create_proxy();
         let (tx, rx) = ipc::channel().unwrap();
-        
+
         let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState {
             main_sender: tx,
             proxy,
@@ -2553,23 +2659,30 @@ mod tests {
                 allow_ipc: vec![],
             }),
         });
-        
+
         let delegate = crate::app_process::WindowDelegate {
             shared: shared.clone(),
             window_label: "test".to_string(),
             first_frame_seen: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             close_in_flight: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         };
-        
+
         for i in 0..100 {
-            let json = format!(r#"{{"id":"cb_{}","cmd":"test:cmd","args":{{"index":{}}}}}"#, i, i);
+            let json = format!(
+                r#"{{"id":"cb_{}","cmd":"test:cmd","args":{{"index":{}}}}}"#,
+                i, i
+            );
             delegate.handle_invoke_message(&json);
-            
+
             let msg = rx.recv().unwrap();
             assert!(!msg.is_empty(), "IPC message should not be empty");
         }
-        
-        assert_eq!(shared.pending.lock().unwrap().len(), 100, "Should have 100 pending callbacks");
+
+        assert_eq!(
+            shared.pending.lock().unwrap().len(),
+            100,
+            "Should have 100 pending callbacks"
+        );
     }
 
     #[test]
@@ -2578,18 +2691,18 @@ mod tests {
         use winit::event_loop::EventLoop;
         #[cfg(target_os = "linux")]
         use winit::platform::x11::EventLoopBuilderExtX11;
-        
+
         let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
         #[cfg(target_os = "linux")]
         builder.with_any_thread(true);
-        
+
         let Ok(event_loop) = builder.build() else {
             return;
         };
 
         let proxy = event_loop.create_proxy();
         let (tx, _rx) = ipc::channel().unwrap();
-        
+
         let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState {
             main_sender: tx,
             proxy,
@@ -2605,7 +2718,7 @@ mod tests {
 
         // Register a pending query from window "test_window" with JS callback "cb_query_123"
         shared.register_pending(42, "test_window".to_string(), "cb_query_123".to_string());
-        
+
         // Ensure take_pending retrieves it properly
         let taken = shared.take_pending(42).expect("Should take pending query");
         assert_eq!(taken.0, "test_window");

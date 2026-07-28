@@ -15,7 +15,7 @@ pub use error::{ProxyError, ProxyResult};
 pub use no_proxy::NoProxyMatcher;
 pub use pac::PacScript;
 pub use registry::ProxyRegistry;
-pub use resolver::{parse_pac_directive, ProxyDecision, ProxyResolver, StaticResolver};
+pub use resolver::{ProxyDecision, ProxyResolver, StaticResolver, parse_pac_directive};
 pub use source::{ProxySource, ProxySourceKind};
 
 // Default is omitted to force explicit initialization since ProxyRegistry requires an Arc for the cached client map.

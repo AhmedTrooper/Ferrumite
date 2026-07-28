@@ -28,7 +28,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
-use syn::{parse_macro_input, FnArg, ItemFn, Pat, ReturnType, Type};
+use syn::{FnArg, ItemFn, Pat, ReturnType, Type, parse_macro_input};
 
 pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStream {
     let input_fn = parse_macro_input!(item as ItemFn);
@@ -60,7 +60,9 @@ pub fn expand_ferrum_command(_attr: TokenStream, item: TokenStream) -> TokenStre
 
     for arg in fn_inputs {
         let FnArg::Typed(pat_type) = arg else {
-            return reject("#[ferrum::command] does not support `self` arguments; use a free function");
+            return reject(
+                "#[ferrum::command] does not support `self` arguments; use a free function",
+            );
         };
         let Pat::Ident(pat_ident) = &*pat_type.pat else {
             return reject("#[ferrum::command] only supports simple identifier arguments");

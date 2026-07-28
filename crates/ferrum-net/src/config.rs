@@ -68,7 +68,11 @@ impl ProxyConfig {
         }
         match url.scheme() {
             "http" => self.http.as_ref().or(self.fallback.as_ref()),
-            "https" | "wss" => self.https.as_ref().or(self.http.as_ref()).or(self.fallback.as_ref()),
+            "https" | "wss" => self
+                .https
+                .as_ref()
+                .or(self.http.as_ref())
+                .or(self.fallback.as_ref()),
             "ws" => self.http.as_ref().or(self.fallback.as_ref()),
             "socks" | "socks5" | "socks5h" => self.fallback.as_ref(),
             _ => self.fallback.as_ref(),

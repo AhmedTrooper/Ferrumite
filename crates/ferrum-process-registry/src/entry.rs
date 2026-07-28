@@ -10,10 +10,7 @@ use crate::status::ProcessStatus;
 
 /// Opaque, globally-unique identifier. Distinct from the kernel `pid`,
 /// which can be recycled after a process exits.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord,
-    Serialize, Deserialize,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ProcessId(pub Uuid);
 

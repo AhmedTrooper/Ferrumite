@@ -15,7 +15,9 @@ fn alloc_attach_share_read_free() {
     let consumer = fresh_registry();
 
     let handle = producer.alloc(128).expect("alloc");
-    producer.write(&handle.id, 0, b"ferrum-shm-bridge").expect("write");
+    producer
+        .write(&handle.id, 0, b"ferrum-shm-bridge")
+        .expect("write");
 
     let meta = producer.share(&handle.id).expect("share");
     let consumer_handle = consumer.attach(&meta.id).expect("attach");
@@ -33,7 +35,9 @@ fn alloc_attach_share_read_free() {
 #[test]
 fn attach_missing_returns_not_found() {
     let reg = fresh_registry();
-    let err = reg.attach("ferrum_shm_definitely_does_not_exist_42").unwrap_err();
+    let err = reg
+        .attach("ferrum_shm_definitely_does_not_exist_42")
+        .unwrap_err();
     assert!(matches!(err, ShmError::NotFound(_)));
 }
 

@@ -52,7 +52,9 @@ pub fn write_macos_info_plist(
     // URL types are dictionary keys and must live inside the root
     // plist dictionary, not between `</dict>` and `</plist>`.
     let close = "</dict>";
-    let pos = xml.rfind(close).ok_or_else(|| BundleError::Io("missing </dict>".into()))?;
+    let pos = xml
+        .rfind(close)
+        .ok_or_else(|| BundleError::Io("missing </dict>".into()))?;
     xml.insert_str(pos, &block);
     fs::write(info_plist_path, xml)
         .map_err(|e| BundleError::Io(format!("write {}: {e}", info_plist_path.display())))?;
@@ -65,7 +67,11 @@ fn render_macos_url_types(bundle_id: &str, schemes: &[String]) -> String {
     out.push_str("<key>CFBundleURLTypes</key>\n<array>\n");
     for s in schemes {
         let _ = writeln!(out, "  <dict>");
-        let _ = writeln!(out, "    <key>CFBundleURLName</key>\n    <string>{}</string>", escape_xml(bundle_id));
+        let _ = writeln!(
+            out,
+            "    <key>CFBundleURLName</key>\n    <string>{}</string>",
+            escape_xml(bundle_id)
+        );
         let _ = writeln!(out, "    <key>CFBundleURLSchemes</key>\n    <array>");
         let _ = writeln!(out, "      <string>{}</string>", escape_xml(s));
         let _ = writeln!(out, "    </array>");
@@ -117,10 +123,7 @@ pub fn install_linux_desktop_entry(
     Ok(())
 }
 
-pub fn write_windows_registry(
-    exe_path: &Path,
-    schemes: &[String],
-) -> Result<(), BundleError> {
+pub fn write_windows_registry(exe_path: &Path, schemes: &[String]) -> Result<(), BundleError> {
     validate_schemes(schemes)?;
     let exe_str = exe_path
         .to_str()
@@ -191,7 +194,11 @@ pub fn validate_schemes(schemes: &[String]) -> Result<(), BundleError> {
         {
             return Err(BundleError::BadScheme(s.clone()));
         }
-        if s.chars().next().map(|c| !c.is_ascii_alphabetic()).unwrap_or(true) {
+        if s.chars()
+            .next()
+            .map(|c| !c.is_ascii_alphabetic())
+            .unwrap_or(true)
+        {
             return Err(BundleError::BadScheme(s.clone()));
         }
     }
@@ -244,19 +251,27 @@ mod tests {
         assert!(xml.contains("<string>myapp</string>"));
         assert!(xml.contains("<string>other</string>"));
         // Has matching open/close tags.
-        assert_eq!(xml.matches("<array>").count(), xml.matches("</array>").count());
-        assert_eq!(xml.matches("<dict>").count(), xml.matches("</dict>").count());
+        assert_eq!(
+            xml.matches("<array>").count(),
+            xml.matches("</array>").count()
+        );
+        assert_eq!(
+            xml.matches("<dict>").count(),
+            xml.matches("</dict>").count()
+        );
     }
 
     #[test]
     fn macos_registration_is_inserted_inside_root_dictionary() {
-        let directory = std::env::temp_dir().join(format!(
-            "ferrumite-plist-test-{}",
-            std::process::id()
-        ));
+        let directory =
+            std::env::temp_dir().join(format!("ferrumite-plist-test-{}", std::process::id()));
         let path = directory.join("Info.plist");
         fs::create_dir_all(&directory).unwrap();
-        fs::write(&path, "<plist><dict><key>Name</key><string>x</string></dict></plist>").unwrap();
+        fs::write(
+            &path,
+            "<plist><dict><key>Name</key><string>x</string></dict></plist>",
+        )
+        .unwrap();
         write_macos_info_plist(&path, "com.example.app", &["myapp".into()]).unwrap();
         let body = fs::read_to_string(&path).unwrap();
         assert!(body.find("CFBundleURLTypes").unwrap() < body.rfind("</dict>").unwrap());

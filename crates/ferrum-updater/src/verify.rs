@@ -19,7 +19,7 @@
 //! ```
 
 use crate::manifest::UpdateManifest;
-use crate::{UpdaterError, BASE64};
+use crate::{BASE64, UpdaterError};
 use base64::Engine as _;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 
@@ -57,7 +57,9 @@ impl ManifestKeyring {
             }
             let mut arr = [0u8; 32];
             arr.copy_from_slice(&bytes);
-            keys.push(VerifyingKey::from_bytes(&arr).map_err(|e| UpdaterError::BadKey(e.to_string()))?);
+            keys.push(
+                VerifyingKey::from_bytes(&arr).map_err(|e| UpdaterError::BadKey(e.to_string()))?,
+            );
         }
         match keys.len() {
             0 => Err(UpdaterError::BadKey("no keys parsed".into())),
@@ -116,13 +118,23 @@ pub fn canonical_serialization(m: &UpdateManifest) -> Vec<u8> {
     push_field(&mut buf, "version", &m.version);
     // Nested per-platform artifacts, sorted for determinism.
     let mut platforms: Vec<&crate::manifest::PlatformArtifact> = m.platforms.iter().collect();
-    platforms.sort_by(|a, b| {
-        (&a.os, &a.arch, &a.signed_url).cmp(&(&b.os, &b.arch, &b.signed_url))
-    });
+    platforms.sort_by(|a, b| (&a.os, &a.arch, &a.signed_url).cmp(&(&b.os, &b.arch, &b.signed_url)));
     for p in platforms {
-        push_field(&mut buf, &format!("platform.{}.{}.format", p.os, p.arch), &p.format);
-        push_field(&mut buf, &format!("platform.{}.{}.sha256", p.os, p.arch), &p.sha256);
-        push_field(&mut buf, &format!("platform.{}.{}.signed_url", p.os, p.arch), &p.signed_url);
+        push_field(
+            &mut buf,
+            &format!("platform.{}.{}.format", p.os, p.arch),
+            &p.format,
+        );
+        push_field(
+            &mut buf,
+            &format!("platform.{}.{}.sha256", p.os, p.arch),
+            &p.sha256,
+        );
+        push_field(
+            &mut buf,
+            &format!("platform.{}.{}.signed_url", p.os, p.arch),
+            &p.signed_url,
+        );
         push_field(
             &mut buf,
             &format!("platform.{}.{}.size_bytes", p.os, p.arch),
