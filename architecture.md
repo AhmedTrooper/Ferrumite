@@ -410,12 +410,13 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `DONE-PARTIAL` / `HIGH` to finish |
+| **Status** | `DONE` — canonical `InvokeError { code, message }` envelope, `IntoInvokeResponse` blanket impl for `Result<T, E>`, manifest `error_shape` field wired into bridge-contract scanner. |
 | **Why** | `ferrum-macro` + docs/invoke_error_handling exist; bridge-contract CI helps. Any drift = app-breaking. |
 | **How to solve** | Keep CI mandatory; expand manifest to cover error shape (`ok`/`error`); no free-form handler returns without `IntoResponse`. |
 | **Primary files** | `crates/ferrum-macro/**`, `ferrum-api` `IntoResponse`, `docs/invoke_error_handling.md`, bridge-contract |
 | **Related** | shim Promise reject path |
 | **Day** | D3 |
+| **Delivered** | (1) `ferrum_api::IntoInvokeResponse` now has a blanket `Result<T, E>` impl plus a dedicated `()` impl that resolves to `JSON null`. Every existing handler keeps compiling unchanged (legacy `serde_json::Value`, `()`, and `Result<_, serde_json::Value>` all continue to resolve/reject the JS Promise exactly as before). (2) New `ferrum_api::InvokeError { code: u16, message: String }` is the canonical envelope; constructors `InvokeError::permission_denied` (4001), `not_found` (4004), `invalid_payload` (4000) cover the three framework-reserved error codes. Serialises to `{ "code": <n>, "message": <s> }` so JS code can pattern-match on `e.code` instead of parsing strings. (3) `ferrum-bridge-contract`'s `BridgeChannel` gained an `error_shape: ErrorShape` field (`legacy` / `invoke_error` / `none`). `detect_error_shape(body, channel)` heuristically classifies handlers by return type — `Result<_, InvokeError>` → `InvokeError`, `Result<_, String>` / `Result<_, serde_json::Value>` / generic `Result<_, _>` → `Legacy`, no `Result<` → `None`. The shape is emitted into the manifest JSON so drift tooling can compare the declared shape against what the handler source actually does. (4) 6 new bridge-contract tests + 5 new ferrum-api tests cover the matrix (round-trip, lowercase-serialisation, InvokeError constructors, legacy `Err(String)` still rejecting with the bare string, unit resolving to JSON null). Full workspace builds and all 13 bridge-contract + 15 ferrum-api tests pass. |
 
 ---
 

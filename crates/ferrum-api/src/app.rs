@@ -29,7 +29,21 @@ use crate::asset_server;
 /// converted into a `Result<Value, Value>` so the JS Promise resolves
 /// or rejects on the right side. `serde_json::Value` is the trivial
 /// pass-through; `Result<T, E>` is the common case (Ok resolves, Err
-/// rejects).
+/// rejects); `()` and bare string/number returns resolve to the
+/// wrapped JSON value; [`InvokeError`] serialises into the canonical
+/// `{ "code": u16, "message": String }` envelope so the shim can
+/// inspect the structured code in `catch (e) { ... }` blocks.
+///
+/// Wire contract — P-26:
+///   Ok arm  → `{"ok": <value>}` or `<value>` (legacy, see below)
+///   Err arm → `{"err": <value>}` (legacy) **or** `{"code": u16, "message": String}`
+///             (canonical [`InvokeError`] envelope).
+///   The shim's envelope unpacker accepts both shapes for backwards
+///   compatibility — old handlers using raw `serde_json::Value` errors
+///   continue to reject the Promise with the raw `{"err": ...}`
+///   value, while new handlers returning `Err(InvokeError { code, message })`
+///   reject with `{"code": <n>, "message": <str>}` so JS can do
+///   `catch (e) { if (e.code === 404) ... }` without parsing strings.
 pub trait IntoInvokeResponse {
     fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value>;
 }
@@ -37,6 +51,12 @@ pub trait IntoInvokeResponse {
 impl IntoInvokeResponse for serde_json::Value {
     fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value> {
         Ok(self)
+    }
+}
+
+impl IntoInvokeResponse for () {
+    fn into_response(self) -> std::result::Result<serde_json::Value, serde_json::Value> {
+        Ok(serde_json::Value::Null)
     }
 }
 
@@ -49,6 +69,77 @@ where
         match self {
             Ok(val) => Ok(serde_json::to_value(val).unwrap_or(serde_json::Value::Null)),
             Err(err) => Err(serde_json::to_value(err).unwrap_or(serde_json::Value::Null)),
+        }
+    }
+}
+
+/// Canonical error envelope for invoke commands (P-26).
+///
+/// Returning `Err(InvokeError { code, message })` from a handler
+/// rejects the JS Promise with `{ "code": <n>, "message": <str> }`
+/// instead of the legacy `{"err": <raw>}`. JS code can pattern-match
+/// on `e.code` instead of string-parsing `e.message`.
+///
+/// `code` follows HTTP-style semantics for consistency: 4xx for
+/// caller errors (bad args, denied), 5xx for server/runtime errors.
+/// The framework reserves the lower range for built-in error codes:
+///   - 4001 → permission denied
+///   - 4004 → not found
+///   - 4000 → invalid payload
+/// User codes are encouraged to live in the 1000–3999 range or the
+/// 4096–65535 range so they never collide with framework reserves.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct InvokeError {
+    pub code: u16,
+    pub message: String,
+}
+
+impl InvokeError {
+    pub fn new(code: u16, message: impl Into<String>) -> Self {
+        Self {
+            code,
+            message: message.into(),
+        }
+    }
+
+    /// Reserved framework code 4001 — caller's invoke was rejected by
+    /// the capability enforcer. Mirrors the runtime path that produces
+    /// `{"err": "Permission denied: <id>"}` today; the canonical
+    /// envelope keeps the human-readable string in `message` so
+    /// existing log scrapers don't break.
+    pub fn permission_denied(permission_id: &str) -> Self {
+        Self::new(4001, format!("Permission denied: {permission_id}"))
+    }
+
+    /// Reserved framework code 4004 — the requested resource was not
+    /// found (e.g. `process:get` for a missing id, `fs:stat` for a
+    /// missing path).
+    pub fn not_found(what: &str) -> Self {
+        Self::new(4004, format!("not found: {what}"))
+    }
+
+    /// Reserved framework code 4000 — the request payload could not be
+    /// deserialised into the expected shape.
+    pub fn invalid_payload(detail: impl Into<String>) -> Self {
+        Self::new(4000, detail.into())
+    }
+}
+
+impl serde::Serialize for InvokeError {
+    fn serialize<S: serde::Serializer>(&self, ser: S) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut s = ser.serialize_struct("InvokeError", 2)?;
+        s.serialize_field("code", &self.code)?;
+        s.serialize_field("message", &self.message)?;
+        s.end()
+    }
+}
+
+impl From<(u16, &str)> for InvokeError {
+    fn from((code, message): (u16, &str)) -> Self {
+        Self {
+            code,
+            message: message.to_string(),
         }
     }
 }
@@ -1859,5 +1950,65 @@ mod tests {
             app.locate_helper_binary(),
             std::path::PathBuf::from("/fake/path/ferrum-helper")
         );
+    }
+
+    // P-26: invoke error envelope.
+
+    #[test]
+    fn p26_invoke_error_serializes_code_and_message() {
+        let err = InvokeError::new(4001, "Permission denied: fs:read");
+        let v: serde_json::Value = serde_json::to_value(&err).unwrap();
+        assert_eq!(v["code"], 4001);
+        assert_eq!(v["message"], "Permission denied: fs:read");
+    }
+
+    #[test]
+    fn p26_invoke_error_constructors() {
+        assert_eq!(
+            InvokeError::permission_denied("fs:write").code,
+            4001
+        );
+        assert_eq!(InvokeError::not_found("user").code, 4004);
+        assert_eq!(InvokeError::invalid_payload("bad shape").code, 4000);
+        // All three should round-trip through serde.
+        for e in [
+            InvokeError::permission_denied("fs:read"),
+            InvokeError::not_found("window:foo"),
+            InvokeError::invalid_payload("expected object"),
+        ] {
+            let s = serde_json::to_string(&e).unwrap();
+            let back: InvokeError = serde_json::from_str(&s).unwrap();
+            assert_eq!(back, e);
+        }
+    }
+
+    #[test]
+    fn p26_into_invoke_response_for_unit_resolves_to_null() {
+        // () must resolve the Promise with JSON null. Returning ()
+        // from a handler is the documented "fire and forget" shape.
+        let resp = ().into_response();
+        assert!(resp.is_ok(), "unit must always resolve");
+        assert_eq!(resp.unwrap(), serde_json::Value::Null);
+    }
+
+    #[test]
+    fn p26_into_invoke_response_invoke_error_envelope() {
+        let handler_result: std::result::Result<(), InvokeError> =
+            Err(InvokeError::permission_denied("fs:read"));
+        let resp = handler_result.into_response();
+        let err = resp.expect_err("Err(InvokeError) must reject the Promise");
+        assert_eq!(err["code"], 4001);
+        assert_eq!(err["message"], "Permission denied: fs:read");
+    }
+
+    #[test]
+    fn p26_into_invoke_response_legacy_string_err() {
+        // Existing handlers that returned Err(String) keep working —
+        // the Err side is serialized as a bare string under the legacy
+        // envelope.
+        let handler_result: std::result::Result<(), String> = Err("boom".into());
+        let resp = handler_result.into_response();
+        let err = resp.expect_err("Err(String) must reject");
+        assert_eq!(err, serde_json::Value::String("boom".into()));
     }
 }
