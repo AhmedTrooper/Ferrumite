@@ -1,0 +1,39 @@
+{
+  "_comment": "Reference template — copy to your app's ferrum.config.json. The framework does NOT use this file directly. Defaults shown are secure: strict sandbox, self-only CSP, empty navigation/IPC allowlists, and only the window permissions needed for a frameless titlebar. Add fs:*/network:*/shell:* rules only as your app needs them.",
+  "app": {
+    "name": "my-app",
+    "version": "0.1.0"
+  },
+  "window": {
+    "title": "my-app",
+    "width": 1024,
+    "height": 768,
+    "resizable": true,
+    "visible": false,
+    "decorations": false,
+    "transparent": true,
+    "fullscreen": false,
+    "html_path": "ui/index.html"
+  },
+  "shortcuts": {
+    "F5": "Reload",
+    "Ctrl+R": "Reload",
+    "F11": "ToggleFullscreen",
+    "Escape": "ExitFullscreen",
+    "Ctrl+W": "Close"
+  },
+  "security": {
+    "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'",
+    "allow_navigation": [],
+    "allow_ipc": [],
+    "sandbox": "strict"
+  },
+  "permissions": {
+    "rules": [
+      { "identifier": "window:drag" },
+      { "identifier": "window:minimize" },
+      { "identifier": "window:maximize" },
+      { "identifier": "window:close" }
+    ]
+  }
+}

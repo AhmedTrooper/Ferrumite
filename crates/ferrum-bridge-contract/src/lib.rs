@@ -28,7 +28,7 @@
 //!   "workspace_root": "/path/to/workspace",
 //!   "channels": [
 //!     { "name": "window:minimize", "source": "ferrum-api", "kind": "builtin", "permission": "window:minimize" },
-//!     { "name": "greet",            "source": "demo-app",     "kind": "user",    "permission": null }
+//!     { "name": "greet",            "source": "minimal",      "kind": "user",    "permission": null }
 //!   ]
 //! }
 //! ```
@@ -72,7 +72,7 @@ pub struct BridgeChannel {
     pub name: String,
     /// Rust crate that registered the channel. Either the framework
     /// itself (`ferrum-api`) or a user application crate like
-    /// `demo-app` / `my-app`.
+    /// `minimal` / `my-app`.
     pub source: String,
     /// `user` (registered by app code) or `builtin` (framework-emitted).
     pub kind: ChannelKind,
@@ -118,14 +118,16 @@ impl BridgeManifest {
 ///
 /// `include_dirs` is the list of crate directories to scan. The default
 /// behaviour — when this is `None` — is to walk `workspace_root` and
-/// include every `crates/*`, `plugins/*`, `cli` and `demo-app`
+/// include every `crates/*`, `plugins/*`, `cli` and `examples/*`
 /// subdirectory that exists on disk.
 pub fn discover(
     workspace_root: &Path,
     include_dirs: Option<&[PathBuf]>,
 ) -> Result<BridgeManifest, BridgeContractError> {
     if !workspace_root.is_dir() {
-        return Err(BridgeContractError::NotADirectory(workspace_root.to_path_buf()));
+        return Err(BridgeContractError::NotADirectory(
+            workspace_root.to_path_buf(),
+        ));
     }
 
     let dirs: Vec<PathBuf> = match include_dirs {
@@ -225,7 +227,7 @@ fn merge_builtin_table(workspace_root: &Path, out: &mut BTreeSet<BridgeChannel>)
 
 fn default_include_dirs(workspace_root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    let candidates = ["crates", "plugins", "demo-app", "cli"];
+    let candidates = ["crates", "plugins", "examples", "cli"];
     for sub in candidates {
         let p = workspace_root.join(sub);
         if p.is_dir() {
@@ -292,10 +294,12 @@ fn scan_directory(
         let p = entry.path();
         if p.is_dir() {
             // Skip generated, vendored, and test-only directories.
-            // `tests/`, `examples/`, and `benches/` are legitimate
-            // Rust source but their `.invoke_handler(...)` calls are
-            // not part of the **shipped** API surface — they're
-            // verifying internal behaviour. We only want src/ calls.
+            // `tests/` and `benches/` are legitimate Rust source but
+            // their `.invoke_handler(...)` calls are not part of the
+            // **shipped** API surface — they're verifying internal
+            // behaviour. We only want src/ + workspace `examples/`
+            // (e.g. `examples/minimal/`) calls. Per-crate `examples/`
+            // inside a framework crate is now reachable as user code.
             let skip = p
                 .file_name()
                 .and_then(|n| n.to_str())
@@ -305,7 +309,6 @@ fn scan_directory(
                         || s == "node_modules"
                         || s == "dist"
                         || s == "tests"
-                        || s == "examples"
                         || s == "benches"
                         || s == "test"
                         // The bridge-contract crate itself contains
@@ -601,9 +604,7 @@ fn now_iso8601() -> String {
         .map(|d| d.as_secs())
         .unwrap_or(0);
     let (year, month, day, hour, minute, second) = epoch_to_ymdhms(secs as i64);
-    format!(
-        "{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z"
-    )
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}Z")
 }
 
 fn epoch_to_ymdhms(secs: i64) -> (i32, u32, u32, u32, u32, u32) {
@@ -651,14 +652,14 @@ mod tests {
         )
         .unwrap();
 
-        fs::create_dir_all(root.join("demo-app/src")).unwrap();
+        fs::create_dir_all(root.join("examples/minimal/src")).unwrap();
         fs::write(
-            root.join("demo-app/Cargo.toml"),
-            "[package]\nname = \"demo-app\"\nedition = \"2024\"\n",
+            root.join("examples/minimal/Cargo.toml"),
+            "[package]\nname = \"minimal\"\nedition = \"2024\"\n",
         )
         .unwrap();
         fs::write(
-            root.join("demo-app/src/main.rs"),
+            root.join("examples/minimal/src/main.rs"),
             r#"
                 #[ferrum::command]
                 fn greet(name: String) -> Result<String, String> { Ok(format!("hi {name}")) }
@@ -678,11 +679,15 @@ mod tests {
     fn discover_finds_all_three_kinds() {
         let tmp = tmpdir_with_layout();
         let m = discover(tmp.path(), None).expect("manifest");
-        assert!(m.contains("hello"), "user channel missing: {:?}", m.channels);
+        assert!(
+            m.contains("hello"),
+            "user channel missing: {:?}",
+            m.channels
+        );
         assert!(m.contains("read"), "gated channel missing");
         assert!(m.contains("event:emit"), "builtin missing");
-        assert!(m.contains("greet"), "demo-app channel missing");
-        assert!(m.contains("greet_optional"), "demo-app channel missing");
+        assert!(m.contains("greet"), "minimal channel missing");
+        assert!(m.contains("greet_optional"), "minimal channel missing");
 
         let read = m.channels.iter().find(|c| c.name == "read").unwrap();
         assert_eq!(read.permission.as_deref(), Some("fs:read"));

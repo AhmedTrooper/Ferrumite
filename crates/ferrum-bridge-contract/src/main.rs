@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use ferrum_bridge_contract::{discover, BridgeChannel, BridgeManifest};
+use ferrum_bridge_contract::{BridgeChannel, BridgeManifest, discover};
 
 #[derive(Parser, Debug)]
 #[command(
@@ -74,7 +74,10 @@ enum Cmd {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    let workspace = cli.workspace.canonicalize().unwrap_or_else(|_| cli.workspace.clone());
+    let workspace = cli
+        .workspace
+        .canonicalize()
+        .unwrap_or_else(|_| cli.workspace.clone());
 
     match cli.cmd {
         Cmd::Manifest { out, pretty } => match discover(&workspace, None) {
@@ -91,7 +94,10 @@ fn main() -> ExitCode {
                                 eprintln!("ferrum-bridge-manifest: write {path:?} failed: {e}");
                                 return ExitCode::from(2);
                             }
-                            eprintln!("ferrum-bridge-manifest: wrote {} channels to {path:?}", m.len());
+                            eprintln!(
+                                "ferrum-bridge-manifest: wrote {} channels to {path:?}",
+                                m.len()
+                            );
                         } else {
                             println!("{s}");
                         }
@@ -143,12 +149,19 @@ fn main() -> ExitCode {
             }
         },
 
-        Cmd::Channels { user_only, builtin_only } => match discover(&workspace, None) {
+        Cmd::Channels {
+            user_only,
+            builtin_only,
+        } => match discover(&workspace, None) {
             Ok(m) => {
                 for c in &m.channels {
                     let include = match (user_only, builtin_only) {
-                        (true, false) => matches!(c.kind, ferrum_bridge_contract::ChannelKind::User),
-                        (false, true) => matches!(c.kind, ferrum_bridge_contract::ChannelKind::Builtin),
+                        (true, false) => {
+                            matches!(c.kind, ferrum_bridge_contract::ChannelKind::User)
+                        }
+                        (false, true) => {
+                            matches!(c.kind, ferrum_bridge_contract::ChannelKind::Builtin)
+                        }
                         _ => true,
                     };
                     if include {
@@ -195,7 +208,8 @@ fn manifests_drift(committed: &BridgeManifest, fresh: &BridgeManifest) -> bool {
 }
 
 fn print_drift(committed: &BridgeManifest, fresh: &BridgeManifest) {
-    let committed_set: std::collections::BTreeSet<&BridgeChannel> = committed.channels.iter().collect();
+    let committed_set: std::collections::BTreeSet<&BridgeChannel> =
+        committed.channels.iter().collect();
     let fresh_set: std::collections::BTreeSet<&BridgeChannel> = fresh.channels.iter().collect();
     let added: Vec<&&BridgeChannel> = fresh_set.difference(&committed_set).collect();
     let removed: Vec<&&BridgeChannel> = committed_set.difference(&fresh_set).collect();
@@ -225,8 +239,8 @@ fn verify_shim(workspace: &Path, shim: &Path) -> Result<String, String> {
     } else {
         workspace.join(shim)
     };
-    let body = std::fs::read_to_string(&shim_path)
-        .map_err(|e| format!("read {shim_path:?}: {e}"))?;
+    let body =
+        std::fs::read_to_string(&shim_path).map_err(|e| format!("read {shim_path:?}: {e}"))?;
     let manifest = discover(workspace, None).map_err(|e| e.to_string())?;
 
     let mut used: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
@@ -293,10 +307,7 @@ fn verify_shim(workspace: &Path, shim: &Path) -> Result<String, String> {
     let unused_user: Vec<&BridgeChannel> = manifest
         .channels
         .iter()
-        .filter(|c| {
-            c.kind == ferrum_bridge_contract::ChannelKind::User
-                && !used.contains(&c.name)
-        })
+        .filter(|c| c.kind == ferrum_bridge_contract::ChannelKind::User && !used.contains(&c.name))
         .collect();
 
     let mut report = String::new();
@@ -341,7 +352,7 @@ fn verify_shim(workspace: &Path, shim: &Path) -> Result<String, String> {
 ///   * `namespace:verb`  — `window:minimize`, `fs:read-text`,
 ///     `os:notification:send`. Always colon-separated.
 ///   * `path/like/fs`    — rare but legal (slashes).
-///   * bare identifier   — `greet`, `greet_optional`, `process_array`
+///   * bare identifier   — `greet`, `greet_optional`
 ///     (only legal when there are no colons in the source file).
 ///
 /// We filter false positives aggressively:
@@ -361,9 +372,9 @@ fn looks_like_channel(s: &str) -> bool {
     }
     // Must contain only `[a-z0-9_.\-:/]`. Capital letters, spaces,
     // commas, etc. are not allowed.
-    if !s.chars()
-        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.' | ':' | '/'))
-    {
+    if !s.chars().all(|c| {
+        c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '_' | '-' | '.' | ':' | '/')
+    }) {
         return false;
     }
     // Must contain at least one alphabetic char (excludes pure
@@ -384,10 +395,29 @@ fn looks_like_channel(s: &str) -> bool {
     }
     // Reject obvious non-channels: HTTP methods, common keywords.
     const BLOCKLIST: &[&str] = &[
-        "post", "get", "put", "delete", "patch", "head", "options",
-        "main", "module", "function", "class", "const", "let", "var",
-        "true", "false", "null", "undefined", "global", "window",
-        "document", "this", "self",
+        "post",
+        "get",
+        "put",
+        "delete",
+        "patch",
+        "head",
+        "options",
+        "main",
+        "module",
+        "function",
+        "class",
+        "const",
+        "let",
+        "var",
+        "true",
+        "false",
+        "null",
+        "undefined",
+        "global",
+        "window",
+        "document",
+        "this",
+        "self",
     ];
     if BLOCKLIST.contains(&s) {
         return false;

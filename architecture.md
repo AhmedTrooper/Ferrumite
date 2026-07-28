@@ -80,12 +80,12 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `BLOCKER` |
+| **Status** | `DONE` (P-01 closed by split into `examples/minimal` + framework-only defaults) |
 | **Why** | Competitors ship a **framework SDK**. Ferrumite still boots a Chart.js / CDN “Quantum Dashboard” (`ui/index.html`), `ferrum-api`’s `main.rs` is a sample, `demo-app` is workspace member, default `ferrum.config.json` is a product demo with loose CSP. Reviewers and agents treat the tree as a toy. |
 | **How to solve** | Split **framework** vs **examples**: keep `examples/minimal` and optional `examples/dashboard`; make default scaffold from CLI a **minimal** app; stop shipping CDN-heavy UI as the face of the framework; rename messaging to “reference app,” not “the product.” |
-| **Primary files** | `crates/ferrum-api/src/main.rs`, `demo-app/`, `ui/`, `ferrum.config.json`, `cli/src/main.rs` (`scaffold_project`), `README.md` |
+| **Primary files** | `crates/ferrum-api/src/main.rs` (deleted), `demo-app/` → `examples/minimal/`, `ui/` (deleted), `ferrum.config.json` → `ferrum.config.template.json`, `cli/src/main.rs` (`scaffold_project`), `README.md` |
 | **Related** | `App::builder` defaults in `crates/ferrum-api/src/app.rs`; workspace `Cargo.toml` members; `docs/developer_cli.md` |
-| **Day** | D1 |
+| **Day** | D1 (closed) |
 
 ---
 
@@ -353,12 +353,12 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `MEDIUM` |
+| **Status** | `DONE` (closed by P-01; README links now point at `architecture.md`) |
 | **Why** | README links `table.md` and `problem_to_fix.md` which are **absent**. Trust is lost before code is evaluated. |
 | **How to solve** | This `architecture.md` **is** the problem inventory. Either add thin `table.md` pointing here or fix README links. Prefer single source: **this file**. |
 | **Primary files** | `README.md`, `architecture.md` (this), remove dead links |
 | **Related** | docs index |
-| **Day** | D1 |
+| **Day** | D1 (closed) |
 
 ---
 
@@ -585,12 +585,12 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `BLOCKER` (trust) |
+| **Status** | `DONE` (badge changed to `0.2.0 productizing`) |
 | **Why** | README badge “0.1.0 complete” fights the gap list. Staff engineers at Electron/Tauri never ship “complete” next to scaffolding installers. |
 | **How to solve** | Badge → `0.2.0-productizing` or remove; status section mirrors this architecture file; celebrate real strengths (4-process, enforcer, updater core, bridge-contract) without grade inflation. |
 | **Primary files** | `README.md` |
 | **Related** | P-22 |
-| **Day** | D1 |
+| **Day** | D1 (closed) |
 
 ---
 

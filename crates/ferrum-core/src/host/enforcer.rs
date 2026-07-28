@@ -30,11 +30,7 @@ impl CentralizedCapabilityEnforcer {
     }
 
     /// Registers a newly initialized, cryptographically signed plugin token with its approved manifest permissions.
-    pub fn register_plugin_token(
-        &self,
-        validation_token: u64,
-        assigned_capabilities_mask: u64,
-    ) {
+    pub fn register_plugin_token(&self, validation_token: u64, assigned_capabilities_mask: u64) {
         let mut matrix = self.token_permission_matrix.write();
         matrix.insert(validation_token, assigned_capabilities_mask);
     }
@@ -48,7 +44,7 @@ impl CentralizedCapabilityEnforcer {
     /// Strictly scrutinizes an incoming packet header against our runtime capability matrix mapping.
     /// This is the primary gatekeeper blocking unauthorized privilege escalation attempts.
     /// Synchronous so wasmtime host calls can invoke it without `block_on` (which would panic when
-    /// the plugin worker thread is itself a tokio worker — see P-12 in problem_to_fix.md).
+    /// the plugin worker thread is itself a tokio worker — see P-27 in architecture.md).
     pub fn verify_action_privilege(
         &self,
         header: &MessageHeader,
@@ -300,20 +296,17 @@ mod tests {
         let mock_network_bit = 1 << 2;
 
         // Register a plugin that only has authorized access to File System Read
-        enforcer
-            .register_plugin_token(secure_token, mock_fs_read_bit);
+        enforcer.register_plugin_token(secure_token, mock_fs_read_bit);
 
         // Construct an incoming packet tracking a mock command request
         let valid_header = MessageHeader::new(MessageType::InvokeCommand, 1, 42, secure_token, 512);
 
         // 1. Confirm that approved capability checks succeed cleanly
-        let fs_check = enforcer
-            .verify_action_privilege(&valid_header, mock_fs_read_bit);
+        let fs_check = enforcer.verify_action_privilege(&valid_header, mock_fs_read_bit);
         assert!(fs_check);
 
         // 2. Confirm that unassigned capabilities are explicitly blocked from executing
-        let network_check = enforcer
-            .verify_action_privilege(&valid_header, mock_network_bit);
+        let network_check = enforcer.verify_action_privilege(&valid_header, mock_network_bit);
         assert!(!network_check);
 
         // 3. Confirm that requests packing a completely fabricated or fake token fail instantly
@@ -324,8 +317,7 @@ mod tests {
             0xFAFEFAFEFAFEFAFE, // Forged token value
             512,
         );
-        let forgery_check = enforcer
-            .verify_action_privilege(&bad_header, mock_fs_read_bit);
+        let forgery_check = enforcer.verify_action_privilege(&bad_header, mock_fs_read_bit);
         assert!(!forgery_check);
     }
 
@@ -554,20 +546,15 @@ mod tests {
         let cfg = PermissionsConfig {
             rules: vec![PermissionRule {
                 identifier: "network:fetch".to_string(),
-                allow: vec![
-                    PermissionScope::Detailed({
-                        let mut m = HashMap::new();
-                        m.insert(
-                            "url".to_string(),
-                            serde_json::json!("https://api.ferrumite.dev"),
-                        );
-                        m.insert(
-                            "methods".to_string(),
-                            serde_json::json!(vec!["GET"]),
-                        );
-                        m
-                    }),
-                ],
+                allow: vec![PermissionScope::Detailed({
+                    let mut m = HashMap::new();
+                    m.insert(
+                        "url".to_string(),
+                        serde_json::json!("https://api.ferrumite.dev"),
+                    );
+                    m.insert("methods".to_string(), serde_json::json!(vec!["GET"]));
+                    m
+                })],
                 deny: vec![],
             }],
         };

@@ -150,7 +150,7 @@ impl FerrumIpcRouter {
         // unimplemented — `ferrum-helper --type=renderer` prints "unsupported").
         // The App process's `dispatch_packet_to_webview` is the parser for this
         // exact frame and emits the `ferrum-event` CustomEvent in JS.
-        // P-03 in problem_to_fix.md.
+        // P-04 in architecture.md.
         self.dispatch_packet(ProcessIdentity::App, &header, &payload_bytes)
             .await
     }
@@ -200,8 +200,8 @@ impl FerrumIpcRouter {
             name,
             data: payload,
         };
-        let payload_bytes = serde_json::to_vec(&wire)
-            .map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
+        let payload_bytes =
+            serde_json::to_vec(&wire).map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
         let header = MessageHeader::new(
             MessageType::EmitEventTo,
             0,

@@ -2085,19 +2085,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac6b926516df9c60bfa16e107b21086399f8285a44ca9711344b9e553c5146e2"
 
 [[package]]
-name = "demo-app"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "ferrum-api",
- "ferrum-core",
- "ferrum-plugin-api",
- "serde",
- "serde_json",
- "tokio",
-]
-
-[[package]]
 name = "der"
 version = "0.7.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5701,6 +5688,19 @@ checksum = "f7c44f8e672c00fe5308fa235f821cb4198414e1c77935c1ab6948d3fd78550e"
 dependencies = [
  "mime",
  "unicase",
+]
+
+[[package]]
+name = "minimal"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "ferrum-api",
+ "ferrum-core",
+ "ferrum-plugin-api",
+ "serde",
+ "serde_json",
+ "tokio",
 ]
 
 [[package]]

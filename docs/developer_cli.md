@@ -26,8 +26,9 @@ Scaffolds a new, fully configured Ferrumite desktop application inside a directo
 *   **`Cargo.toml`**: Configures package details and links `ferrum-api`. If executed inside our local development workspace, it dynamically configures a local `path` dependency so you can compile and run instantly without publishing to a registry.
 *   **`ferrum.config.json`**: Central JSON configuration declaring window dimensions, hidden startup state, keybindings (F5/Ctrl+R reloads), and filesystem capability permissions.
 *   **`src/main.rs`**: A standard async main entry point setting up a `winit` window, registering a sample `"greet"` backend invoke handler, and running the `App` orchestrator.
-*   **`ui/index.html`**: A premium, dark-themed glassmorphic dashboard welcoming developers. Includes Google Fonts typography, responsive layout containers, status indicators, and an interactive widgets widget demonstrating two-way IPC routing through `window.__ferrum_invoke('greet')`.
-*   **`ui/style.css`**: Baseline layout stylesheet.
+*   **`ui/index.html`**: Minimal local page with a custom frameless titlebar (`window:drag` / `window:minimize` / `window:maximize` / `window:close`) and a `greet` form wired through `window.ferrum.invoke`.
+*   **`ui/style.css`**: Local stylesheet, no remote fonts.
+*   **`ui/app.js`**: Frontend IPC bridge; all listeners wired via `addEventListener`, no inline handlers (CSP `default-src 'self'`).
 *   **`.gitignore`**: Excludes build artifacts and local lockfiles (`/target`, `/Cargo.lock`).
 
 ---
