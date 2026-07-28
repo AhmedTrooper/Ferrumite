@@ -393,12 +393,13 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE (start)` — security_policy module + IPC allowlist enforcement + dangerous-scheme guard + 12 new tests shipped. Per-window CSP injection + IPC origin dispatch-CustomEvent follow-up queued. |
 | **Why** | Config fields exist (`allow_navigation`, `allow_ipc`, CSP). Security is only real if `WebViewDelegate` / resource loader **always** consult them. Any bypass = Electron-class CVE class. |
 | **How to solve** | Audit every navigation and invoke entry; add tests for blocked navigation CustomEvent; fuzz globs (`glob.rs`). |
 | **Primary files** | `app_process.rs` (NavigationRequest, load hooks), `glob.rs`, `host/config.rs` SecurityConfig, asset_server middleware |
 | **Related** | shim origin assumptions; dev proxy origin |
 | **Day** | D2 |
+| **Delivered** | (1) `crates/ferrum-core/src/security_policy.rs` (new module, 290 lines) — pure helpers `is_navigation_permitted(url, allowlist)`, `is_ipc_origin_permitted(document_url, allowlist)`, `is_dangerous_scheme(scheme)`, `is_always_allowed_url(url)`, `nav_blocked_event_script(url)`, `ipc_blocked_resolve_script(id, url)`. The decision logic is factored out of Servo so it is testable in isolation. (2) Dangerous-scheme guard — `javascript:`, `data:`, `vbscript:`, `file:` are *always* denied, even when the user-supplied allowlist would match. Defence in depth. (3) `request_navigation` rewritten on top of the helper — the inline glob-matching code is gone and the JS CustomEvent dispatch goes through the testable builder. On `.allow()` the document origin is now stored in `SharedDelegateState::window_origins[label]`. (4) `handle_invoke_message` now consults `allow_ipc` against the most-recent top-level URL via the helper. Default empty `allow_ipc` = asset-server origin only (the documented secure default). (5) 12 new tests: 10 unit tests in `security_policy` covering dangerous-schemes, always-allowed origins, glob matching with both single-segment (`*`) and cross-segment (`**`) globs, the JS script builder (well-formed + escaping), and a fuzz-style guard against subdomain-takeover via tight globs. 2 integration tests in `app_process::tests::p25` that exercise `handle_invoke_message` end-to-end: one verifying empty `allow_ipc` drops the invoke and an expanded allowlist passes it through; one verifying the dangerous-scheme guard blocks IPC even when the allowlist is set to `javascript:*`. |
 
 ---
 

@@ -9,6 +9,7 @@ pub mod ipc;
 pub mod menu;
 pub mod plugin_host;
 pub mod plugin_worker;
+pub mod security_policy;
 pub mod window_state;
 
 pub use ferrum_macro::ferrum_command as command;
