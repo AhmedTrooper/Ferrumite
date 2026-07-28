@@ -197,7 +197,10 @@ fn apply_vibrancy_macos<W: HasWindowHandle>(_window: &W, _name: &str) {
     // No-op on non-macOS so the matcher compiles everywhere.
 }
 
-pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::Error>> {
+pub fn run_app_process(
+    bootstrap_token: &str,
+    sandbox_attestation: Option<&ferrum_sandbox::SandboxOutcome>,
+) -> Result<(), Box<dyn std::error::Error>> {
     println!("[App] Starting production-grade app process.");
 
     rustls::crypto::aws_lc_rs::default_provider()
@@ -215,6 +218,53 @@ pub fn run_app_process(bootstrap_token: &str) -> Result<(), Box<dyn std::error::
     let main_sender: IpcSender<Vec<u8>> = reply_rx.recv()?;
     println!("[App] Handshake complete, entering winit EventLoop.");
     let _ = std::io::Write::flush(&mut std::io::stdout());
+
+    // P-03: ship the runtime attestation to Main before doing any
+    // window setup. Main records it and the framework refuses to
+    // claim "kernel isolation" anywhere downstream unless the
+    // outcome was `Applied`.
+    if let Some(outcome) = sandbox_attestation {
+        let policy =
+            std::env::var("FERRUMITE_SANDBOX_POLICY").unwrap_or_else(|_| "strict".to_string());
+        let (outcome_kind, reason) = match &outcome.kind {
+            ferrum_sandbox::SandboxOutcomeKind::Applied => ("applied".to_string(), None),
+            ferrum_sandbox::SandboxOutcomeKind::Skipped { reason } => {
+                ("skipped".to_string(), Some(reason.clone()))
+            }
+            ferrum_sandbox::SandboxOutcomeKind::Failed { error } => {
+                ("failed".to_string(), Some(error.to_string()))
+            }
+            ferrum_sandbox::SandboxOutcomeKind::UnsupportedPlatform => {
+                ("unsupported_platform".to_string(), None)
+            }
+        };
+        let payload = ferrum_ipc_protocol::messages::SandboxAttestationPayload {
+            helper_type: "app".to_string(),
+            profile: outcome.profile.to_string(),
+            outcome_kind,
+            reason,
+            policy,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&payload) {
+            let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                ferrum_ipc_protocol::messages::MessageType::SandboxAttestation,
+                0,
+                0,
+                0,
+                bytes.len() as u32,
+            );
+            let mut framed = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+            framed.extend_from_slice(&bytes);
+            if let Err(e) = main_sender.send(framed) {
+                eprintln!("[App] SandboxAttestation send failed: {e:?}");
+            } else {
+                eprintln!(
+                    "[App] SandboxAttestation sent: kind={}",
+                    payload.outcome_kind
+                );
+            }
+        }
+    }
 
     println!("[App] Building winit EventLoop...");
     let _ = std::io::Write::flush(&mut std::io::stdout());

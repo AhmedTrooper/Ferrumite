@@ -3,6 +3,15 @@ name = "ferrum-helper"
 version = "0.1.0"
 edition = "2024"
 
+# P-03: `allow-skip-sandbox` is a build-time opt-in to honour the
+# `FERRUMITE_SKIP_SANDBOX` env var in release builds. Off by default.
+# Production users should never ship a binary with this feature
+# enabled; it's here for sandbox-restricted CI runners and devs who
+# know what they're doing.
+[features]
+default = []
+allow-skip-sandbox = []
+
 [dependencies]
 ferrum-sandbox = { path = "../ferrum-sandbox" }
 ferrum-ipc-protocol = { path = "../ferrum-ipc-protocol" }

@@ -260,6 +260,12 @@ pub enum MessageType {
     /// Internal: A framework-owned helper process (App, Broker, etc) exited unexpectedly.
     /// Emitted by the supervisor thread to the Main event loop for respawn/crash handling. P-32.
     HelperExited = 64,
+    /// P-03: Helper → Main runtime attestation report. Sent once
+    /// per helper process, immediately after the standard
+    /// `HandshakeMessage`, so Main can record what the kernel
+    /// sandbox actually did. Never claim "kernel isolation" without
+    /// seeing `outcome_kind == "applied"` here.
+    SandboxAttestation = 65,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
@@ -304,6 +310,30 @@ pub struct HelperExitedPayload {
     pub helper_type: String,
     pub pid: u32,
     pub exit_code: Option<i32>,
+}
+
+/// P-03: Helper → Main sandbox attestation.
+///
+/// Emitted once per helper process, immediately after the standard
+/// `HandshakeMessage`. Main reads it to record what the kernel
+/// sandbox actually did on the wire, not what the config claimed.
+///
+/// `outcome_kind` is one of:
+///   - "applied"              — kernel profile installed; safe to claim isolation
+///   - "skipped"              — `FERRUMITE_SKIP_SANDBOX=1` (dev only) or `SandboxPolicy::Off`
+///   - "failed"               — backend returned `SandboxError`; reason in `reason`
+///   - "unsupported_platform" — no kernel sandbox for this OS
+///
+/// `policy` is the value of `FERRUMITE_SANDBOX_POLICY` the helper
+/// observed at boot (informational; lets Main correlate with the
+/// config the operator intended).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SandboxAttestationPayload {
+    pub helper_type: String,
+    pub profile: String,
+    pub outcome_kind: String,
+    pub reason: Option<String>,
+    pub policy: String,
 }
 
 /// Wire-format payload for `MessageType::EmitEventTo` (P-13).

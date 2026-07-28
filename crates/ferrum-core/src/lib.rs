@@ -82,6 +82,20 @@ pub struct FerrumEngineCore {
     /// `app:mark-boot-good` invoke handler. P-20.
     rollback_registry: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
     plugin_workers: Arc<parking_lot::Mutex<std::collections::HashMap<String, u32>>>,
+    /// P-03: per-helper kernel sandbox attestations. Keyed by
+    /// helper_type (`"app"`, `"plugin-broker"`, `"plugin-worker"`).
+    /// Updated when each helper sends its `SandboxAttestation` IPC
+    /// packet after handshake. Empty until at least one helper has
+    /// booted. Consumers must check `is_applied()` before claiming
+    /// "kernel isolation" anywhere downstream.
+    sandbox_attestations: Arc<
+        parking_lot::Mutex<
+            std::collections::HashMap<
+                String,
+                ferrum_ipc_protocol::messages::SandboxAttestationPayload,
+            >,
+        >,
+    >,
 }
 
 impl FerrumEngineCore {
@@ -210,6 +224,9 @@ impl FerrumEngineCore {
             fs_watchers,
             rollback_registry: Arc::clone(&rollback_slot),
             plugin_workers,
+            sandbox_attestations: Arc::new(parking_lot::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
         })
     }
 
@@ -282,6 +299,9 @@ impl FerrumEngineCore {
             fs_watchers,
             rollback_registry: Arc::new(parking_lot::Mutex::new(None)),
             plugin_workers,
+            sandbox_attestations: Arc::new(parking_lot::Mutex::new(
+                std::collections::HashMap::new(),
+            )),
         }
     }
 
@@ -289,6 +309,39 @@ impl FerrumEngineCore {
         &self,
     ) -> Arc<parking_lot::Mutex<std::collections::HashMap<String, u32>>> {
         Arc::clone(&self.plugin_workers)
+    }
+
+    /// P-03: store the most recent sandbox attestation for a helper.
+    /// Called from the Main run loop when a `SandboxAttestation`
+    /// packet arrives. Replaces any prior entry for the same
+    /// helper_type (one App, one Broker, many Workers — keyed by
+    /// helper_type alone because each helper type has its own
+    /// profile and its own boot cycle).
+    pub fn record_sandbox_attestation(
+        &self,
+        report: ferrum_ipc_protocol::messages::SandboxAttestationPayload,
+    ) {
+        self.sandbox_attestations
+            .lock()
+            .insert(report.helper_type.clone(), report);
+    }
+
+    /// P-03: read the most recent sandbox attestation for a given
+    /// helper type, or `None` if that helper hasn't reported yet.
+    pub fn sandbox_attestation(
+        &self,
+        helper_type: &str,
+    ) -> Option<ferrum_ipc_protocol::messages::SandboxAttestationPayload> {
+        self.sandbox_attestations.lock().get(helper_type).cloned()
+    }
+
+    /// P-03: convenience — returns `true` only when the App helper
+    /// reported `outcome_kind == "applied"`. Use this everywhere
+    /// the framework might be tempted to claim "kernel isolation".
+    pub fn kernel_isolation_active(&self) -> bool {
+        self.sandbox_attestation("app")
+            .map(|a| a.outcome_kind == "applied")
+            .unwrap_or(false)
     }
 
     /// Install the rollback registry handle after `App::run` has
@@ -797,6 +850,37 @@ impl FerrumEngineCore {
                                         println!("[Main] Plugin stopped: {} (pid={})", crashed.plugin_id, crashed.pid);
                                         let mut guard = self.plugin_workers.lock();
                                         guard.remove(&crashed.plugin_id);
+                                    }
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::SandboxAttestation => {
+                                    // P-03: helper reports what its kernel
+                                    // sandbox actually did. Log it and
+                                    // remember it on the engine so future
+                                    // decisions (asset-server tags, debug
+                                    // overlay, telemetry) can correlate
+                                    // with the real outcome rather than
+                                    // what ferrum.config.json claimed.
+                                    if let Ok(report) = serde_json::from_slice::<
+                                        ferrum_ipc_protocol::messages::SandboxAttestationPayload,
+                                    >(
+                                        payload
+                                    ) {
+                                        let kind = report.outcome_kind.as_str();
+                                        println!(
+                                            "[Main] SandboxAttestation from {} helper: profile={} outcome={} policy={} reason={:?}",
+                                            report.helper_type,
+                                            report.profile,
+                                            kind,
+                                            report.policy,
+                                            report.reason,
+                                        );
+                                        // The runtime truth — wire the
+                                        // report onto the engine struct.
+                                        self.record_sandbox_attestation(report);
+                                    } else {
+                                        println!(
+                                            "[Main] SandboxAttestation received but payload failed to parse"
+                                        );
                                     }
                                 }
                                 _ => {
