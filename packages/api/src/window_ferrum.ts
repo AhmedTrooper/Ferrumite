@@ -202,6 +202,7 @@ export interface WindowFerrumShortcut {
 
 export interface WindowFerrumApp {
   getLaunchArgs: () => string[];
+  getMetadata: () => Promise<unknown>;
   onDeepLink: (cb: (e: unknown) => void) => () => void;
   onSecondInstance: (cb: (e: unknown) => void) => () => void;
   quit: () => Promise<unknown>;

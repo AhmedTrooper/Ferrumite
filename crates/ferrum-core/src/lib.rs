@@ -223,6 +223,7 @@ impl FerrumEngineCore {
             &router,
             Arc::clone(&rollback_slot),
             Arc::clone(&shutdown_notifier),
+            Arc::clone(&config),
         );
 
         // Register `tray:init` / `tray:set-tooltip` invoke commands

@@ -30,3 +30,19 @@ Grant the calling window the lifecycle capability:
 ```
 
 `quit()` signals Ferrumite's Main shutdown path. Main then performs the normal managed-process cleanup instead of abruptly exiting from JavaScript. The capability is not granted by default; secondary or remote-content windows should normally remain unable to terminate the application.
+
+## Application identity
+
+Use the runtime metadata API instead of duplicating package identity in frontend code:
+
+```ts
+import { getIdentifier, getName, getVersion } from '@ferrumite/api/app';
+
+const [name, version, identifier] = await Promise.all([
+  getName(),
+  getVersion(),
+  getIdentifier(),
+]);
+```
+
+Grant `app:metadata` to windows that need this read-only information. The identifier follows the same precedence as framework startup: top-level `bundle_id`, then the deep-link bundle id, then Ferrumite's deterministic identifier derived from the application name.

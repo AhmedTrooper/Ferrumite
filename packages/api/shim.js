@@ -724,6 +724,9 @@
             }
         },
         app: {
+            getMetadata: function() {
+                return window.ferrum.invoke('app:metadata', {});
+            },
             quit: function() {
                 return window.ferrum.invoke('app:quit', {});
             },

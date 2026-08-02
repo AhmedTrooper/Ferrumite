@@ -119,6 +119,10 @@ fs.writeFileSync(path.join(__dirname, 'manifest.json'), JSON.stringify(manifest,
 const api = require('./dist/index.js');
 let hasError = false;
 
+const packageOnlyMethods = {
+    app: new Set(['getName', 'getVersion', 'getIdentifier'])
+};
+
 const expectedInvokeErrorCodes = [
     'IPC_ORIGIN_DENIED',
     'WINDOW_IDENTITY_MISMATCH',
@@ -159,7 +163,9 @@ for (const [mod, methods] of Object.entries(manifest)) {
     }
     
     const missingInApi = methods.filter(x => !apiMethods.includes(x));
-    const missingInShim = apiMethods.filter(x => !methods.includes(x));
+    const missingInShim = apiMethods.filter(
+        x => !methods.includes(x) && !packageOnlyMethods[mod]?.has(x)
+    );
 
     if (missingInApi.length > 0 || missingInShim.length > 0) {
         console.error(`\nDrift detected in module: ${mod}`);

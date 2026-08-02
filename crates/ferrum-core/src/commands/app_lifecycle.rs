@@ -15,6 +15,7 @@ pub fn register_app_lifecycle_commands(
     router: &Arc<FerrumIpcRouter>,
     rollback_slot: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
     shutdown_notifier: Arc<tokio::sync::Notify>,
+    config: Arc<crate::host::config::FerrumConfig>,
 ) {
     router.register_command(
         "app:mark-boot-good".to_string(),
@@ -35,6 +36,24 @@ pub fn register_app_lifecycle_commands(
         shutdown_notifier.notify_one();
         Ok(serde_json::json!({ "ok": true }))
     });
+
+    router.register_command("app:metadata".to_string(), move |_args| {
+        let identifier = config
+            .bundle_id
+            .clone()
+            .or_else(|| {
+                config
+                    .deep_links
+                    .as_ref()
+                    .and_then(|links| links.bundle_id.clone())
+            })
+            .unwrap_or_else(|| crate::host::config::derive_bundle_id(&config.app.name));
+        Ok(serde_json::json!({
+            "name": config.app.name,
+            "version": config.app.version,
+            "identifier": identifier
+        }))
+    });
 }
 
 #[cfg(test)]
@@ -46,7 +65,12 @@ mod tests {
         let router = Arc::new(FerrumIpcRouter::new());
         let rollback_slot = Arc::new(parking_lot::Mutex::new(None));
         let shutdown = Arc::new(tokio::sync::Notify::new());
-        register_app_lifecycle_commands(&router, rollback_slot, Arc::clone(&shutdown));
+        register_app_lifecycle_commands(
+            &router,
+            rollback_slot,
+            Arc::clone(&shutdown),
+            Arc::new(crate::host::config::FerrumConfig::default()),
+        );
 
         let handler = router.handlers.lock().get("app:quit").cloned().unwrap();
         assert_eq!(
@@ -56,5 +80,30 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_millis(100), shutdown.notified())
             .await
             .expect("app:quit must wake the Main shutdown path");
+    }
+
+    #[test]
+    fn metadata_uses_loaded_application_identity() {
+        let router = Arc::new(FerrumIpcRouter::new());
+        let mut config = crate::host::config::FerrumConfig::default();
+        config.app.name = "Orbit Notes".into();
+        config.app.version = "2.4.1".into();
+        config.bundle_id = Some("dev.orbit.notes".into());
+        register_app_lifecycle_commands(
+            &router,
+            Arc::new(parking_lot::Mutex::new(None)),
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(config),
+        );
+
+        let handler = router.handlers.lock().get("app:metadata").cloned().unwrap();
+        assert_eq!(
+            handler(serde_json::json!({})).unwrap(),
+            serde_json::json!({
+                "name": "Orbit Notes",
+                "version": "2.4.1",
+                "identifier": "dev.orbit.notes"
+            })
+        );
     }
 }
