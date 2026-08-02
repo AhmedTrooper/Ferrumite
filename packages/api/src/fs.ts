@@ -141,6 +141,7 @@ export function copy(from: string, to: string): Promise<CopyResult | { err: stri
 }
 
 /** Begin watching a path. Resolves to a `FsWatchHandle`. */
+/** The runtime bounds live watchers to 32 per application process. */
 export function watch(path: string, recursive?: boolean): Promise<FsWatchHandle | { err: string }> {
   return window.ferrum.fs.watch(path, recursive) as Promise<FsWatchHandle | { err: string }>;
 }
