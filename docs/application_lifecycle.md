@@ -64,3 +64,5 @@ This API requires `app:path`. Only these three names are supported because they 
 ## Managed child-process shutdown
 
 `process.shutdownAll(graceMs)` waits for framework-managed child processes to exit within the requested grace period and resolves to `{ ok: true }` when cleanup completes. The capability is `process:shutdown-all`; it is denied by default and should be granted only to trusted windows.
+
+The process API also exposes typed results for `spawn()`, `list()`, `kill()`, and `killTree()`. Their result envelopes distinguish a process handle, a process summary list, a completed operation, and a killed-descendant count respectively; failures reject with the framework's typed invoke error.

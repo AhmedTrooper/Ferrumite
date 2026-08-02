@@ -1,8 +1,30 @@
-export function spawn(spec?: unknown): Promise<unknown> { return window.ferrum.process.spawn(spec); }
-export function list(): Promise<unknown> { return window.ferrum.process.list(); }
+export interface ProcessHandle { id: string; pid: number; }
+export interface ProcessListResult { ok: ProcessSummary[]; }
+export interface ProcessSummary {
+  id: string;
+  pid: number;
+  program: string;
+  args: string[];
+  label: string | null;
+  status: string;
+  started_at_ms: number;
+}
+export interface KillTreeResult { ok: { killed: number }; }
+export interface OperationResult { ok: true; }
+
+export function spawn(spec?: unknown): Promise<{ ok: ProcessHandle }> {
+  return window.ferrum.process.spawn(spec) as Promise<{ ok: ProcessHandle }>;
+}
+export function list(): Promise<ProcessListResult> {
+  return window.ferrum.process.list() as Promise<ProcessListResult>;
+}
 export function get(id: string): Promise<unknown> { return window.ferrum.process.get(id); }
-export function kill(id: string, signal?: string): Promise<unknown> { return window.ferrum.process.kill(id, signal); }
-export function killTree(id: string, graceMs?: number): Promise<unknown> { return window.ferrum.process.killTree(id, graceMs); }
+export function kill(id: string, signal?: string): Promise<OperationResult> {
+  return window.ferrum.process.kill(id, signal) as Promise<OperationResult>;
+}
+export function killTree(id: string, graceMs?: number): Promise<KillTreeResult> {
+  return window.ferrum.process.killTree(id, graceMs) as Promise<KillTreeResult>;
+}
 export interface ShutdownAllResult {
   ok: true;
 }
