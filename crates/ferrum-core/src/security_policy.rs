@@ -321,7 +321,7 @@ mod tests {
     /// to document that we *expect* the future tightening to layer
     /// on top of the always-allowed fast path.
     #[test]
-    fn p15_ferrum_protocol_origin_is_ipc_permitted_by_default() {
+    fn ferrum_protocol_origin_is_ipc_permitted_by_default() {
         let empty_allowlist: Vec<String> = vec![];
         assert!(is_ipc_origin_permitted(
             "ferrum://app/index.html",

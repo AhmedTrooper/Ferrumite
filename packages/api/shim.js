@@ -191,6 +191,9 @@
             onExited: function(cb)  { return window.ferrum.process.onEvent('exited', cb); },
             onKilled: function(cb)  { return window.ferrum.process.onEvent('killed', cb); },
             onFailed: function(cb)  { return window.ferrum.process.onEvent('failed', cb); },
+            onHelperStarted: function(cb) { return window.ferrum.process.onEvent('helper-started', cb); },
+            onHelperCrashed: function(cb) { return window.ferrum.process.onEvent('helper-crashed', cb); },
+            onWatchdogTimeout: function(cb) { return window.ferrum.process.onEvent('watchdog-timeout', cb); },
             onStdout: function(cb)  { return window.ferrum.process.onEvent('stdout', cb); },
             onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); },
             onStdoutChunk: function(cb) {

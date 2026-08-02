@@ -867,7 +867,7 @@ mod tests {
     // P-26: detect_error_shape classifies handlers by return type.
 
     #[test]
-    fn p26_detect_error_shape_invoke_error_envelope() {
+    fn detect_error_shape_invoke_error_envelope() {
         let body = r#"
             fn handler(args: Args) -> Result<Foo, ferrum_api::InvokeError> {
                 Ok(Foo)
@@ -877,7 +877,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_detect_error_shape_legacy_string_err() {
+    fn detect_error_shape_legacy_string_err() {
         let body = r#"
             fn handler(args: Args) -> Result<Foo, String> {
                 Ok(Foo)
@@ -887,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_detect_error_shape_legacy_json_err() {
+    fn detect_error_shape_legacy_json_err() {
         let body = r#"
             fn handler(args: Args) -> Result<Foo, serde_json::Value> {
                 Ok(Foo)
@@ -897,7 +897,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_detect_error_shape_none_for_non_result() {
+    fn detect_error_shape_none_for_non_result() {
         let body = r#"
             fn handler(args: Args) -> Foo { Foo }
         "#;
@@ -905,7 +905,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_bridge_channel_error_shape_round_trips() {
+    fn bridge_channel_error_shape_round_trips() {
         let ch = BridgeChannel {
             name: "fetch_user".to_string(),
             source: "my-app".to_string(),
@@ -919,7 +919,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_error_shape_serializes_as_lowercase_string() {
+    fn error_shape_serializes_as_lowercase_string() {
         // The shim treats the manifest as JSON; the shape token is
         // case-sensitive on the JS side, so we lock it down here.
         let ch = BridgeChannel {

@@ -346,7 +346,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `IN PROGRESS` — bounded App-helper restart, typed exhaustion errors, stale-node cleanup, and nonce-validated watchdog transport are implemented; timeout enforcement, renderer-state restoration, and JS crash events remain. |
 | **Why** | Multi-process value dies if Main does not supervise App/Broker restarts cleanly. Electron restarts renderers; Chromium has crash recovery. |
 | **How to solve** | Main watches child exit via process registry; configurable restart budget; surface `ferrum-process-event` / app-level “renderer died”; never leave zombie brokers. |
 | **Primary files** | `ferrum-api/src/app.rs` (spawn helper), `ferrum-process-registry`, core heartbeat / watchdog message types (`WatchdogPing/Pong`) |

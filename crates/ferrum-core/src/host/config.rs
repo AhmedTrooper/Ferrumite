@@ -10,6 +10,10 @@ pub struct HelperRestartConfig {
     pub max_attempts: u32,
     #[serde(default = "default_backoff_ms")]
     pub backoff_ms: u64,
+    #[serde(default = "default_watchdog_interval_ms")]
+    pub watchdog_interval_ms: u64,
+    #[serde(default = "default_watchdog_timeout_ms")]
+    pub watchdog_timeout_ms: u64,
 }
 
 impl Default for HelperRestartConfig {
@@ -18,6 +22,8 @@ impl Default for HelperRestartConfig {
             enabled: true,
             max_attempts: 5,
             backoff_ms: 1000,
+            watchdog_interval_ms: 5_000,
+            watchdog_timeout_ms: 15_000,
         }
     }
 }
@@ -30,6 +36,12 @@ fn default_max_attempts() -> u32 {
 }
 fn default_backoff_ms() -> u64 {
     1000
+}
+fn default_watchdog_interval_ms() -> u64 {
+    5_000
+}
+fn default_watchdog_timeout_ms() -> u64 {
+    15_000
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -532,6 +544,12 @@ impl FerrumConfig {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn helper_watchdog_defaults_are_bounded() {
+        let cfg = HelperRestartConfig::default();
+        assert!(cfg.watchdog_interval_ms >= 100);
+        assert!(cfg.watchdog_timeout_ms >= cfg.watchdog_interval_ms);
+    }
     use super::*;
 
     #[test]
@@ -712,7 +730,7 @@ mod tests {
     // ─────────────────────────────────────────────────────────────────
 
     #[test]
-    fn p37_structured_plugin_manifest_deserialises() {
+    fn structured_plugin_manifest_deserialises() {
         let json = r#"{
             "id": "ferrum-plugin-fs",
             "path": "plugins/ferrum-plugin-fs/target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
@@ -738,7 +756,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_manifest_as_permissions_config_is_scoped() {
+    fn manifest_as_permissions_config_is_scoped() {
         let inst = PluginInstanceConfig {
             id: "demo".into(),
             path: "/tmp/x.wasm".into(),
@@ -758,7 +776,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_capability_mask_combines_identifiers() {
+    fn capability_mask_combines_identifiers() {
         let inst = PluginInstanceConfig {
             id: "demo".into(),
             path: "/tmp/x.wasm".into(),
@@ -782,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_capability_mask_unknown_identifier_contributes_zero() {
+    fn capability_mask_unknown_identifier_contributes_zero() {
         // Unknown identifier -> no bit set, no panic (fail-closed).
         let inst = PluginInstanceConfig {
             id: "demo".into(),

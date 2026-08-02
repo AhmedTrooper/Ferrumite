@@ -164,7 +164,7 @@ mod tests {
     /// but we still encode it defensively so a future URL parser
     /// change can't accidentally allow it.
     #[test]
-    fn p15_traversal_encoded_dotdot_rejected() {
+    fn traversal_encoded_dotdot_rejected() {
         let root = temporary_root();
         let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
         // %2e%2e = ".." URL-encoded
@@ -178,7 +178,7 @@ mod tests {
     /// decoded path sneaks past `components()`, joining with the
     /// canonicalized asset root cannot escape it.
     #[test]
-    fn p15_traversal_encoded_slash_stays_inside_root() {
+    fn traversal_encoded_slash_stays_inside_root() {
         let root = temporary_root();
         // Materialise a file outside the asset root that the test
         // would resolve to if traversal succeeded.
@@ -207,7 +207,7 @@ mod tests {
     /// `Component::Normal` won't match `Component::RootDir` or
     /// `Component::Prefix(_)`.
     #[test]
-    fn p15_absolute_path_rejected() {
+    fn absolute_path_rejected() {
         let root = temporary_root();
         let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
         // Leading / survives URL parsing but the `trim_start_matches('/')`
@@ -222,7 +222,7 @@ mod tests {
     /// `is_secure_context` checks in the WebView (mixed-content
     /// blocking, secure cookies, etc.).
     #[test]
-    fn p15_handler_reports_as_secure() {
+    fn handler_reports_as_secure() {
         let root = temporary_root();
         let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
         assert!(handler.is_secure(), "ferrum:// must be flagged secure");
@@ -236,7 +236,7 @@ mod tests {
     /// handler so we don't lose the "is_secure" contract when the
     /// handler changes.)
     #[test]
-    fn p15_scheme_is_stable() {
+    fn scheme_is_stable() {
         assert_eq!(FERRUM_SCHEME, "ferrum");
     }
 
@@ -244,7 +244,7 @@ mod tests {
     /// guards against an accidental `path` vs `path_segments`
     /// regression in `resolve_path`.
     #[test]
-    fn p15_resolves_html_css_js_png_woff2() {
+    fn resolves_html_css_js_png_woff2() {
         let root = temporary_root();
         // Plant a representative asset set.
         std::fs::write(root.join("style.css"), "body{}").unwrap();

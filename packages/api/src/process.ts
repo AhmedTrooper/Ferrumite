@@ -11,6 +11,15 @@ export function onKilled(cb: (e: unknown) => void): () => void { return window.f
 export function onFailed(cb: (e: unknown) => void): () => void { return window.ferrum.process.onFailed(cb); }
 export function onStdout(cb: (e: unknown) => void): () => void { return window.ferrum.process.onStdout(cb); }
 export function onStderr(cb: (e: unknown) => void): () => void { return window.ferrum.process.onStderr(cb); }
+export type HelperLifecycleEvent = {
+  kind: 'helper-started' | 'helper-crashed' | 'watchdog-timeout';
+  id: string;
+  pid: number;
+  data?: { role: 'app-helper' };
+};
+export function onHelperStarted(cb: (e: HelperLifecycleEvent) => void): () => void { return window.ferrum.process.onEvent('helper-started', cb as (e: unknown) => void); }
+export function onHelperCrashed(cb: (e: HelperLifecycleEvent) => void): () => void { return window.ferrum.process.onEvent('helper-crashed', cb as (e: unknown) => void); }
+export function onWatchdogTimeout(cb: (e: HelperLifecycleEvent) => void): () => void { return window.ferrum.process.onEvent('watchdog-timeout', cb as (e: unknown) => void); }
 export function onStdoutChunk(cb: (e: unknown) => void): () => void { return window.ferrum.process.onStdoutChunk(cb); }
 export function onStderrChunk(cb: (e: unknown) => void): () => void { return window.ferrum.process.onStderrChunk(cb); }
 export function getTrimmed(bytes: Uint8Array | string): string { return window.ferrum.process.getTrimmed(bytes); }
