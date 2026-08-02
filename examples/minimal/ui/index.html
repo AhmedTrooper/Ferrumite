@@ -16,6 +16,12 @@
             <button type="submit">Greet backend</button>
         </form>
         <pre id="response" aria-live="polite">No invocation yet.</pre>
+        <section>
+            <h2>Filesystem WASM plugin</h2>
+            <p>Choose a UTF-8 file up to 48 KiB. Ferrumite imports it into the plugin's private directory, then the WASM guest reads it.</p>
+            <button id="import-file" type="button">Choose file and read with WASM</button>
+            <pre id="plugin-response" aria-live="polite">No file selected yet.</pre>
+        </section>
     </main>
     <script src="app.js"></script>
 </body>

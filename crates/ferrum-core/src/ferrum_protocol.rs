@@ -187,10 +187,9 @@ mod tests {
         let handler = FerrumProtocolHandler::new(root.clone()).unwrap();
         // %2f%2e%2e%2f = "/../" URL-encoded; if decoded naively it
         // resolves to `outside_target.txt` at the tempdir level.
-        let sneaky = url::Url::parse(
-            "ferrum://app/%2f%2e%2e%2f%2e%2e%2fferrum-protocol-outside-target.txt",
-        )
-        .unwrap();
+        let sneaky =
+            url::Url::parse("ferrum://app/%2f%2e%2e%2f%2e%2e%2fferrum-protocol-outside-target.txt")
+                .unwrap();
         let resolved = handler.resolve_path(&sneaky);
         // Either it didn't resolve (no such file inside root), or it
         // did but it's INSIDE root — never outside.

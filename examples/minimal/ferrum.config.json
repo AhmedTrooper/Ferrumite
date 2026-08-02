@@ -32,7 +32,18 @@
       { "identifier": "window:drag" },
       { "identifier": "window:minimize" },
       { "identifier": "window:maximize" },
-      { "identifier": "window:close" }
+      { "identifier": "window:close" },
+      { "identifier": "plugin:import-file" }
+    ]
+  },
+  "plugins": {
+    "strict": true,
+    "instances": [
+      {
+        "id": "ferrum-plugin-fs",
+        "path": "target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
+        "permissions": []
+      }
     ]
   }
 }

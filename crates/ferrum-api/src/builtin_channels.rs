@@ -122,6 +122,7 @@ pub const BUILTIN_INVOKE_CHANNELS: &[&str] = &[
     // ── Plugin host (RPC verbs; lifecycle events are listened to
     //                          via the event bus, not invoked here) ──
     "plugin.invoke",
+    "plugin:import-file",
     "plugin:kill",
     "plugin:list",
 ];

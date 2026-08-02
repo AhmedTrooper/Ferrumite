@@ -2787,6 +2787,7 @@ dependencies = [
  "serde",
  "serde_json",
  "servo",
+ "servo-embedder-traits",
  "sysinfo",
  "tokio",
  "tracing",
@@ -2884,7 +2885,6 @@ dependencies = [
 name = "ferrum-plugin-fs"
 version = "0.1.0"
 dependencies = [
- "ferrum-plugin-api",
  "serde",
  "serde_json",
  "tempfile",

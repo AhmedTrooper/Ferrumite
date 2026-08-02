@@ -145,6 +145,7 @@ pub const ALL_IDENTIFIERS: &[&str] = &[
     "shm:free",
     "shm:share",
     // plugin host
+    "plugin:import-file",
     "plugin:list",
     "plugin:kill",
     // auto-updater

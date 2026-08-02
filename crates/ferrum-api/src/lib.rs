@@ -201,9 +201,7 @@ mod public_api_v02 {
         // and the test fails to compile.
         #[allow(unused_imports)]
         {
-            use crate::{
-                app, asset_server, builtin_channels, error, ipc, shortcut, window,
-            };
+            use crate::{app, asset_server, builtin_channels, error, ipc, shortcut, window};
             // Each witness names a type from inside the module so
             // the compiler must reach into every one.
             trait _Modules {

@@ -8,7 +8,10 @@ use super::*;
 /// tokio runtime to satisfy the router's async `register_command` API,
 /// matching the `register_os_commands` / `register_proxy_commands`
 /// pattern.
-pub fn register_shm_commands(router: &Arc<FerrumIpcRouter>, shm: &Arc<ferrum_shm_bridge::ShmRegistry>) {
+pub fn register_shm_commands(
+    router: &Arc<FerrumIpcRouter>,
+    shm: &Arc<ferrum_shm_bridge::ShmRegistry>,
+) {
     use base64::Engine as _;
     use base64::engine::general_purpose::STANDARD as BASE64;
     use ferrum_ipc_protocol::messages::{

@@ -2,13 +2,13 @@
 name = "ferrum-plugin-fs"
 version.workspace = true
 edition.workspace = true
-description = "File system helpers exposed as a Ferrum plugin-shaped surface"
+description = "Official sandboxed filesystem WASM plugin for Ferrumite"
+license.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-ferrum-plugin-api = { path = "../../crates/ferrum-plugin-api" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
