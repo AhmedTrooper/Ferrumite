@@ -59,6 +59,7 @@
                 "description": "Canonical capability identifier — see docs/permissions.md.",
                 "enum": [
           "app:mark-boot-good",
+          "app:quit",
           "config:exec",
           "event:emit",
           "font:load",

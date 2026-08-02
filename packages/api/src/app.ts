@@ -19,3 +19,8 @@ export function onSecondInstance(cb: (event: SecondInstanceEvent) => void): () =
   return window.ferrum.app.onSecondInstance(cb as (e: unknown) => void);
 }
 export function getLaunchArgs(): string[] { return window.ferrum.app.getLaunchArgs(); }
+
+/** Gracefully stop the Main process and all framework-managed children. */
+export function quit(): Promise<void> {
+  return window.ferrum.app.quit() as Promise<void>;
+}

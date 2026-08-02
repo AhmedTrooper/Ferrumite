@@ -219,7 +219,11 @@ impl FerrumEngineCore {
         // Register `app:mark-boot-good` invoke command (P-20). The
         // rollback-registry slot starts empty; `App::run` populates
         // it after `RollbackRegistry::open(...)` succeeds.
-        register_app_lifecycle_commands(&router, Arc::clone(&rollback_slot));
+        register_app_lifecycle_commands(
+            &router,
+            Arc::clone(&rollback_slot),
+            Arc::clone(&shutdown_notifier),
+        );
 
         // Register `tray:init` / `tray:set-tooltip` invoke commands
         // (P-06). The actual `TrayIcon` lives in the App process; we
