@@ -514,6 +514,14 @@ pub struct ChannelGrantPayload {
 pub struct CommandRequest {
     pub name: String,
     pub args: serde_json::Value,
+    #[serde(default)]
+    pub caller: Option<CommandCaller>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CommandCaller {
+    pub window_label: String,
+    pub document_origin: String,
 }
 
 /// Reply to `CommandRequest`. Main produces one of these for every

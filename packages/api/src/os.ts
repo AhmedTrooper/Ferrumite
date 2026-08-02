@@ -1,7 +1,7 @@
 /**
  * @ferrumite/api — `os` namespace.
  *
- * P-38: every dialog option/response is strictly typed. The shapes
+ * Every dialog option and response is strictly typed. The shapes
  * mirror the Rust types in `crates/ferrum-os/src/dialogs.rs` and the
  * IPC structs in `crates/ferrum-ipc-protocol/src/messages.rs`
  * (specifically `DialogFilter`, `DialogOpenFileRequest`,
@@ -148,7 +148,7 @@ export interface NotificationSpec {
 }
 
 // ─────────────────────────────────────────────────────────────────
-// OS info (P-39 Node-parity). Every method returns a typed object
+// Node-compatible OS information. Every method returns a typed object
 // whose keys are exactly what the Rust host serialises; the promise
 // resolves to `{ ok: true, ... }` on success.
 // ─────────────────────────────────────────────────────────────────
@@ -234,7 +234,7 @@ export const dialog = {
 };
 
 // ─────────────────────────────────────────────────────────────────
-// Clipboard + shell — kept untyped in P-38 scope; the OS P-38
+// Clipboard and shell APIs retain their existing response contracts; the dialog
 // fix targets the dialog family per the spec. Clipboard and shell
 // are not in the Done-when list.
 // ─────────────────────────────────────────────────────────────────
@@ -274,7 +274,7 @@ export const shell = {
 };
 
 // ─────────────────────────────────────────────────────────────────
-// OS info (P-39). Each method is a Promise of a typed result with
+// OS information methods return Promises with typed result objects and
 // no `unknown` escaping. Adheres strictly to Node parity.
 // ─────────────────────────────────────────────────────────────────
 export const info = {

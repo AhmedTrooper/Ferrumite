@@ -1,7 +1,7 @@
 /**
  * @ferrumite/api — `fs` namespace.
  *
- * P-39: Node `fs` parity for read / write / stat / list / mutating
+ * Node `fs` parity for read, write, stat, list, and mutation operations.
  * operations. Every method is strictly typed: paths are `string`,
  * binary payloads are `Uint8Array`, results are explicitly shaped
  * (`Promise<FsStat>`, etc.) — never `unknown`. Mutations are gated

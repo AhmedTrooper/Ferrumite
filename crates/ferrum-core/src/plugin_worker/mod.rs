@@ -681,6 +681,7 @@ mod tests {
                 allow: vec![PermissionScope::Simple("/allowed/*".to_string())],
                 deny: vec![],
             }],
+            bindings: vec![],
         };
         let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(config));
 
@@ -710,6 +711,7 @@ mod tests {
             let req = CommandRequest {
                 name: "fs:read".to_string(),
                 args: serde_json::json!({ "path": path }),
+                caller: None,
             };
             let payload = serde_json::to_vec(&req).unwrap();
             let header = MessageHeader::new(
@@ -791,6 +793,7 @@ mod tests {
                     "/tmp/ferrumite-plugin/secret.key".to_string(),
                 )],
             }],
+            bindings: vec![],
         };
         let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(manifest));
         let plugin_id = 4242_u64;
@@ -818,6 +821,7 @@ mod tests {
                 let req = CommandRequest {
                     name: "fs:read".to_string(),
                     args: serde_json::json!({ "path": path }),
+                    caller: None,
                 };
                 let payload = serde_json::to_vec(&req).unwrap();
                 let header = MessageHeader::new(
@@ -903,6 +907,7 @@ mod tests {
         let req = CommandRequest {
             name: "fs:read".to_string(),
             args: serde_json::json!({ "path": "/tmp/anything" }),
+            caller: None,
         };
         let payload = serde_json::to_vec(&req).unwrap();
         let header = MessageHeader::new(

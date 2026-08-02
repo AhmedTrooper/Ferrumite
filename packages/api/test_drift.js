@@ -5,14 +5,23 @@ const vm = require('vm');
 const shimCode = fs.readFileSync(path.join(__dirname, 'shim.js'), 'utf8');
 
 // Set up a mock browser environment to safely evaluate the shim.js code in an isolated V8 context
+const browserEventHandlers = {};
+const transportRequests = [];
 const context = {
+    encodeURIComponent,
+    setTimeout,
+    clearTimeout,
     document: {
         createElement: () => ({ setAttribute: () => {}, textContent: '' }),
         head: { appendChild: () => {} },
         documentElement: { appendChild: () => {} }
     },
-    window: { 
-        addEventListener: () => {},
+    window: {
+        fetch: (url, options) => {
+            transportRequests.push({ url, options });
+            return Promise.resolve({ ok: true });
+        },
+        addEventListener: (name, handler) => { browserEventHandlers[name] = handler; },
         __ferrum_callbacks: {},
         __ferrum_listeners: {},
         __ferrum_binary_listeners: {},
@@ -32,6 +41,47 @@ try {
 }
 
 const shimFerrum = context.window.ferrum;
+
+let helperEvents = 0;
+shimFerrum.process.onHelperStarted(() => { helperEvents += 1; });
+const processEventHandler = browserEventHandlers['ferrum-process-event'];
+processEventHandler({ detail: { kind: 'helper-started', id: 'app-helper:42', pid: 42, data: { role: 'app-helper' } } });
+processEventHandler({ detail: { kind: 'helper-started', id: 'app-helper:42', pid: 42, data: { role: 'forged' } } });
+processEventHandler({ detail: { kind: 'unknown-kind', id: 'app-helper:42', pid: 42, data: { role: 'app-helper' } } });
+if (helperEvents !== 1) {
+    console.error(`Process event validation failed: expected 1 accepted helper event, got ${helperEvents}`);
+    process.exit(1);
+}
+
+async function verifyInvokeTransport() {
+    const invokePromise = shimFerrum.invoke('test:transport', { value: 'ok' });
+    await Promise.resolve();
+    if (transportRequests.length !== 1) {
+        throw new Error(`Invoke transport emitted ${transportRequests.length} requests instead of 1`);
+    }
+    const request = transportRequests[0];
+    if (request.options?.method !== 'POST') {
+        throw new Error(`Invoke transport used ${request.options?.method || 'no'} method instead of POST`);
+    }
+    const parsed = new URL(request.url);
+    const envelope = JSON.parse(parsed.searchParams.get('payload'));
+    if (parsed.hostname !== 'ferrum.invoke' || envelope.cmd !== 'test:transport') {
+        throw new Error('Invoke transport URL or envelope drifted');
+    }
+    context.window.__ferrum_callbacks[envelope.id].resolve({ ok: true });
+    await invokePromise;
+
+    const oversized = 'x'.repeat(64 * 1024 + 1);
+    let rejected = false;
+    try {
+        await shimFerrum.invoke('test:oversized', { oversized });
+    } catch (error) {
+        rejected = String(error).includes('exceeds 64 KiB');
+    }
+    if (!rejected || transportRequests.length !== 1) {
+        throw new Error('Oversized invoke payload was not rejected before transport');
+    }
+}
 
 // Parse the loaded shim structure to build a map of all available modules and their functions
 const manifest = {};
@@ -69,6 +119,24 @@ fs.writeFileSync(path.join(__dirname, 'manifest.json'), JSON.stringify(manifest,
 const api = require('./dist/index.js');
 let hasError = false;
 
+const expectedInvokeErrorCodes = [
+    'IPC_ORIGIN_DENIED',
+    'WINDOW_IDENTITY_MISMATCH',
+    'INVOKE_QUEUE_FULL',
+    'INVOKE_SERIALIZATION_FAILED',
+    'MAIN_PROCESS_UNAVAILABLE'
+];
+if (JSON.stringify(Object.values(api.FerrumInvokeErrorCode).sort()) !==
+    JSON.stringify(expectedInvokeErrorCodes.sort())) {
+    console.error('Typed invoke error-code contract drifted');
+    hasError = true;
+}
+if (!api.isFerrumInvokeError({ code: 'IPC_ORIGIN_DENIED', message: 'denied' }) ||
+    api.isFerrumInvokeError({ code: 'UNKNOWN', message: 'bad' })) {
+    console.error('Typed invoke error guard contract failed');
+    hasError = true;
+}
+
 for (const [mod, methods] of Object.entries(manifest)) {
     const apiMod = api[mod];
     if (!apiMod) {
@@ -103,15 +171,20 @@ for (const [mod, methods] of Object.entries(manifest)) {
 
 // Verify that the TypeScript API doesn't expose any extra modules not implemented by the underlying shim
 for (const mod of Object.keys(api)) {
+    if (mod === 'FerrumInvokeErrorCode' || mod === 'isFerrumInvokeError') continue;
     if (!manifest[mod]) {
         console.error(`\nModule ${mod} is present in api but missing in shim!`);
         hasError = true;
     }
 }
 
-if (hasError) {
-    console.error("\nDrift tests failed! Packages are not single-sourced.");
-    process.exit(1);
-} else {
+verifyInvokeTransport().then(() => {
+    if (hasError) {
+        console.error("\nDrift tests failed! Packages are not single-sourced.");
+        process.exit(1);
+    }
     console.log("\nSuccess: No drift detected between shim.js and api package.");
-}
+}).catch((error) => {
+    console.error("Invoke transport validation failed:", error);
+    process.exit(1);
+});

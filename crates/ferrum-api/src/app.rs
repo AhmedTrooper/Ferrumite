@@ -609,7 +609,9 @@ impl App {
         let dev_server = std::env::var("FERRUM_DEV_SERVER")
             .ok()
             .or(build_config.dev_server.clone());
-        let use_ferrum_protocol = should_use_ferrum_protocol(&build_config, dev_server.as_deref());
+        let dev_mode = std::env::var("FERRUM_DEV").as_deref() == Ok("1");
+        let use_ferrum_protocol =
+            should_use_ferrum_protocol(&build_config, dev_server.as_deref(), dev_mode);
         if use_ferrum_protocol {
             unsafe {
                 std::env::set_var("FERRUM_ASSET_PROTOCOL", "ferrum");
@@ -1474,8 +1476,9 @@ fn resolve_serve_dir_for_helper(serve_dir: &str) -> Result<std::path::PathBuf> {
 fn should_use_ferrum_protocol(
     build_config: &ferrum_core::host::config::BuildConfig,
     dev_server: Option<&str>,
+    dev_mode: bool,
 ) -> bool {
-    if std::env::var("FERRUM_DEV").as_deref() == Ok("1") {
+    if dev_mode {
         return false;
     }
     if dev_server.is_some() {
@@ -2011,6 +2014,7 @@ fn write_plugin_manifest_to_tempfile(
                 deny: spec.deny.clone(),
             })
             .collect(),
+        bindings: Vec::new(),
     };
     let bytes = serde_json::to_vec(&manifest)
         .map_err(|e| format!("serialise manifest for '{}': {e}", inst.id))?;
@@ -2036,8 +2040,6 @@ mod tests {
     /// `#[test]` execution doesn't race the override into a
     /// sibling test. `OnceLock<Mutex>` is enough — the value is
     /// initialised on first use and never replaced.
-    static FERRUM_DEV_TEST_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> =
-        std::sync::OnceLock::new();
 
     #[test]
     fn resolve_window_create_priority_cascade_js_overrides_config() {
@@ -2233,7 +2235,7 @@ mod tests {
             asset_protocol: Some("ferrum".into()),
             ..Default::default()
         };
-        assert!(should_use_ferrum_protocol(&cfg, None));
+        assert!(should_use_ferrum_protocol(&cfg, None, false));
     }
 
     /// P-15: explicit `http` opts back into the localhost server.
@@ -2243,7 +2245,7 @@ mod tests {
             asset_protocol: Some("http".into()),
             ..BuildConfig::default()
         };
-        assert!(!should_use_ferrum_protocol(&cfg, None));
+        assert!(!should_use_ferrum_protocol(&cfg, None, false));
     }
 
     /// P-15: legacy `None` falls back to HTTP (preserves behaviour of
@@ -2254,7 +2256,7 @@ mod tests {
             asset_protocol: None,
             ..BuildConfig::default()
         };
-        assert!(!should_use_ferrum_protocol(&cfg, None));
+        assert!(!should_use_ferrum_protocol(&cfg, None, false));
     }
 
     /// P-15: dev workflow wins regardless of the protocol setting —
@@ -2265,40 +2267,18 @@ mod tests {
         let cfg = BuildConfig::default(); // ferrum
         assert!(!should_use_ferrum_protocol(
             &cfg,
-            Some("http://localhost:5173")
+            Some("http://localhost:5173"),
+            false
         ));
     }
 
     /// P-15: `FERRUM_DEV=1` is a kill switch — even a production
     /// build can be coerced into HTTP for local debugging.
     ///
-    /// The test mutates a process-global env var, so we serialise
-    /// access through a module-local mutex. (cargo runs `#[test]`
-    /// functions in parallel by default — without the lock the
-    /// sibling tests would observe `FERRUM_DEV=1` and fail.)
     #[test]
     fn should_use_ferrum_protocol_dev_env_wins() {
-        let _guard = FERRUM_DEV_TEST_LOCK
-            .get_or_init(|| std::sync::Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|p| p.into_inner());
-        let prev = std::env::var("FERRUM_DEV").ok();
-        // SAFETY: holding FERRUM_DEV_TEST_LOCK for the duration of
-        // the override guarantees no other test in this module
-        // observes the leaked env var.
-        unsafe {
-            std::env::set_var("FERRUM_DEV", "1");
-        }
         let cfg = BuildConfig::default();
-        let result = should_use_ferrum_protocol(&cfg, None);
-        match prev {
-            Some(v) => unsafe {
-                std::env::set_var("FERRUM_DEV", v);
-            },
-            None => unsafe {
-                std::env::remove_var("FERRUM_DEV");
-            },
-        }
+        let result = should_use_ferrum_protocol(&cfg, None, true);
         assert!(
             !result,
             "FERRUM_DEV=1 must force HTTP regardless of build config"

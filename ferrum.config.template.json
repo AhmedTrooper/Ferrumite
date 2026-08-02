@@ -30,7 +30,8 @@
     "csp": "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'",
     "allow_navigation": [],
     "allow_ipc": [],
-    "sandbox": "strict"
+    "sandbox": "strict",
+    "bridge_isolation": "best_effort"
   },
   "permissions": {
     "rules": [

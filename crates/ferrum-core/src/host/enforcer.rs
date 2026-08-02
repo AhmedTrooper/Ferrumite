@@ -1,5 +1,6 @@
 use crate::host::config::PermissionsConfig;
 use crate::host::identifiers;
+use ferrum_ipc_protocol::messages::CommandCaller;
 use ferrum_ipc_protocol::messages::MessageHeader;
 use parking_lot::RwLock;
 use std::collections::HashMap;
@@ -257,6 +258,41 @@ impl CentralizedCapabilityEnforcer {
             .iter()
             .any(|r| r.identifier == identifier || r.identifier == "window:all")
     }
+
+    /// Restrict an otherwise granted application capability to trusted
+    /// WebView caller metadata. Bindings do not grant identifiers themselves;
+    /// command handlers still enforce the corresponding permission rule.
+    pub fn verify_caller_permission(&self, identifier: &str, caller: &CommandCaller) -> bool {
+        let config = self.config.read().unwrap();
+        let bindings: Vec<_> = config
+            .bindings
+            .iter()
+            .filter(|binding| {
+                binding.identifier == identifier
+                    || (identifier.starts_with("window:") && binding.identifier == "window:all")
+            })
+            .collect();
+        if bindings.is_empty() {
+            return true;
+        }
+        if bindings.iter().any(|binding| {
+            matches_any(&binding.deny_windows, &caller.window_label)
+                || matches_any(&binding.deny_origins, &caller.document_origin)
+        }) {
+            return false;
+        }
+        bindings.iter().any(|binding| {
+            (binding.windows.is_empty() || matches_any(&binding.windows, &caller.window_label))
+                && (binding.origins.is_empty()
+                    || matches_any(&binding.origins, &caller.document_origin))
+        })
+    }
+}
+
+fn matches_any(patterns: &[String], value: &str) -> bool {
+    patterns
+        .iter()
+        .any(|pattern| crate::glob::glob_match(pattern, value))
 }
 
 /// Helper function to expand wildcards like "/tmp/ferrumite/*" or "*.github.com"
@@ -291,7 +327,7 @@ impl Default for CentralizedCapabilityEnforcer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::host::config::{PermissionRule, PermissionScope};
+    use crate::host::config::{CallerCapabilityBinding, PermissionRule, PermissionScope};
     use ferrum_ipc_protocol::messages::MessageType;
 
     #[tokio::test]
@@ -329,6 +365,64 @@ mod tests {
     }
 
     #[test]
+    fn caller_bindings_restrict_capabilities_by_window_and_origin() {
+        let enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig {
+            rules: vec![],
+            bindings: vec![CallerCapabilityBinding {
+                identifier: "process:spawn".to_string(),
+                windows: vec!["main".to_string()],
+                origins: vec!["ferrum://app/**".to_string()],
+                deny_windows: vec![],
+                deny_origins: vec![],
+            }],
+        });
+        let allowed = CommandCaller {
+            window_label: "main".to_string(),
+            document_origin: "ferrum://app/index.html".to_string(),
+        };
+        let wrong_window = CommandCaller {
+            window_label: "settings".to_string(),
+            document_origin: allowed.document_origin.clone(),
+        };
+        assert!(enforcer.verify_caller_permission("process:spawn", &allowed));
+        assert!(!enforcer.verify_caller_permission("process:spawn", &wrong_window));
+        assert!(enforcer.verify_caller_permission("process:list", &wrong_window));
+    }
+
+    #[test]
+    fn caller_binding_denials_override_broad_grants() {
+        let enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig {
+            rules: vec![],
+            bindings: vec![
+                CallerCapabilityBinding {
+                    identifier: "window:all".to_string(),
+                    windows: vec!["*".to_string()],
+                    origins: vec![],
+                    deny_windows: vec![],
+                    deny_origins: vec![],
+                },
+                CallerCapabilityBinding {
+                    identifier: "window:all".to_string(),
+                    windows: vec![],
+                    origins: vec![],
+                    deny_windows: vec!["untrusted-*".to_string()],
+                    deny_origins: vec!["https://untrusted.example/**".to_string()],
+                },
+            ],
+        });
+        let denied = CommandCaller {
+            window_label: "untrusted-preview".to_string(),
+            document_origin: "ferrum://app/index.html".to_string(),
+        };
+        let allowed = CommandCaller {
+            window_label: "main".to_string(),
+            document_origin: "ferrum://app/index.html".to_string(),
+        };
+        assert!(!enforcer.verify_caller_permission("window:close", &denied));
+        assert!(enforcer.verify_caller_permission("window:close", &allowed));
+    }
+
+    #[test]
     fn test_dynamic_path_permission_verification() {
         let rules = vec![PermissionRule {
             identifier: "fs:read".to_string(),
@@ -338,7 +432,10 @@ mod tests {
             ],
             deny: vec![PermissionScope::Simple("$APP_DATA/secret.key".to_string())],
         }];
-        let config = PermissionsConfig { rules };
+        let config = PermissionsConfig {
+            rules,
+            bindings: vec![],
+        };
         let enforcer = CentralizedCapabilityEnforcer::new(config);
 
         // 1. Authorized simple wildcard match
@@ -380,7 +477,10 @@ mod tests {
                 "https://bad.github.com".to_string(),
             )],
         }];
-        let config = PermissionsConfig { rules };
+        let config = PermissionsConfig {
+            rules,
+            bindings: vec![],
+        };
         let enforcer = CentralizedCapabilityEnforcer::new(config);
 
         // 1. Authorized simple wildcard domain (methods unrestricted)
@@ -439,7 +539,10 @@ mod tests {
                 deny: vec![],
             },
         ];
-        let config = PermissionsConfig { rules };
+        let config = PermissionsConfig {
+            rules,
+            bindings: vec![],
+        };
         let enforcer = CentralizedCapabilityEnforcer::new(config);
 
         // 1. Authorized simple generic command
@@ -478,6 +581,7 @@ mod tests {
                     .map(|s| PermissionScope::Simple(s.to_string()))
                     .collect(),
             }],
+            bindings: vec![],
         }
     }
 
@@ -564,6 +668,7 @@ mod tests {
                 })],
                 deny: vec![],
             }],
+            bindings: vec![],
         };
         let enforcer = CentralizedCapabilityEnforcer::new(cfg);
         assert!(enforcer.verify_network_permission(
@@ -597,6 +702,7 @@ mod tests {
                 allow: vec![PermissionScope::Simple("/tmp/**".to_string())],
                 deny: vec![],
             }],
+            bindings: vec![],
         };
         let enforcer = CentralizedCapabilityEnforcer::new(initial.clone());
         assert!(enforcer.verify_path_permission("fs:read", "/tmp/x"));
@@ -608,6 +714,7 @@ mod tests {
                 allow: vec![],
                 deny: vec![],
             }],
+            bindings: vec![],
         };
         enforcer.update_rules(bad);
 

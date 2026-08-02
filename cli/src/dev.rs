@@ -26,12 +26,12 @@ pub struct AppState {
 pub fn run_dev_mode() -> Result<(), Box<dyn std::error::Error>> {
     println!("⚙️ Starting Ferrumite dev mode...");
 
-    let has_npm_dev = std::path::Path::new("package.json").exists();
-    let dev_url = if has_npm_dev {
-        println!("🚀 Starting frontend bundler (npm run dev)...");
-        let mut npm_cmd = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
-        npm_cmd.arg("run").arg("dev");
-        let _ = npm_cmd.spawn();
+    let has_frontend_package = std::path::Path::new("package.json").exists();
+    let dev_url = if has_frontend_package {
+        println!("🚀 Starting frontend bundler (bun run dev)...");
+        let mut bun_command = Command::new(if cfg!(windows) { "bun.exe" } else { "bun" });
+        bun_command.arg("run").arg("dev");
+        let _ = bun_command.spawn();
         "http://127.0.0.1:5173".to_string()
     } else {
         "http://127.0.0.1:8080".to_string()

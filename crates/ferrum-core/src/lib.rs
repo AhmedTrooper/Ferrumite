@@ -6,6 +6,7 @@ pub mod ferrum_protocol;
 pub mod fs_watcher;
 pub mod glob;
 pub mod host;
+pub mod invoke_transport;
 pub mod ipc;
 pub mod menu;
 pub mod plugin_host;
@@ -139,6 +140,7 @@ impl FerrumEngineCore {
     pub fn bootstrap() -> Result<Self, Box<dyn std::error::Error>> {
         let router = Arc::new(FerrumIpcRouter::new());
         let config = Arc::new(crate::host::config::FerrumConfig::load());
+        config.security.validate_engine_requirements()?;
         let enforcer = Arc::new(CentralizedCapabilityEnforcer::new(
             config.permissions.clone(),
         ));
@@ -469,6 +471,47 @@ impl FerrumEngineCore {
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
                                     if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
+                                        if let Err(reason) = validate_command_caller(identity, &req) {
+                                            let response_payload = serde_json::to_vec(&serde_json::json!({
+                                                "err": format!("Invalid command caller: {reason}")
+                                            })).unwrap_or_default();
+                                            let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                header.sequence_id,
+                                                0,
+                                                0,
+                                                response_payload.len() as u32,
+                                            );
+                                            let _ = router.dispatch_packet(
+                                                identity,
+                                                &response_header,
+                                                &response_payload,
+                                            ).await;
+                                            continue;
+                                        }
+                                        if let Some(caller) = req.caller.as_ref()
+                                            && !self.enforcer.verify_caller_permission(&req.name, caller)
+                                        {
+                                            let response_payload = serde_json::to_vec(&serde_json::json!({
+                                                "err": format!(
+                                                    "Permission denied for window '{}' at origin '{}': {}",
+                                                    caller.window_label, caller.document_origin, req.name
+                                                )
+                                            })).unwrap_or_default();
+                                            let response_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                header.sequence_id,
+                                                0,
+                                                0,
+                                                response_payload.len() as u32,
+                                            );
+                                            let _ = router.dispatch_packet(
+                                                identity,
+                                                &response_header,
+                                                &response_payload,
+                                            ).await;
+                                            continue;
+                                        }
                                         let handler_opt = {
                                             let handlers = router.handlers.lock();
                                             handlers.get(&req.name).cloned()
@@ -1049,6 +1092,31 @@ impl FerrumEngineCore {
     }
 }
 
+fn validate_command_caller(
+    identity: ProcessIdentity,
+    request: &ferrum_ipc_protocol::messages::CommandRequest,
+) -> Result<(), &'static str> {
+    match (identity, request.caller.as_ref()) {
+        (ProcessIdentity::App, Some(caller)) => {
+            if caller.window_label.is_empty() || caller.window_label.len() > 128 {
+                return Err("invalid window label");
+            }
+            if caller.document_origin.is_empty() || caller.document_origin.len() > 2_048 {
+                return Err("invalid document origin length");
+            }
+            let origin = url::Url::parse(&caller.document_origin)
+                .map_err(|_| "document origin is not a valid URL")?;
+            if crate::security_policy::is_dangerous_scheme(origin.scheme()) {
+                return Err("dangerous document origin scheme");
+            }
+            Ok(())
+        }
+        (ProcessIdentity::App, None) => Err("App invokes require trusted WebView metadata"),
+        (_, Some(_)) => Err("only the App helper may assert WebView metadata"),
+        (_, None) => Ok(()),
+    }
+}
+
 /// Compute the on-disk config directory: `<project>/.ferrumite/config`
 /// (resolved relative to the current working directory). The directory
 /// is created on demand by [`ferrum_config::ConfigStore::new`].
@@ -1063,6 +1131,59 @@ fn config_file_dir() -> std::path::PathBuf {
 mod tests {
     use super::*;
     use crate::host::config::{FerrumConfig, PermissionRule, PermissionScope};
+
+    fn command_request(
+        caller: Option<ferrum_ipc_protocol::messages::CommandCaller>,
+    ) -> ferrum_ipc_protocol::messages::CommandRequest {
+        ferrum_ipc_protocol::messages::CommandRequest {
+            name: "test:command".to_string(),
+            args: serde_json::Value::Null,
+            caller,
+        }
+    }
+
+    #[test]
+    fn app_commands_require_valid_webview_caller_metadata() {
+        assert_eq!(
+            validate_command_caller(ProcessIdentity::App, &command_request(None)),
+            Err("App invokes require trusted WebView metadata")
+        );
+        assert!(
+            validate_command_caller(
+                ProcessIdentity::App,
+                &command_request(Some(ferrum_ipc_protocol::messages::CommandCaller {
+                    window_label: "main".to_string(),
+                    document_origin: "ferrum://app/index.html".to_string(),
+                }))
+            )
+            .is_ok()
+        );
+        assert_eq!(
+            validate_command_caller(
+                ProcessIdentity::App,
+                &command_request(Some(ferrum_ipc_protocol::messages::CommandCaller {
+                    window_label: "main".to_string(),
+                    document_origin: "javascript:alert(1)".to_string(),
+                }))
+            ),
+            Err("dangerous document origin scheme")
+        );
+    }
+
+    #[test]
+    fn non_app_processes_cannot_assert_webview_identity() {
+        let request = command_request(Some(ferrum_ipc_protocol::messages::CommandCaller {
+            window_label: "main".to_string(),
+            document_origin: "ferrum://app/index.html".to_string(),
+        }));
+        assert_eq!(
+            validate_command_caller(ProcessIdentity::PluginBroker, &request),
+            Err("only the App helper may assert WebView metadata")
+        );
+        assert!(
+            validate_command_caller(ProcessIdentity::PluginBroker, &command_request(None)).is_ok()
+        );
+    }
 
     #[test]
     fn bundle_font_urls_are_confined_and_encoded() {
@@ -1165,7 +1286,7 @@ mod tests {
         );
     }
 
-    // P-28: SSRF guard integration tests. The guard runs *before*
+    // SSRF guard integration tests. The guard runs *before*
     // the enforcer, so even granting a wildcard `network:fetch` rule
     // must NOT allow private/loopback hosts. Each test below
     // grants a wide allowlist and then sends an adversarial URL;
@@ -1173,7 +1294,7 @@ mod tests {
     // guard, not a connect attempt.
 
     #[tokio::test]
-    async fn test_p28_ssrf_blocks_aws_metadata_ip() {
+    async fn ssrf_guard_blocks_cloud_metadata_ip() {
         let mut config = FerrumConfig::default();
         // Wildcard allow — proves the enforcer isn't the gate.
         config.permissions.rules.push(PermissionRule {
@@ -1201,7 +1322,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_p28_ssrf_blocks_localhost() {
+    async fn ssrf_guard_blocks_localhost() {
         let mut config = FerrumConfig::default();
         config.permissions.rules.push(PermissionRule {
             identifier: "network:fetch".to_string(),
@@ -1228,7 +1349,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_p28_ssrf_blocks_rfc1918_private_ip() {
+    async fn ssrf_guard_blocks_private_network_ip() {
         let mut config = FerrumConfig::default();
         config.permissions.rules.push(PermissionRule {
             identifier: "network:fetch".to_string(),
@@ -1255,7 +1376,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_p28_ssrf_blocks_file_scheme() {
+    async fn ssrf_guard_blocks_file_scheme() {
         let mut config = FerrumConfig::default();
         config.permissions.rules.push(PermissionRule {
             identifier: "network:fetch".to_string(),
@@ -1282,7 +1403,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_p28_ssrf_blocks_ftp_scheme() {
+    async fn ssrf_guard_blocks_ftp_scheme() {
         // ftp:// is another classic SSRF vector — some servers
         // allow ftp even when http is locked down, and ftp can
         // exfiltrate data via PASV responses.

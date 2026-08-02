@@ -7,6 +7,36 @@
     window.__ferrum_proxy_listeners = window.__ferrum_proxy_listeners || {};
     window.__ferrum_notification_listeners = window.__ferrum_notification_listeners || {};
     window.__ferrum_process_stream_listeners = window.__ferrum_process_stream_listeners || { stdout: [], stderr: [] };
+    window.__ferrum_callback_sequence = Number.isSafeInteger(window.__ferrum_callback_sequence)
+        ? window.__ferrum_callback_sequence : 0;
+    var INVOKE_TIMEOUT_MS = 30000;
+    var MAX_PENDING_INVOKES = 256;
+    var MAX_INVOKE_PAYLOAD_BYTES = 64 * 1024;
+    function utf8ByteLength(value) {
+        var length = 0;
+        for (var index = 0; index < value.length; index += 1) {
+            var code = value.charCodeAt(index);
+            if (code < 0x80) length += 1;
+            else if (code < 0x800) length += 2;
+            else if (code >= 0xD800 && code <= 0xDBFF && index + 1 < value.length &&
+                value.charCodeAt(index + 1) >= 0xDC00 && value.charCodeAt(index + 1) <= 0xDFFF) {
+                length += 4;
+                index += 1;
+            } else length += 3;
+        }
+        return length;
+    }
+    var invokeTransport = Object.freeze({
+        send: function(envelope) {
+            var json = JSON.stringify(envelope);
+            if (utf8ByteLength(json) > MAX_INVOKE_PAYLOAD_BYTES) {
+                return Promise.reject(new Error('Ferrum invoke payload exceeds 64 KiB'));
+            }
+            return window.fetch('http://ferrum.invoke/?payload=' + encodeURIComponent(json), {
+                method: 'POST'
+            });
+        }
+    });
     window.ferrum = {
         // P-04: single, locked transport. The bridge URL is
         // `http://ferrum.invoke/`, the HTTP method is POST, and the
@@ -23,13 +53,42 @@
         // + args, not bulk transfers.
         invoke: function(cmd, args) {
             return new Promise(function(resolve, reject) {
-                var id = 'cb_' + Math.random().toString(36).substring(2, 11);
-                window.__ferrum_callbacks[id] = { resolve: resolve, reject: reject };
-                var payload = encodeURIComponent(JSON.stringify({
-                    id: id, cmd: cmd, args: args || {}
-                }));
-                fetch('http://ferrum.invoke/?payload=' + payload, { method: 'POST' })
-                    .catch(function(e) { console.error('Invoke fetch failed:', e); });
+                if (Object.keys(window.__ferrum_callbacks).length >= MAX_PENDING_INVOKES) {
+                    reject(new Error('Ferrum invoke queue is full'));
+                    return;
+                }
+                window.__ferrum_callback_sequence += 1;
+                if (!Number.isSafeInteger(window.__ferrum_callback_sequence)) {
+                    window.__ferrum_callback_sequence = 1;
+                }
+                var id = 'cb_' + window.__ferrum_callback_sequence.toString(36);
+                if (window.__ferrum_callbacks[id]) {
+                    reject(new Error('Ferrum callback identifier collision'));
+                    return;
+                }
+                var timeout = setTimeout(function() {
+                    var callback = window.__ferrum_callbacks[id];
+                    if (!callback) return;
+                    delete window.__ferrum_callbacks[id];
+                    callback.reject(new Error('Ferrum invoke timed out'));
+                }, INVOKE_TIMEOUT_MS);
+                window.__ferrum_callbacks[id] = {
+                    resolve: function(value) { clearTimeout(timeout); resolve(value); },
+                    reject: function(error) { clearTimeout(timeout); reject(error); }
+                };
+                invokeTransport.send({
+                    id: id,
+                    cmd: cmd,
+                    window_label: window.__ferrum_window_label,
+                    args: args || {}
+                })
+                    .catch(function(e) {
+                        var callback = window.__ferrum_callbacks[id];
+                        if (callback) {
+                            delete window.__ferrum_callbacks[id];
+                            callback.reject(e);
+                        }
+                    });
             });
         },
         listen: function(event, callback) {
@@ -510,7 +569,7 @@
                 openPath: function(path) { return window.ferrum.shell.openPath(path); },
                 showInFolder: function(path) { return window.ferrum.shell.showInFolder(path); }
             },
-            // ── OS info (P-39 Node-parity). Each returns a Promise
+            // ── Node-compatible OS information. Each returns a Promise
             // resolving to the typed payload, except `env:read` which
             // requires the `os:env:read` permission. ────────────
             info: {
@@ -1006,6 +1065,25 @@
         var id = detail.id;
         var pid = detail.pid;
         var data = detail.data;
+        var knownKinds = {
+            'helper-started': true,
+            'helper-crashed': true,
+            'watchdog-timeout': true,
+            'spawned': true,
+            'exited': true,
+            'killed': true,
+            'failed': true,
+            'stdout': true,
+            'stderr': true
+        };
+        if (!knownKinds[kind] || typeof id !== 'string' || id.length === 0 || id.length > 256 ||
+            !Number.isSafeInteger(pid) || pid < 0 || pid > 0xffffffff) {
+            return;
+        }
+        if ((kind === 'helper-started' || kind === 'helper-crashed' || kind === 'watchdog-timeout') &&
+            (!data || data.role !== 'app-helper')) {
+            return;
+        }
         var fire = function(list, payload) {
             if (!list) return;
             list.forEach(function(cb) {

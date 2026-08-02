@@ -1,7 +1,7 @@
 /**
  * packages/api/src/os_types_test.ts
  *
- * P-38 compile-time guarantee for the `os.dialog` family.
+ * Compile-time guarantee for the `os.dialog` family.
  *
  * This file is **never executed** — it exists to make
  * `bunx tsc --noEmit` fail loudly if the strict dialog types
@@ -26,7 +26,7 @@ import {
 
 // ─── DialogFilter shape ──────────────────────────────────────────────
 const goodFilter: DialogFilter = { name: 'Rust', extensions: ['rs', 'toml'] };
-// @ts-expect-error P-38: extensions must be string[], not number[].
+// @ts-expect-error extensions must be string[], not number[].
 const badFilter: DialogFilter = { name: 'Rust', extensions: [1, 2] };
 void goodFilter;
 void badFilter;
@@ -38,7 +38,7 @@ const openFileOpts: OpenFileOptions = {
   initialFileName: 'main.rs',
   filters: [goodFilter],
 };
-// @ts-expect-error P-38: initialDirectory must be a string when provided.
+// @ts-expect-error initialDirectory must be a string when provided.
 const badOpenOpts: OpenFileOptions = { initialDirectory: 42 };
 void openFileOpts;
 void badOpenOpts;
@@ -49,7 +49,7 @@ const saveFileOpts: SaveFileOptions = {
   filters: [goodFilter],
   defaultExtension: 'pdf',
 };
-// @ts-expect-error P-38: defaultExtension must be string, not boolean.
+// @ts-expect-error defaultExtension must be string, not boolean.
 const badSaveOpts: SaveFileOptions = { defaultExtension: true };
 void saveFileOpts;
 void badSaveOpts;
@@ -63,9 +63,9 @@ const messageOpts: MessageOptions = {
   defaultButton: 0,
   cancelButton: 2,
 };
-// @ts-expect-error P-38: message body is required.
+// @ts-expect-error message body is required.
 const badMessageOpts: MessageOptions = { title: 'No body' };
-// @ts-expect-error P-38: level is one of 'info' | 'warning' | 'error'.
+// @ts-expect-error level is one of 'info' | 'warning' | 'error'.
 const badLevelOpts: MessageOptions = { message: 'x', level: 'fatal' };
 void messageOpts;
 void badMessageOpts;
@@ -81,7 +81,7 @@ const handle: (r: MessageResponse) => string = (r) => {
 void handle;
 
 // ─── Runtime smoke: the methods exist and accept the typed inputs ──
-async function p38_runtime_smoke(): Promise<void> {
+async function typed_dialog_runtime_smoke(): Promise<void> {
   const path = await dialog.openFile({
     title: 'Pick',
     filters: [{ name: 'Rust', extensions: ['rs'] }],
@@ -107,4 +107,4 @@ async function p38_runtime_smoke(): Promise<void> {
 }
 
 // Make this a module (the runtime smoke is for the type checker).
-export const __p38_runtime_smoke = p38_runtime_smoke;
+export const __typed_dialog_runtime_smoke = typed_dialog_runtime_smoke;

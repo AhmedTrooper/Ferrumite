@@ -32,7 +32,7 @@ const vm = require('vm');
 const { execSync } = require('child_process');
 
 // ── Locate workspace root ──────────────────────────────────────────────
-// npm workspaces put this file at `<root>/packages/test/`, so the
+// The Bun workspace puts this file at `<root>/packages/test/`, so the
 // repo root is two levels up. We resolve relative to __dirname so
 // the script works regardless of `cwd`.
 const SCRIPT_DIR = __dirname;

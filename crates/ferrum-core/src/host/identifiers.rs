@@ -255,6 +255,14 @@ pub fn validate(cfg: &super::config::PermissionsConfig) -> Result<(), UnknownIde
             });
         }
     }
+    for (idx, binding) in cfg.bindings.iter().enumerate() {
+        if !is_known(&binding.identifier) {
+            return Err(UnknownIdentifier {
+                rule_index: idx,
+                identifier: binding.identifier.clone(),
+            });
+        }
+    }
     Ok(())
 }
 
@@ -297,6 +305,7 @@ mod tests {
                 allow: vec![],
                 deny: vec![],
             }],
+            bindings: vec![],
         };
         assert!(validate(&cfg).is_ok());
     }
@@ -316,6 +325,7 @@ mod tests {
                     deny: vec![],
                 },
             ],
+            bindings: vec![],
         };
         let err = validate(&cfg).unwrap_err();
         assert_eq!(err.rule_index, 1);
@@ -330,6 +340,7 @@ mod tests {
                 allow: vec![],
                 deny: vec![],
             }],
+            bindings: vec![],
         };
         assert!(validate(&cfg).is_ok());
     }
