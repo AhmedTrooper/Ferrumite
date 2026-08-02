@@ -60,6 +60,7 @@
                 "enum": [
           "app:mark-boot-good",
           "app:metadata",
+          "app:path",
           "app:quit",
           "config:exec",
           "event:emit",

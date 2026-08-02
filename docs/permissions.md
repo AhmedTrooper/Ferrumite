@@ -79,6 +79,7 @@ the verb describes the action.
 |---|---|
 | `app:mark-boot-good` | Mark the current build as booted successfully so the auto-updater can retire the rollback slot. |
 | `app:metadata` | Read the configured application name, version, and bundle identifier. |
+| `app:path` | Resolve a framework-owned application data, temporary, or executable path. |
 | `app:quit` | Gracefully terminate the Main process and all framework-managed child processes. |
 | `splashscreen:close` | Dismiss the splash window after the main window is ready. |
 

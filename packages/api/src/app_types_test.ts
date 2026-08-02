@@ -1,4 +1,4 @@
-import { AppMetadata, DeepLinkEvent, DeepLinkOrigin, SecondInstanceEvent, getIdentifier, getMetadata, getName, getVersion, onDeepLink, onSecondInstance, quit } from './app';
+import { AppMetadata, AppPathName, DeepLinkEvent, DeepLinkOrigin, SecondInstanceEvent, getIdentifier, getMetadata, getName, getPath, getVersion, onDeepLink, onSecondInstance, quit } from './app';
 
 const origin: DeepLinkOrigin = 'cold-start';
 // @ts-expect-error P-40: origins are a closed union.
@@ -15,6 +15,10 @@ const metadata: Promise<AppMetadata> = getMetadata();
 const name: Promise<string> = getName();
 const version: Promise<string> = getVersion();
 const identifier: Promise<string> = getIdentifier();
+const pathName: AppPathName = 'appData';
+const appDataPath: Promise<string> = getPath(pathName);
+// @ts-expect-error path names are a closed, framework-supported union.
+getPath('sshKeys');
 
 void invalidOrigin;
 void deepLink;
@@ -25,3 +29,4 @@ void metadata;
 void name;
 void version;
 void identifier;
+void appDataPath;

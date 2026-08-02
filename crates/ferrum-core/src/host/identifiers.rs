@@ -122,6 +122,7 @@ pub const ALL_IDENTIFIERS: &[&str] = &[
     // app-lifecycle
     "app:mark-boot-good",
     "app:metadata",
+    "app:path",
     "app:quit",
     // config + secret (env + keychain)
     "config:exec",

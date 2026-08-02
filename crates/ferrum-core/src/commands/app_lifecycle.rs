@@ -54,6 +54,26 @@ pub fn register_app_lifecycle_commands(
             "identifier": identifier
         }))
     });
+
+    router.register_command("app:path".to_string(), move |args| {
+        let name = args
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| serde_json::json!({ "err": "app:path requires a string name" }))?;
+        let path = match name {
+            "appData" => crate::window_state::app_data_dir(),
+            "temp" => std::env::temp_dir(),
+            "executable" => std::env::current_exe().map_err(|error| {
+                serde_json::json!({ "err": format!("failed to resolve executable path: {error}") })
+            })?,
+            _ => {
+                return Err(serde_json::json!({
+                    "err": format!("unsupported application path: {name}")
+                }));
+            }
+        };
+        Ok(serde_json::json!({ "path": path }))
+    });
 }
 
 #[cfg(test)]
@@ -105,5 +125,19 @@ mod tests {
                 "identifier": "dev.orbit.notes"
             })
         );
+    }
+
+    #[test]
+    fn path_rejects_unknown_names() {
+        let router = Arc::new(FerrumIpcRouter::new());
+        register_app_lifecycle_commands(
+            &router,
+            Arc::new(parking_lot::Mutex::new(None)),
+            Arc::new(tokio::sync::Notify::new()),
+            Arc::new(crate::host::config::FerrumConfig::default()),
+        );
+        let handler = router.handlers.lock().get("app:path").cloned().unwrap();
+        let error = handler(serde_json::json!({ "name": "credentials" })).unwrap_err();
+        assert_eq!(error["err"], "unsupported application path: credentials");
     }
 }

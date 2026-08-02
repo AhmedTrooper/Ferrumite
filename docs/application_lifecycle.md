@@ -46,3 +46,17 @@ const [name, version, identifier] = await Promise.all([
 ```
 
 Grant `app:metadata` to windows that need this read-only information. The identifier follows the same precedence as framework startup: top-level `bundle_id`, then the deep-link bundle id, then Ferrumite's deterministic identifier derived from the application name.
+
+## Framework paths
+
+Use `getPath()` instead of hardcoding OS-specific locations:
+
+```ts
+import { getPath } from '@ferrumite/api/app';
+
+const dataDirectory = await getPath('appData');
+const temporaryDirectory = await getPath('temp');
+const executable = await getPath('executable');
+```
+
+This API requires `app:path`. Only these three names are supported because they map to paths the runtime already owns and tests. It does not expose home directories, SSH locations, credential stores, or arbitrary environment-derived paths.
