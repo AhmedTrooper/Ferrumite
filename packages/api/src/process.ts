@@ -3,7 +3,13 @@ export function list(): Promise<unknown> { return window.ferrum.process.list(); 
 export function get(id: string): Promise<unknown> { return window.ferrum.process.get(id); }
 export function kill(id: string, signal?: string): Promise<unknown> { return window.ferrum.process.kill(id, signal); }
 export function killTree(id: string, graceMs?: number): Promise<unknown> { return window.ferrum.process.killTree(id, graceMs); }
-export function shutdownAll(graceMs?: number): Promise<unknown> { return window.ferrum.process.shutdownAll(graceMs); }
+export interface ShutdownAllResult {
+  ok: true;
+}
+
+export function shutdownAll(graceMs?: number): Promise<ShutdownAllResult> {
+  return window.ferrum.process.shutdownAll(graceMs) as Promise<ShutdownAllResult>;
+}
 export function onEvent(name: string, cb: (e: unknown) => void): () => void { return window.ferrum.process.onEvent(name, cb); }
 export function onSpawned(cb: (e: unknown) => void): () => void { return window.ferrum.process.onSpawned(cb); }
 export function onExited(cb: (e: unknown) => void): () => void { return window.ferrum.process.onExited(cb); }

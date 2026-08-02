@@ -60,3 +60,7 @@ const executable = await getPath('executable');
 ```
 
 This API requires `app:path`. Only these three names are supported because they map to paths the runtime already owns and tests. It does not expose home directories, SSH locations, credential stores, or arbitrary environment-derived paths.
+
+## Managed child-process shutdown
+
+`process.shutdownAll(graceMs)` waits for framework-managed child processes to exit within the requested grace period and resolves to `{ ok: true }` when cleanup completes. The capability is `process:shutdown-all`; it is denied by default and should be granted only to trusted windows.
