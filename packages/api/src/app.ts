@@ -18,6 +18,8 @@ export interface AppMetadata {
   identifier: string;
 }
 
+export type AppPathName = 'appData' | 'temp' | 'executable';
+
 export function onDeepLink(cb: (event: DeepLinkEvent) => void): () => void {
   return window.ferrum.app.onDeepLink(cb as (e: unknown) => void);
 }
@@ -33,6 +35,10 @@ export function getMetadata(): Promise<AppMetadata> {
 export async function getName(): Promise<string> { return (await getMetadata()).name; }
 export async function getVersion(): Promise<string> { return (await getMetadata()).version; }
 export async function getIdentifier(): Promise<string> { return (await getMetadata()).identifier; }
+export async function getPath(name: AppPathName): Promise<string> {
+  const result = await window.ferrum.app.getPath(name) as { path: string };
+  return result.path;
+}
 
 /** Gracefully stop the Main process and all framework-managed children. */
 export function quit(): Promise<void> {

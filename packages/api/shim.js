@@ -727,6 +727,9 @@
             getMetadata: function() {
                 return window.ferrum.invoke('app:metadata', {});
             },
+            getPath: function(name) {
+                return window.ferrum.invoke('app:path', { name: String(name) });
+            },
             quit: function() {
                 return window.ferrum.invoke('app:quit', {});
             },
