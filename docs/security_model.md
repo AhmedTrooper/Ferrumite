@@ -96,6 +96,23 @@ The blocked page receives a `ferrum-navigation-blocked` CustomEvent
 so app code can offer "open in system browser" via
 `window.ferrum.shell.openUrl`.
 
+The typed package exposes the same payload through `onNavigationBlocked`:
+
+```ts
+import { onNavigationBlocked } from '@ferrumite/api/security';
+import { openUrl } from '@ferrumite/api/shell';
+
+const unsubscribe = onNavigationBlocked(async ({ url }) => {
+  if (url.startsWith('https://docs.example.com/')) {
+    await openUrl(url);
+  }
+});
+```
+
+Opening a blocked URL externally is a separate privileged action and requires
+the `shell:open-url` capability. Validate the destination in application code;
+do not automatically open every blocked navigation.
+
 **Operational rule:** any app that adds an entry to
 `allow_navigation` should treat that origin's content as untrusted.
 Don't put user input there. Don't put authentication flows there.
