@@ -11,6 +11,7 @@ pub enum IpcRouterError {
     NodeNotRegistered,
     TransmissionDropped,
     PacketDeserializationFailed,
+    InvalidEvent,
 }
 
 /// System-wide endpoint identities participating inside our 4-process framework architecture.
@@ -133,11 +134,15 @@ impl FerrumIpcRouter {
         name: String,
         payload: serde_json::Value,
     ) -> Result<(), IpcRouterError> {
+        validate_event_name(&name)?;
         let name_bytes = name.as_bytes();
         let name_len = name_bytes.len() as u32;
 
         let json_body = serde_json::to_vec(&payload)
             .map_err(|_| IpcRouterError::PacketDeserializationFailed)?;
+        if json_body.len() > MAX_EVENT_PAYLOAD_BYTES {
+            return Err(IpcRouterError::InvalidEvent);
+        }
 
         let mut payload_bytes = Vec::with_capacity(4 + name_bytes.len() + json_body.len());
         payload_bytes.extend_from_slice(&name_len.to_be_bytes());
@@ -167,6 +172,10 @@ impl FerrumIpcRouter {
         name: String,
         payload: Vec<u8>,
     ) -> Result<(), IpcRouterError> {
+        validate_event_name(&name)?;
+        if payload.len() > MAX_EVENT_PAYLOAD_BYTES {
+            return Err(IpcRouterError::InvalidEvent);
+        }
         let name_bytes = name.as_bytes();
         let name_len = name_bytes.len() as u32;
 
@@ -196,6 +205,10 @@ impl FerrumIpcRouter {
         name: String,
         payload: serde_json::Value,
     ) -> Result<(), IpcRouterError> {
+        validate_event_name(&name)?;
+        if target_label.is_empty() || target_label.len() > 128 {
+            return Err(IpcRouterError::InvalidEvent);
+        }
         let wire = ferrum_ipc_protocol::messages::EmitEventToPayload {
             target_label,
             name,
@@ -237,6 +250,21 @@ impl FerrumIpcRouter {
     }
 }
 
+const MAX_EVENT_NAME_BYTES: usize = 128;
+const MAX_EVENT_PAYLOAD_BYTES: usize = 1024 * 1024;
+
+fn validate_event_name(name: &str) -> Result<(), IpcRouterError> {
+    if name.is_empty()
+        || name.len() > MAX_EVENT_NAME_BYTES
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b':' | b'.'))
+    {
+        return Err(IpcRouterError::InvalidEvent);
+    }
+    Ok(())
+}
+
 impl Default for FerrumIpcRouter {
     fn default() -> Self {
         Self::new()
@@ -275,5 +303,24 @@ where
 pub fn wake_event_loop() {
     if let Some(ref cb) = *WAKE_CALLBACK.lock().unwrap() {
         cb();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn event_names_are_bounded_and_script_safe() {
+        assert!(validate_event_name("settings:changed.v2").is_ok());
+        assert_eq!(validate_event_name(""), Err(IpcRouterError::InvalidEvent));
+        assert_eq!(
+            validate_event_name("event');alert(1);//"),
+            Err(IpcRouterError::InvalidEvent)
+        );
+        assert_eq!(
+            validate_event_name(&"a".repeat(MAX_EVENT_NAME_BYTES + 1)),
+            Err(IpcRouterError::InvalidEvent)
+        );
     }
 }

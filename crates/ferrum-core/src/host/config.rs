@@ -138,6 +138,25 @@ pub struct PermissionRule {
 pub struct PermissionsConfig {
     #[serde(default)]
     pub rules: Vec<PermissionRule>,
+    /// Optional caller bindings for JS-originated commands. When at least one
+    /// binding exists for an identifier, its global permission rule is usable
+    /// only by matching WebView callers. Deny selectors take precedence across
+    /// all bindings for that identifier.
+    #[serde(default)]
+    pub bindings: Vec<CallerCapabilityBinding>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct CallerCapabilityBinding {
+    pub identifier: String,
+    #[serde(default)]
+    pub windows: Vec<String>,
+    #[serde(default)]
+    pub origins: Vec<String>,
+    #[serde(default)]
+    pub deny_windows: Vec<String>,
+    #[serde(default)]
+    pub deny_origins: Vec<String>,
 }
 
 /// P-21: hard-isolated WASM plugin instances declared in
@@ -221,6 +240,7 @@ impl PluginInstanceConfig {
                     deny: spec.deny.clone(),
                 })
                 .collect(),
+            bindings: Vec::new(),
         }
     }
 
@@ -293,7 +313,7 @@ pub mod plugin_api_compat {
 /// bridge. Defaults to the asset server's origin only. Documents
 /// whose origin does not match any pattern have their invoke
 /// intercepted and dropped before reaching Main. The bridge URL is
-/// pinned by [`crate::security_policy::IPC_BRIDGE_HOST`] and the
+/// pinned by [`crate::invoke_transport::BRIDGE_HOST`] and the
 /// bridge-contract drift test.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -302,6 +322,57 @@ pub enum SandboxPolicy {
     BestEffort,
     Off,
 }
+
+/// Required JavaScript bridge isolation level.
+///
+/// Servo 0.3 only exposes document-world [`servo::UserScript`] injection, so
+/// Ferrumite cannot currently satisfy [`BridgeIsolation::Required`]. Keeping
+/// this requirement explicit prevents applications from mistaking a frozen
+/// same-world object for an Electron-style isolated context.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum BridgeIsolation {
+    /// Permit the hardened same-document-world bridge.
+    BestEffort,
+    /// Refuse startup unless the selected web engine provides a separate JS
+    /// realm for the privileged bridge.
+    Required,
+}
+
+fn default_bridge_isolation() -> BridgeIsolation {
+    BridgeIsolation::BestEffort
+}
+
+/// Isolation capabilities exposed by the web engine integration compiled into
+/// this Ferrumite build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WebEngineSecurityCapabilities {
+    pub isolated_bridge_world: bool,
+}
+
+/// Servo 0.3 executes embedder user scripts in the document's `Window` realm.
+pub const WEB_ENGINE_SECURITY_CAPABILITIES: WebEngineSecurityCapabilities =
+    WebEngineSecurityCapabilities {
+        isolated_bridge_world: false,
+    };
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnsupportedSecurityRequirement {
+    requirement: &'static str,
+    engine: &'static str,
+}
+
+impl std::fmt::Display for UnsupportedSecurityRequirement {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "security requirement '{}' is unavailable with {}; this engine executes the privileged bridge in the document world",
+            self.requirement, self.engine
+        )
+    }
+}
+
+impl std::error::Error for UnsupportedSecurityRequirement {}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecurityConfig {
@@ -320,6 +391,11 @@ pub struct SecurityConfig {
     /// Sandbox strictness policy for all child processes.
     #[serde(default = "default_sandbox")]
     pub sandbox: SandboxPolicy,
+    /// JavaScript bridge isolation requirement. Servo 0.3 supports only
+    /// `best_effort`; selecting `required` fails startup instead of silently
+    /// weakening the requested boundary.
+    #[serde(default = "default_bridge_isolation")]
+    pub bridge_isolation: BridgeIsolation,
 }
 
 fn default_csp() -> String {
@@ -341,7 +417,22 @@ impl Default for SecurityConfig {
             allow_navigation: Vec::new(),
             allow_ipc: Vec::new(),
             sandbox: default_sandbox(),
+            bridge_isolation: default_bridge_isolation(),
         }
+    }
+}
+
+impl SecurityConfig {
+    pub fn validate_engine_requirements(&self) -> Result<(), UnsupportedSecurityRequirement> {
+        if self.bridge_isolation == BridgeIsolation::Required
+            && !WEB_ENGINE_SECURITY_CAPABILITIES.isolated_bridge_world
+        {
+            return Err(UnsupportedSecurityRequirement {
+                requirement: "isolated_bridge_world",
+                engine: "Servo 0.3",
+            });
+        }
+        Ok(())
     }
 }
 
@@ -588,6 +679,11 @@ mod tests {
             SandboxPolicy::Strict,
             "template must declare strict sandbox"
         );
+        assert_eq!(
+            cfg.security.bridge_isolation,
+            BridgeIsolation::BestEffort,
+            "Servo 0.3 templates must state the available bridge isolation level"
+        );
         // Template declares a self-only CSP: no remote scripts, no
         // inline handlers, no external fonts. The exact string is the
         // contract — bump this in lockstep with the template file.
@@ -631,6 +727,31 @@ mod tests {
             serde_json::from_str(r#"{ "app": { "name": "x", "version": "0.1.0" } }"#)
                 .expect("must parse");
         assert!(cfg2.plugins.instances.is_empty());
+    }
+
+    #[test]
+    fn required_bridge_isolation_fails_closed_on_servo_0_3() {
+        let security = SecurityConfig {
+            bridge_isolation: BridgeIsolation::Required,
+            ..SecurityConfig::default()
+        };
+
+        let error = security
+            .validate_engine_requirements()
+            .expect_err("Servo 0.3 must not claim an isolated bridge world");
+        assert_eq!(
+            error.to_string(),
+            "security requirement 'isolated_bridge_world' is unavailable with Servo 0.3; this engine executes the privileged bridge in the document world"
+        );
+    }
+
+    #[test]
+    fn best_effort_bridge_isolation_accepts_the_hardened_same_world_bridge() {
+        assert!(
+            SecurityConfig::default()
+                .validate_engine_requirements()
+                .is_ok()
+        );
     }
 
     #[test]

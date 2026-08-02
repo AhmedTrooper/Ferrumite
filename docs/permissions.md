@@ -37,6 +37,36 @@ config reaches the enforcer. The contract:
 The same validator runs in `CentralizedCapabilityEnforcer::update_rules`,
 so any future dynamic reload is also fail-closed.
 
+## Trusted WebView caller bindings
+
+The optional `permissions.bindings` array restricts a capability to trusted
+WebView metadata attached by the App helper. A binding never grants a
+capability by itself; the matching `permissions.rules` entry is still
+required. If any bindings exist for an identifier, an invoke is accepted only
+when its window and origin match. `deny_windows` and `deny_origins` always win,
+including over a broad `window:all` binding.
+
+```json
+"permissions": {
+  "rules": [
+    { "identifier": "process:spawn" }
+  ],
+  "bindings": [
+    {
+      "identifier": "process:spawn",
+      "windows": ["main"],
+      "origins": ["ferrum://app/**"],
+      "deny_windows": ["main-preview-*"],
+      "deny_origins": ["https://untrusted.example/**"]
+    }
+  ]
+}
+```
+
+Bindings are evaluated in Main using the App helper's validated caller
+metadata. JavaScript cannot supply or override this metadata, and plugin
+workers cannot assert that they are WebViews.
+
 ## Identifier groups
 
 Identifiers follow `<namespace>:<verb>` (for example `fs:read`,

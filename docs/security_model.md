@@ -42,6 +42,12 @@ The contract is enforced and tested by
 `packages/test/test_shim_isolation.js`. Ten assertions, runnable
 locally with `bun run packages/test/test_shim_isolation.js`.
 
+Applications can make their requirement machine-enforceable with
+`security.bridge_isolation`. The current Servo 0.3 backend accepts
+`"best_effort"` and refuses startup for `"required"`. This prevents a
+production deployment from silently treating object freezing as a separate
+JavaScript realm.
+
 ### What this DOES NOT defend
 
 - **Page code that genuinely has the bridge can still call it.** If
@@ -64,11 +70,11 @@ locally with `bun run packages/test/test_shim_isolation.js`.
 
 ### Long-term: track Servo's isolated-world progress
 
-When Servo ships a true isolated world (analogous to
-`contextBridge.exposeInMainWorld`), P-05's hardening code becomes
-obsolete: the bridge simply runs in a world page scripts cannot
-reach. Watch the Servo roadmap; the migration is a one-liner
-behind the existing `INJECTED_SHIM` constant.
+Adding a true isolated world requires an engine-level API and implementation:
+an isolated global per WebView plus a validated, structured-clone boundary to
+the page world. Servo 0.3 exposes neither through its embedder API. When that
+capability lands, Ferrumite can advertise it through the existing engine
+capability check and allow `bridge_isolation: "required"` to boot.
 
 ## Short-term mitigation: forbid remote content by default
 

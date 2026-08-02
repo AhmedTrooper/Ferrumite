@@ -302,7 +302,7 @@ struct SharedDelegateState {
     main_sender: IpcSender<Vec<u8>>,
     proxy: EventLoopProxy<AppEvent>,
     next_seq_id: std::sync::atomic::AtomicU32,
-    pending: std::sync::Mutex<HashMap<u32, (String, String)>>,
+    pending: std::sync::Mutex<HashMap<u32, PendingInvoke>>,
     /// Actions queued by Servo callbacks for `AppProcess` to apply on
     /// the next event-loop tick.
     actions: std::sync::Mutex<VecDeque<DelegateAction>>,
@@ -324,7 +324,24 @@ enum DelegateAction {
     RequestRedraw(String),
     /// Set tooltip for tray. (window_label, js_id, tooltip)
     TraySetTooltip(String, String, String),
+    /// Reject an invoke Promise without waiting for its timeout.
+    RejectInvoke {
+        window_label: String,
+        callback_id: String,
+        code: &'static str,
+        message: String,
+    },
 }
+
+struct PendingInvoke {
+    window_label: String,
+    callback_id: String,
+    deadline: std::time::Instant,
+}
+
+const INVOKE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+const MAX_PENDING_INVOKES_PER_WINDOW: usize = 256;
+const MAX_PENDING_INVOKES_GLOBAL: usize = 1_024;
 
 impl SharedDelegateState {
     fn new(main_sender: IpcSender<Vec<u8>>, proxy: EventLoopProxy<AppEvent>) -> Self {
@@ -344,18 +361,70 @@ impl SharedDelegateState {
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
     }
 
-    fn register_pending(&self, seq: u32, window_label: String, js_id: String) {
-        if let Ok(mut pending) = self.pending.lock() {
-            pending.insert(seq, (window_label, js_id));
+    fn alloc_invoke_seq(&self) -> Option<u32> {
+        let pending = self.pending.lock().ok()?;
+        for _ in 0..=MAX_PENDING_INVOKES_GLOBAL {
+            let candidate = self.alloc_seq();
+            if candidate != 0 && !pending.contains_key(&candidate) {
+                return Some(candidate);
+            }
         }
+        None
+    }
+
+    fn register_pending(&self, seq: u32, window_label: String, js_id: String) -> bool {
+        let Ok(mut pending) = self.pending.lock() else {
+            return false;
+        };
+        if pending.len() >= MAX_PENDING_INVOKES_GLOBAL
+            || pending
+                .values()
+                .filter(|entry| entry.window_label == window_label)
+                .count()
+                >= MAX_PENDING_INVOKES_PER_WINDOW
+        {
+            return false;
+        }
+        if pending
+            .values()
+            .any(|entry| entry.window_label == window_label && entry.callback_id == js_id)
+        {
+            return false;
+        }
+        pending.insert(
+            seq,
+            PendingInvoke {
+                window_label,
+                callback_id: js_id,
+                deadline: std::time::Instant::now() + INVOKE_TIMEOUT,
+            },
+        );
+        true
     }
 
     fn take_pending(&self, seq: u32) -> Option<(String, String)> {
         if let Ok(mut pending) = self.pending.lock() {
-            pending.remove(&seq)
+            pending
+                .remove(&seq)
+                .map(|entry| (entry.window_label, entry.callback_id))
         } else {
             None
         }
+    }
+
+    fn drain_expired_pending(&self, now: std::time::Instant) -> Vec<(String, String)> {
+        let Ok(mut pending) = self.pending.lock() else {
+            return Vec::new();
+        };
+        let expired_sequences: Vec<u32> = pending
+            .iter()
+            .filter_map(|(sequence, entry)| (entry.deadline <= now).then_some(*sequence))
+            .collect();
+        expired_sequences
+            .into_iter()
+            .filter_map(|sequence| pending.remove(&sequence))
+            .map(|entry| (entry.window_label, entry.callback_id))
+            .collect()
     }
 
     fn push_action(&self, action: DelegateAction) {
@@ -473,8 +542,6 @@ struct AppProcess {
     proxy: Option<EventLoopProxy<AppEvent>>,
     /// One Servo instance shared across all windows.
     servo: Option<Rc<Servo>>,
-    /// Shared user-content manager so every WebView gets the same `window.ferrum` shim.
-    user_content_manager: Option<Rc<UserContentManager>>,
     incoming: Arc<Mutex<Vec<Vec<u8>>>>,
     /// When `true`, the last window having been destroyed will cause
     /// `event_loop.exit()` so the helper process terminates. When `false`,
@@ -505,7 +572,6 @@ impl AppProcess {
             registry: WindowRegistry::new(),
             proxy: Some(proxy),
             servo: None,
-            user_content_manager: None,
             incoming,
             keep_alive_on_window_all_closed: false,
             tray: None,
@@ -829,6 +895,26 @@ impl AppProcess {
                                 id = id_escaped
                             )
                         };
+                        entry.webview.evaluate_javascript(&script, |_| ());
+                    }
+                }
+                DelegateAction::RejectInvoke {
+                    window_label,
+                    callback_id,
+                    code,
+                    message,
+                } => {
+                    if let Some(entry) = self.registry.get(&window_label) {
+                        let error = serde_json::json!({ "code": code, "message": message });
+                        let error_json = serde_json::to_string(&error).unwrap_or_else(|_| {
+                            r#"{"code":"INTERNAL_ERROR","message":"invoke rejected"}"#.to_string()
+                        });
+                        let script = format!(
+                            "if(window.__ferrum_callbacks[{id}]){{window.__ferrum_callbacks[{id}].reject({error});delete window.__ferrum_callbacks[{id}];}}",
+                            id = serde_json::to_string(&callback_id)
+                                .unwrap_or_else(|_| "\"\"".to_string()),
+                            error = error_json,
+                        );
                         entry.webview.evaluate_javascript(&script, |_| ());
                     }
                 }
@@ -1589,11 +1675,7 @@ impl AppProcess {
             .protocol_registry(protocol_registry)
             .build();
         servo.setup_logging();
-        let user_content_manager = Rc::new(UserContentManager::new(&servo));
-        user_content_manager.add_script(Rc::new(UserScript::from(INJECTED_SHIM.to_string())));
-
         self.servo = Some(Rc::new(servo));
-        self.user_content_manager = Some(user_content_manager);
 
         // Initialize system tray icon (fallback if no icon provided)
         // Initialize system tray icon (fallback if no icon provided)
@@ -1739,11 +1821,12 @@ impl AppProcess {
         }
 
         let servo = self.servo.as_ref().expect("ensure_servo set servo").clone();
-        let user_content_manager = self
-            .user_content_manager
-            .as_ref()
-            .expect("ensure_servo set ucm")
-            .clone();
+        let user_content_manager = Rc::new(UserContentManager::new(&servo));
+        let label_json = serde_json::to_string(&cfg.label).unwrap_or_else(|_| "\"\"".into());
+        user_content_manager.add_script(Rc::new(UserScript::from(format!(
+            "Object.defineProperty(window, '__ferrum_window_label', {{ value: {label_json}, writable: false, configurable: false, enumerable: false }});"
+        ))));
+        user_content_manager.add_script(Rc::new(UserScript::from(INJECTED_SHIM.to_string())));
 
         let resolved_url = url.unwrap_or_else(|| {
             cfg.html_path
@@ -1817,6 +1900,14 @@ impl ApplicationHandler<AppEvent> for AppProcess {
     }
 
     fn about_to_wait(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        for (label, callback_id) in self.shared.drain_expired_pending(std::time::Instant::now()) {
+            if let Some(entry) = self.registry.get(&label) {
+                let script = format!(
+                    "if(window.__ferrum_callbacks['{callback_id}']){{window.__ferrum_callbacks['{callback_id}'].reject(new Error('Ferrum invoke timed out'));delete window.__ferrum_callbacks['{callback_id}'];}}"
+                );
+                entry.webview.evaluate_javascript(&script, |_| ());
+            }
+        }
         self.flush_pending_events();
         self.flush_window_state_if_dirty();
     }
@@ -2414,21 +2505,46 @@ struct WindowDelegate {
 }
 
 impl WindowDelegate {
+    fn reject_invoke(&self, callback_id: String, code: &'static str, message: impl Into<String>) {
+        self.shared.push_action(DelegateAction::RejectInvoke {
+            window_label: self.window_label.clone(),
+            callback_id,
+            code,
+            message: message.into(),
+        });
+    }
+
     fn handle_invoke_message(&self, json_str: &str) {
         #[derive(serde::Deserialize)]
         struct InvokeBody {
             id: String,
             cmd: String,
+            window_label: String,
             #[serde(default)]
             args: serde_json::Value,
         }
         let Ok(body) = serde_json::from_str::<InvokeBody>(json_str) else {
             return;
         };
+        let callback_id = body.id.clone();
+        if !is_valid_callback_id(&body.id) {
+            return;
+        }
+        if !window_identity_matches(&self.window_label, &body.window_label) {
+            eprintln!(
+                "[App] IPC window identity mismatch: delegate='{}' claimed='{}'",
+                self.window_label, body.window_label
+            );
+            self.reject_invoke(
+                callback_id.clone(),
+                "WINDOW_IDENTITY_MISMATCH",
+                "invoke window identity did not match the owning WebView",
+            );
+            return;
+        }
 
-        // P-25 (start): IPC allowlist enforcement. The shim's invoke
-        // delivery is a `fetch('http://ferrum.invoke/?payload=...')`
-        // that flows through `load_web_resource` into this method.
+        // IPC allowlist enforcement. The engine-specific delivery flows
+        // through `invoke_transport` and `load_web_resource` into this method.
         // The originating document URL is whichever window the
         // WebView belongs to; we recorded that on the last permitted
         // navigation in `request_navigation`.
@@ -2458,15 +2574,11 @@ impl WindowDelegate {
                  (cmd={})",
                 self.window_label, document_origin, body.cmd
             );
-            // Surface the rejection back to JS so the caller sees an
-            // error rather than a silent drop. We can't use
-            // `webview.evaluate_javascript` here (no WebView handle
-            // is in scope), so we leave a trace log; the shim's
-            // pre-registered callback resolves either when the
-            // response arrives or — for silent drops — never. A
-            // follow-up would be to wire the `_webview` reference
-            // through this method so we can dispatch the rejection
-            // JS. For now the log is the auditable side-effect.
+            self.reject_invoke(
+                callback_id.clone(),
+                "IPC_ORIGIN_DENIED",
+                format!("document origin '{document_origin}' is not allowed to invoke commands"),
+            );
             return;
         }
 
@@ -2486,17 +2598,42 @@ impl WindowDelegate {
             return;
         }
 
-        let seq = self.shared.alloc_seq();
-        self.shared
-            .register_pending(seq, self.window_label.clone(), body.id.clone());
+        let Some(seq) = self.shared.alloc_invoke_seq() else {
+            self.reject_invoke(
+                callback_id.clone(),
+                "INVOKE_QUEUE_FULL",
+                "global invoke sequence capacity is exhausted",
+            );
+            return;
+        };
+        if !self
+            .shared
+            .register_pending(seq, self.window_label.clone(), body.id.clone())
+        {
+            self.reject_invoke(
+                callback_id.clone(),
+                "INVOKE_QUEUE_FULL",
+                "window invoke queue is full or callback identifier is already active",
+            );
+            return;
+        }
         let req = CommandRequest {
             name: body.cmd,
             args: body.args,
+            caller: Some(ferrum_ipc_protocol::messages::CommandCaller {
+                window_label: self.window_label.clone(),
+                document_origin,
+            }),
         };
         let payload = match serde_json::to_vec(&req) {
             Ok(p) => p,
             Err(_) => {
                 self.shared.take_pending(seq);
+                self.reject_invoke(
+                    callback_id.clone(),
+                    "INVOKE_SERIALIZATION_FAILED",
+                    "invoke request could not be serialized",
+                );
                 return;
             }
         };
@@ -2504,8 +2641,27 @@ impl WindowDelegate {
             MessageHeader::new(MessageType::InvokeCommand, seq, 0, 0, payload.len() as u32);
         let mut pkt = serialize_header(&header).to_vec();
         pkt.extend_from_slice(&payload);
-        let _ = self.shared.main_sender.send(pkt);
+        if self.shared.main_sender.send(pkt).is_err() {
+            self.shared.take_pending(seq);
+            self.reject_invoke(
+                callback_id.clone(),
+                "MAIN_PROCESS_UNAVAILABLE",
+                "invoke could not be delivered to the Main process",
+            );
+        }
     }
+}
+
+fn is_valid_callback_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 64
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn window_identity_matches(delegate_label: &str, claimed_label: &str) -> bool {
+    !delegate_label.is_empty() && delegate_label == claimed_label
 }
 
 impl WebViewDelegate for WindowDelegate {
@@ -2624,40 +2780,25 @@ impl WebViewDelegate for WindowDelegate {
     fn load_web_resource(&self, _webview: WebView, load: WebResourceLoad) {
         let url = load.request().url.clone();
 
-        // P-04: dedicated protocol hook for IPC. The bridge URL is
-        // `http://ferrum.invoke/?payload=…` and the payload is the
-        // URL-encoded JSON body the shim posted. The full parse +
-        // size-cap logic lives in `security_policy::extract_invoke_payload`
-        // so it can be unit-tested without Servo.
-        if url.scheme() == "http" && url.host_str() == Some(crate::security_policy::IPC_BRIDGE_HOST)
-        {
-            match crate::security_policy::extract_invoke_payload(url.as_str()) {
+        // Dedicated IPC interception. All engine-specific wire validation is
+        // centralized in `invoke_transport`; this delegate only dispatches a
+        // successfully decoded JSON envelope.
+        if crate::invoke_transport::is_bridge_url(&url) {
+            match crate::invoke_transport::decode_request(&load.request().method, &url) {
                 Ok(decoded) => self.handle_invoke_message(&decoded),
-                Err(crate::security_policy::InvokePayloadError::NotInvokeUrl) => {
-                    // Should be unreachable — the scheme/host guard
-                    // above would have hit the next branch — but we
-                    // handle it explicitly so a future refactor
-                    // doesn't accidentally alter the bridge shape.
-                    eprintln!(
-                        "[App] P-04: invoke URL matched host but extract_invoke_payload \
-                         refused it as not invoke: {url}"
-                    );
+                Err(crate::invoke_transport::InvokeTransportError::PayloadTooLarge {
+                    size,
+                    cap,
+                }) => {
+                    eprintln!("[App] invoke payload rejected for size {size} bytes (cap {cap})");
                 }
-                Err(crate::security_policy::InvokePayloadError::PayloadTooLarge { size, cap }) => {
-                    eprintln!(
-                        "[App] P-04: invoke payload rejected for size {size} bytes (cap {cap})"
-                    );
+                Err(crate::invoke_transport::InvokeTransportError::InvalidMethod) => {
+                    eprintln!("[App] invoke transport rejected a non-POST request");
                 }
-                Err(crate::security_policy::InvokePayloadError::DecodeFailed) => {
-                    eprintln!("[App] P-04: invoke payload failed URL decoding");
-                }
-                Err(crate::security_policy::InvokePayloadError::MissingQuery)
-                | Err(crate::security_policy::InvokePayloadError::MissingPayload) => {
-                    // The shim itself produced an incomplete URL. We
-                    // silently drop and let the request finish — the
-                    // JS-side promise will never resolve, which is
-                    // the documented behaviour for malformed invokes.
-                }
+                Err(crate::invoke_transport::InvokeTransportError::NotInvokeRequest)
+                | Err(crate::invoke_transport::InvokeTransportError::MissingQuery)
+                | Err(crate::invoke_transport::InvokeTransportError::MissingPayload)
+                | Err(crate::invoke_transport::InvokeTransportError::DecodeFailed) => {}
             }
 
             // Intercept to prevent actual network fetch. Dropping `intercepted` finishes it.
@@ -2828,7 +2969,7 @@ mod tests {
 
         for i in 0..100 {
             let json = format!(
-                r#"{{"id":"cb_{}","cmd":"test:cmd","args":{{"index":{}}}}}"#,
+                r#"{{"id":"cb_{}","cmd":"test:cmd","window_label":"test","args":{{"index":{}}}}}"#,
                 i, i
             );
             delegate.handle_invoke_message(&json);
@@ -2895,7 +3036,7 @@ mod tests {
         // Step 2 — try to invoke an IPC command from that origin.
         // With the default empty `allow_ipc`, the helper rejects it
         // and no IPC packet is sent.
-        let json = r#"{"id":"cb_evil","cmd":"process:spawn","args":{}}"#;
+        let json = r#"{"id":"cb_evil","cmd":"process:spawn","window_label":"test","args":{}}"#;
         delegate.handle_invoke_message(json);
 
         // Poll briefly: the receiver should remain empty because
@@ -2969,7 +3110,9 @@ mod tests {
             .window_origins
             .borrow_mut()
             .insert("test".to_string(), "javascript:alert(1)".to_string());
-        delegate.handle_invoke_message(r#"{"id":"cb_x","cmd":"process:spawn","args":{}}"#);
+        delegate.handle_invoke_message(
+            r#"{"id":"cb_x","cmd":"process:spawn","window_label":"test","args":{}}"#,
+        );
         let mut received = false;
         for _ in 0..5 {
             if rx.try_recv().is_ok() {
@@ -3017,12 +3160,170 @@ mod tests {
         });
 
         // Register a pending query from window "test_window" with JS callback "cb_query_123"
-        shared.register_pending(42, "test_window".to_string(), "cb_query_123".to_string());
+        assert!(shared.register_pending(42, "test_window".to_string(), "cb_query_123".to_string()));
 
         // Ensure take_pending retrieves it properly
         let taken = shared.take_pending(42).expect("Should take pending query");
         assert_eq!(taken.0, "test_window");
         assert_eq!(taken.1, "cb_query_123");
+    }
+
+    #[test]
+    fn callback_ids_are_bounded_and_script_safe() {
+        assert!(super::is_valid_callback_id("cb_123-abc"));
+        assert!(!super::is_valid_callback_id(""));
+        assert!(!super::is_valid_callback_id("cb_'];alert(1);//"));
+        assert!(!super::is_valid_callback_id(&"a".repeat(65)));
+    }
+
+    #[test]
+    fn window_identity_rejects_cross_window_claims() {
+        assert!(super::window_identity_matches("main", "main"));
+        assert!(!super::window_identity_matches("main", "settings"));
+        assert!(!super::window_identity_matches("", ""));
+    }
+
+    #[test]
+    fn rejected_invokes_queue_typed_immediate_errors() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let (tx, _rx) = ipc::channel().unwrap();
+        let shared = std::rc::Rc::new(crate::app_process::SharedDelegateState::new(
+            tx,
+            event_loop.create_proxy(),
+        ));
+        let delegate = crate::app_process::WindowDelegate {
+            shared: shared.clone(),
+            window_label: "main".to_string(),
+            first_frame_seen: Arc::new(AtomicBool::new(false)),
+            close_in_flight: Arc::new(AtomicBool::new(false)),
+        };
+
+        delegate.handle_invoke_message(
+            r#"{"id":"cb_denied","cmd":"process:spawn","window_label":"settings","args":{}}"#,
+        );
+
+        let action = shared
+            .drain_actions()
+            .pop_front()
+            .expect("identity rejection must be queued immediately");
+        match action {
+            crate::app_process::DelegateAction::RejectInvoke {
+                window_label,
+                callback_id,
+                code,
+                message,
+            } => {
+                assert_eq!(window_label, "main");
+                assert_eq!(callback_id, "cb_denied");
+                assert_eq!(code, "WINDOW_IDENTITY_MISMATCH");
+                assert!(message.contains("owning WebView"));
+            }
+            _ => panic!("unexpected delegate action"),
+        }
+    }
+
+    #[test]
+    fn pending_callbacks_reject_duplicate_ids_within_a_window() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let (tx, _rx) = ipc::channel().unwrap();
+        let shared = crate::app_process::SharedDelegateState::new(tx, event_loop.create_proxy());
+        assert!(shared.register_pending(1, "main".into(), "cb_1".into()));
+        assert!(!shared.register_pending(2, "main".into(), "cb_1".into()));
+        assert!(shared.register_pending(3, "settings".into(), "cb_1".into()));
+    }
+
+    #[test]
+    fn expired_callbacks_are_removed_and_late_responses_are_ignored() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let (tx, _rx) = ipc::channel().unwrap();
+        let shared = crate::app_process::SharedDelegateState::new(tx, event_loop.create_proxy());
+        shared.pending.lock().unwrap().insert(
+            7,
+            crate::app_process::PendingInvoke {
+                window_label: "main".into(),
+                callback_id: "cb_7".into(),
+                deadline: std::time::Instant::now() - std::time::Duration::from_millis(1),
+            },
+        );
+        assert_eq!(
+            shared.drain_expired_pending(std::time::Instant::now()),
+            vec![("main".into(), "cb_7".into())]
+        );
+        assert!(shared.take_pending(7).is_none());
+    }
+
+    #[test]
+    fn pending_callback_admission_is_bounded_per_window() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let (tx, _rx) = ipc::channel().unwrap();
+        let shared = crate::app_process::SharedDelegateState::new(tx, event_loop.create_proxy());
+        for sequence in 0..crate::app_process::MAX_PENDING_INVOKES_PER_WINDOW as u32 {
+            assert!(shared.register_pending(sequence, "main".into(), format!("cb_{sequence}")));
+        }
+        assert!(!shared.register_pending(u32::MAX, "main".into(), "cb_overflow".into()));
+        assert!(shared.register_pending(u32::MAX - 1, "settings".into(), "cb_settings".into()));
+    }
+
+    #[test]
+    fn invoke_sequence_allocation_skips_zero_and_active_sequences() {
+        use ipc_channel::ipc;
+        use winit::event_loop::EventLoop;
+        #[cfg(target_os = "linux")]
+        use winit::platform::x11::EventLoopBuilderExtX11;
+
+        let mut builder = EventLoop::<crate::app_process::AppEvent>::with_user_event();
+        #[cfg(target_os = "linux")]
+        builder.with_any_thread(true);
+        let Ok(event_loop) = builder.build() else {
+            return;
+        };
+        let (tx, _rx) = ipc::channel().unwrap();
+        let shared = crate::app_process::SharedDelegateState::new(tx, event_loop.create_proxy());
+        shared
+            .next_seq_id
+            .store(u32::MAX, std::sync::atomic::Ordering::Relaxed);
+        assert!(shared.register_pending(u32::MAX, "main".into(), "cb_active".into()));
+        assert_eq!(shared.alloc_invoke_seq(), Some(1));
     }
 
     #[test]

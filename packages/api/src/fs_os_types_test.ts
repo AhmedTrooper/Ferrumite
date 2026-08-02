@@ -1,7 +1,7 @@
 /**
  * packages/api/src/fs_os_types_test.ts
  *
- * P-39 compile-time guarantee for the typed `fs` / `os.info` / `os.env`
+ * Compile-time guarantee for the typed `fs` / `os.info` / `os.env`
  * surface added alongside the Node-parity work.
  *
  * Like `os_types_test.ts`, this file is **never executed** — it exists
@@ -14,7 +14,7 @@ import * as fs from './fs';
 import * as os from './os';
 
 // ─── fs.readBytes returns Uint8Array | null, not unknown ──────────
-async function p39_fs_runtime_smoke(): Promise<void> {
+async function typed_fs_runtime_smoke(): Promise<void> {
   const text = await fs.readText('/tmp/example.txt');
   // `body` is a string.
   const _: string = text.body;
@@ -69,10 +69,10 @@ async function p39_fs_runtime_smoke(): Promise<void> {
   });
   off();
 }
-void p39_fs_runtime_smoke;
+void typed_fs_runtime_smoke;
 
 // ─── os.info methods ─────────────────────────────────────────────
-async function p39_os_info_runtime_smoke(): Promise<void> {
+async function typed_os_info_runtime_smoke(): Promise<void> {
   const platform = await os.info.platform();
   // `platform` is a string — no `unknown` leaks.
   const _: string = platform.platform;
@@ -111,10 +111,10 @@ async function p39_os_info_runtime_smoke(): Promise<void> {
   void _; void __; void ___; void ____; void _____; void ______;
   void _______; void c; void m; void tb; void fb; void us;
 }
-void p39_os_info_runtime_smoke;
+void typed_os_info_runtime_smoke;
 
 // ─── os.env.read ──────────────────────────────────────────────────
-async function p39_os_env_runtime_smoke(): Promise<void> {
+async function typed_os_env_runtime_smoke(): Promise<void> {
   const r = await os.env.read('PATH');
   if ('ok' in r && r.ok) {
     const n: string = r.name;
@@ -122,7 +122,7 @@ async function p39_os_env_runtime_smoke(): Promise<void> {
     void n; void v;
   }
 }
-void p39_os_env_runtime_smoke;
+void typed_os_env_runtime_smoke;
 
 // ─── Strictness invariants (pin with @ts-expect-error) ───────────
 //
@@ -131,15 +131,15 @@ void p39_os_env_runtime_smoke;
 // "relaxes" the types, the corresponding @ts-expect-error will turn
 // into an unused-directive error and `tsc --noEmit` will fail.
 
-// @ts-expect-error P-39: readText takes string, not number.
+// @ts-expect-error readText takes string, not number.
 fs.readText(42);
-// @ts-expect-error P-39: writeBytes accepts Uint8Array | string, not number.
+// @ts-expect-error writeBytes accepts Uint8Array | string, not number.
 fs.writeBytes('/tmp/x', 123);
-// @ts-expect-error P-39: exists returns Promise<boolean>, not Promise<string>.
+// @ts-expect-error exists returns Promise<boolean>, not Promise<string>.
 const _badExists: Promise<string> = fs.exists('/tmp');
-// @ts-expect-error P-39: info.cpus is a Promise, not synchronous.
+// @ts-expect-error info.cpus is a Promise, not synchronous.
 const _badCpus = os.info.cpus().cpus;
-// @ts-expect-error P-39: env.read requires a string name.
+// @ts-expect-error env.read requires a string name.
 os.env.read(undefined);
 void _badExists;
 void _badCpus;

@@ -11,6 +11,53 @@ Ferrumite automatically translates Rust command outcomes into JavaScript Promise
 - **Rust `Ok(T)` or flat returns** $\rightarrow$ Resolves the JavaScript Promise with the serialized value.
 - **Rust `Err(E)`** $\rightarrow$ Rejects the JavaScript Promise, triggering catch blocks in frontend code.
 
+Framework admission failures also reject immediately. They do not wait for the
+30-second invoke timeout. These failures use `{ code, message }` objects:
+
+| Code | Meaning |
+|---|---|
+| `IPC_ORIGIN_DENIED` | The current document origin is not in `security.allow_ipc`. |
+| `WINDOW_IDENTITY_MISMATCH` | The request did not belong to its owning WebView. |
+| `INVOKE_QUEUE_FULL` | The per-window/global pending-invoke limit was reached or an active callback ID was duplicated. |
+| `INVOKE_SERIALIZATION_FAILED` | The validated request could not be encoded for Main. |
+| `MAIN_PROCESS_UNAVAILABLE` | Delivery to Main failed because its IPC endpoint was unavailable. |
+
+Application code should branch on `error.code`; messages are intended for logs
+and user diagnostics and may become more specific over time.
+
+The typed Bun/TypeScript API exports `FerrumInvokeErrorCode`,
+`FerrumInvokeError`, and `isFerrumInvokeError` from `@ferrumite/api`:
+
+```typescript
+import {
+  FerrumInvokeErrorCode,
+  isFerrumInvokeError,
+} from "@ferrumite/api";
+
+try {
+  await window.ferrum.process.spawn({ program: "worker" });
+} catch (error: unknown) {
+  if (isFerrumInvokeError(error) &&
+      error.code === FerrumInvokeErrorCode.InvokeQueueFull) {
+    showBusyStateAndRetryLater();
+  }
+}
+```
+
+```javascript
+try {
+  await window.ferrum.process.spawn({ program: "worker" });
+} catch (error) {
+  if (error?.code === "IPC_ORIGIN_DENIED") {
+    showSecurityConfigurationError();
+  } else if (error?.code === "INVOKE_QUEUE_FULL") {
+    showBusyStateAndRetryLater();
+  } else {
+    reportUnexpectedInvokeFailure(error);
+  }
+}
+```
+
 ---
 
 ## 1. Defining Rust Handlers with Results

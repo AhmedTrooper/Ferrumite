@@ -33,6 +33,22 @@
     "permissions": {
       "type": "object",
       "properties": {
+        "bindings": {
+          "type": "array",
+          "description": "Optional trusted WebView caller restrictions for capabilities.",
+          "items": {
+            "type": "object",
+            "required": ["identifier"],
+            "properties": {
+              "identifier": { "type": "string" },
+              "windows": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "origins": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "deny_windows": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+              "deny_origins": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+            },
+            "additionalProperties": false
+          }
+        },
         "rules": {
           "type": "array",
           "items": {
