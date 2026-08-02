@@ -204,6 +204,7 @@ export interface WindowFerrumApp {
   getLaunchArgs: () => string[];
   onDeepLink: (cb: (e: unknown) => void) => () => void;
   onSecondInstance: (cb: (e: unknown) => void) => () => void;
+  quit: () => Promise<unknown>;
 }
 
 export interface WindowFerrumUpdater {

@@ -1,4 +1,4 @@
-import { DeepLinkEvent, DeepLinkOrigin, SecondInstanceEvent, onDeepLink, onSecondInstance } from './app';
+import { DeepLinkEvent, DeepLinkOrigin, SecondInstanceEvent, onDeepLink, onSecondInstance, quit } from './app';
 
 const origin: DeepLinkOrigin = 'cold-start';
 // @ts-expect-error P-40: origins are a closed union.
@@ -10,8 +10,10 @@ const secondInstance: SecondInstanceEvent = { from_pid: 42, argv: [], launched_a
 
 onDeepLink((event) => event.urls.map((url) => url.toUpperCase()));
 onSecondInstance((event) => event.argv.join(' '));
+const quitting: Promise<void> = quit();
 
 void invalidOrigin;
 void deepLink;
 void invalidDeepLink;
 void secondInstance;
+void quitting;

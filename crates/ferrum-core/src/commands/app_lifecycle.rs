@@ -1,4 +1,4 @@
-//! `app:mark-boot-good` invoke command handler (P-20).
+//! Application lifecycle invoke command handlers.
 
 use super::*;
 
@@ -14,6 +14,7 @@ use super::*;
 pub fn register_app_lifecycle_commands(
     router: &Arc<FerrumIpcRouter>,
     rollback_slot: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
+    shutdown_notifier: Arc<tokio::sync::Notify>,
 ) {
     router.register_command(
         "app:mark-boot-good".to_string(),
@@ -29,4 +30,31 @@ pub fn register_app_lifecycle_commands(
             }
         },
     );
+
+    router.register_command("app:quit".to_string(), move |_args| {
+        shutdown_notifier.notify_one();
+        Ok(serde_json::json!({ "ok": true }))
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn quit_notifies_the_main_shutdown_path() {
+        let router = Arc::new(FerrumIpcRouter::new());
+        let rollback_slot = Arc::new(parking_lot::Mutex::new(None));
+        let shutdown = Arc::new(tokio::sync::Notify::new());
+        register_app_lifecycle_commands(&router, rollback_slot, Arc::clone(&shutdown));
+
+        let handler = router.handlers.lock().get("app:quit").cloned().unwrap();
+        assert_eq!(
+            handler(serde_json::json!({})).unwrap(),
+            serde_json::json!({ "ok": true })
+        );
+        tokio::time::timeout(std::time::Duration::from_millis(100), shutdown.notified())
+            .await
+            .expect("app:quit must wake the Main shutdown path");
+    }
 }

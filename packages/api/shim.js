@@ -724,6 +724,9 @@
             }
         },
         app: {
+            quit: function() {
+                return window.ferrum.invoke('app:quit', {});
+            },
             // ── Deep-link forwarding ──
             // Subscribe to incoming `myscheme://` URLs. The callback
             // receives an object:

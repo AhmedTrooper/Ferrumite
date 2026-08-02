@@ -121,6 +121,7 @@ pub const ALL_IDENTIFIERS: &[&str] = &[
     "splashscreen:close",
     // app-lifecycle
     "app:mark-boot-good",
+    "app:quit",
     // config + secret (env + keychain)
     "config:exec",
     "secret:exec",
