@@ -1044,7 +1044,7 @@ mod tests {
     /// the helper, the AppRun launcher, the .desktop file, the icon,
     /// and the runtime config.
     #[test]
-    fn p09_appimage_staging_tree_has_required_files() {
+    fn appimage_staging_tree_has_required_files() {
         let tmp =
             std::env::temp_dir().join(format!("ferrumite-bundle-linux-p09-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
@@ -1106,7 +1106,7 @@ mod tests {
     /// ("ℹ️ appimagetool not found") into a hard failure so CI never
     /// ships a half-built artifact.
     #[test]
-    fn p09_parse_linux_require_tools_flag() {
+    fn parse_linux_require_tools_flag() {
         let args = vec![
             s("--snap-grade"),
             s("stable"),
@@ -1148,7 +1148,7 @@ mod tests {
     /// down so a downstream consumer (the updater, the docs, the
     /// store-submission script) can rely on the format.
     #[test]
-    fn p09_appimage_filename_is_stable() {
+    fn appimage_filename_is_stable() {
         let app_name = "minimal";
         let app_version = "0.1.0";
         let expected = format!("{app_name}-{app_version}-x86_64.AppImage");
@@ -1159,7 +1159,7 @@ mod tests {
     /// Same rationale as the AppImage naming test — this is the
     /// name the updater manifest records.
     #[test]
-    fn p09_tarball_filename_is_stable() {
+    fn tarball_filename_is_stable() {
         let app_name = "minimal";
         let app_version = "0.1.0";
         let expected = format!("{app_name}-{app_version}-{}.tar.gz", env::consts::OS);
@@ -1177,7 +1177,7 @@ mod tests {
     /// the bundler (e.g. a `macos-dmg` path silently producing an
     /// AppImage).
     #[test]
-    fn p09_appimage_filename_is_linux_only() {
+    fn appimage_filename_is_linux_only() {
         if cfg!(target_os = "linux") {
             // On Linux we accept the AppImage filename as the
             // golden-path artifact name.

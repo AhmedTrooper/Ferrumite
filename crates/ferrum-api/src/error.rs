@@ -8,6 +8,11 @@ pub enum FerrumError {
     WindowBuildError(String),
     #[error("IPC communication error: {0}")]
     IpcError(String),
+    #[error("app helper exited after {attempts} restart attempts (exit code: {exit_code:?})")]
+    AppHelperCrashed {
+        attempts: u32,
+        exit_code: Option<i32>,
+    },
     #[error("An unknown error occurred")]
     Unknown,
 }

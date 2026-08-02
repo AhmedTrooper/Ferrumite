@@ -509,6 +509,16 @@ mod tests {
     const REVERSE_RUN_WAT: &str = r#"
         (module
             (memory (export "memory") 1)
+            (global $heap (mut i32) (i32.const 1024))
+            (func (export "ferrum_alloc") (param $size i32) (result i32)
+                (local $ptr i32)
+                global.get $heap
+                local.set $ptr
+                global.get $heap
+                local.get $size
+                i32.add
+                global.set $heap
+                local.get $ptr)
             (func (export "run") (param $ptr i32) (param $len i32)
                   (param $out_ptr i32) (param $out_cap i32) (result i32)
                 (local $i i32)
@@ -576,7 +586,11 @@ mod tests {
 
         let payload = b"abcdefg".to_vec();
         let (success, returned) = invoke_export(&mut store, &instance, "run", &payload);
-        assert!(success, "expected success");
+        assert!(
+            success,
+            "reverse plugin invocation failed: {}",
+            String::from_utf8_lossy(&returned)
+        );
         assert_eq!(
             returned,
             b"gfedcba".to_vec(),
@@ -744,7 +758,7 @@ mod tests {
     /// the worker's per-plugin enforcer, and the enforcer's rule set
     /// is exactly the manifest the worker booted with.
     #[test]
-    fn p37_worker_enforces_per_plugin_manifest_scope() {
+    fn worker_enforces_per_plugin_manifest_scope() {
         use crate::host::config::{PermissionRule, PermissionScope, PermissionsConfig};
         use ferrum_ipc_protocol::codec::serialize_header;
         use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};
@@ -841,7 +855,7 @@ mod tests {
     /// at all) MUST deny every scoped capability call. This is the
     /// default-deny guarantee the runtime relies on.
     #[test]
-    fn p37_worker_default_deny_when_manifest_is_empty() {
+    fn worker_default_deny_when_manifest_is_empty() {
         use crate::host::config::PermissionsConfig;
         use ferrum_ipc_protocol::codec::serialize_header;
         use ferrum_ipc_protocol::messages::{CommandRequest, MessageHeader, MessageType};

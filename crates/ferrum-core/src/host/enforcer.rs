@@ -482,7 +482,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_plugin_default_deny_when_manifest_is_empty() {
+    fn plugin_default_deny_when_manifest_is_empty() {
         // Empty manifest = no rules at all. Every fs:read must be
         // denied, regardless of path. This is the secure default.
         let enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig::default());
@@ -492,7 +492,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_plugin_allow_scope_grants_access() {
+    fn plugin_allow_scope_grants_access() {
         let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
             vec!["/tmp/ferrumite-plugin/**"],
             vec![],
@@ -502,7 +502,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_plugin_outside_allow_scope_is_denied() {
+    fn plugin_outside_allow_scope_is_denied() {
         let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
             vec!["/tmp/ferrumite-plugin/**"],
             vec![],
@@ -515,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_plugin_deny_overrides_allow() {
+    fn plugin_deny_overrides_allow() {
         // Even if the path matches an allow rule, an explicit deny
         // rule wins. This is the Tauri-style "deny takes precedence"
         // guarantee — the safest invariant for plugin manifests.
@@ -528,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_plugin_unknown_identifier_is_denied() {
+    fn plugin_unknown_identifier_is_denied() {
         // A plugin manifest that only declares `fs:read` must NOT
         // accidentally grant `fs:write` or `network:fetch` access.
         let enforcer = CentralizedCapabilityEnforcer::new(plugin_manifest(
@@ -547,7 +547,7 @@ mod tests {
     }
 
     #[test]
-    fn p37_plugin_network_manifest_is_scoped() {
+    fn plugin_network_manifest_is_scoped() {
         // Verify a network manifest can constrain to a single host +
         // method list.
         let cfg = PermissionsConfig {
@@ -588,7 +588,7 @@ mod tests {
     /// of the boot-time `FerrumConfig::load` validator. The matrix
     /// keeps the previous known rules active.
     #[test]
-    fn p19_update_rules_rejects_unknown_identifier() {
+    fn update_rules_rejects_unknown_identifier() {
         // Seed the matrix with a known identifier so we can prove
         // it survived the rejected update.
         let initial = PermissionsConfig {

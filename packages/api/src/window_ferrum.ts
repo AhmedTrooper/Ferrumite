@@ -73,6 +73,9 @@ export interface WindowFerrumProcess {
   onEvent: (name: string, cb: (e: unknown) => void) => () => void;
   onExited: (cb: (e: unknown) => void) => () => void;
   onFailed: (cb: (e: unknown) => void) => () => void;
+  onHelperStarted: (cb: (e: unknown) => void) => () => void;
+  onHelperCrashed: (cb: (e: unknown) => void) => () => void;
+  onWatchdogTimeout: (cb: (e: unknown) => void) => () => void;
   onKilled: (cb: (e: unknown) => void) => () => void;
   onSpawned: (cb: (e: unknown) => void) => () => void;
   onStderr: (cb: (e: unknown) => void) => () => void;

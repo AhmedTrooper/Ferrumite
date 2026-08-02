@@ -112,6 +112,28 @@ prove it can't reach anything you didn't grant it.
 | 7. Process registry | Every child process (binaries, shell, plugin workers, helpers) flows through one tree that can be enumerated and force-terminated. | `crates/ferrum-process-registry/src/` |
 | 8. Sandbox attestation (P-03) | Helper reports its kernel sandbox outcome to Main; `core.kernel_isolation_active()` is the source of truth for "kernel isolation" claims. | `crates/ferrum-core/src/lib.rs` |
 
+## App-helper crash supervision
+
+The Main process supervises the App helper with the `app.helper_restart`
+configuration block. Non-zero exits are retried with bounded, saturating
+exponential backoff. Before a replacement helper is registered, the dead IPC
+node is removed so commands cannot target a stale channel.
+
+When restart is disabled or `max_attempts` is exhausted, `App::run()` returns
+`FerrumError::AppHelperCrashed` with the attempt count and exit code. Ferrumite
+does not call `process::exit`, so application destructors and embedding-process
+error handling still run.
+
+Main and the App helper also share a framework-internal `WatchdogPing` /
+`WatchdogPong` contract. Each probe carries a nonce that the helper must echo,
+preventing a delayed response from satisfying a newer liveness check. These
+messages remain inside the process mesh and are never exposed as unsolicited
+page events.
+
+The interval and timeout are configured under `app.helper_restart`; timeout
+enforcement terminates only the currently registered helper generation and
+then re-enters the bounded restart policy.
+
 A page that bypasses one layer still has to defeat the next. The
 kernel sandbox + plugin mesh + capability enforcer + CSP
 combination is what the framework defends; the shim's freeze is

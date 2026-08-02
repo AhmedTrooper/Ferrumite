@@ -17,7 +17,8 @@ use ferrum_core::FerrumEngineCore;
 use ferrum_core::ipc::ProcessIdentity;
 use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
-    MessageHeader, MessageType, WindowCommandPayload, WindowConfig, WindowCreatePayload,
+    MessageHeader, MessageType, ProcessEventKind, ProcessEventPayload, WindowCommandPayload,
+    WindowConfig, WindowCreatePayload,
 };
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -772,7 +773,7 @@ impl App {
             // stdout/stderr forwarding below) that the registry shouldn't
             // touch.
             let helper_pid = child.id();
-            self.core.process_registry().register_existing(
+            let helper_process_id = self.core.process_registry().register_existing(
                 helper_pid,
                 helper_str_path.to_string(),
                 vec![
@@ -876,6 +877,85 @@ impl App {
                 .join()
                 .map_err(|_| FerrumError::BootstrapError("register thread panicked".to_string()))?;
             eprintln!("[Main] helper registered as ProcessIdentity::App");
+            dispatch_helper_lifecycle_event(
+                &self.core,
+                ProcessEventKind::HelperStarted,
+                helper_pid,
+            );
+
+            let watchdog_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let watchdog_stop_thread = Arc::clone(&watchdog_stop);
+            let watchdog_core = Arc::clone(&self.core);
+            let watchdog_registry = self.core.process_registry();
+            let watchdog_cfg = helper_restart.clone();
+            std::thread::Builder::new()
+                .name("app-helper-watchdog".into())
+                .spawn(move || {
+                    let interval = std::time::Duration::from_millis(
+                        watchdog_cfg.watchdog_interval_ms.max(100),
+                    );
+                    let timeout = std::time::Duration::from_millis(
+                        watchdog_cfg
+                            .watchdog_timeout_ms
+                            .max(interval.as_millis() as u64),
+                    );
+                    let rt = tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                        .expect("build app-helper watchdog runtime");
+                    let mut nonce = 1u64;
+                    while !watchdog_stop_thread.load(std::sync::atomic::Ordering::Acquire) {
+                        std::thread::sleep(interval);
+                        if watchdog_stop_thread.load(std::sync::atomic::Ordering::Acquire) {
+                            break;
+                        }
+                        nonce = nonce.wrapping_add(1).max(1);
+                        let payload = match serde_json::to_vec(
+                            &ferrum_ipc_protocol::messages::WatchdogPayload { nonce },
+                        ) {
+                            Ok(payload) => payload,
+                            Err(_) => break,
+                        };
+                        let header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                            ferrum_ipc_protocol::messages::MessageType::WatchdogPing,
+                            0,
+                            0,
+                            0,
+                            payload.len() as u32,
+                        );
+                        let sent = rt.block_on(watchdog_core.router().dispatch_packet(
+                            ferrum_core::ipc::ProcessIdentity::App,
+                            &header,
+                            &payload,
+                        ));
+                        if sent.is_err() {
+                            break;
+                        }
+                        let deadline = std::time::Instant::now() + timeout;
+                        while std::time::Instant::now() < deadline {
+                            if watchdog_core.app_watchdog_pong() == nonce {
+                                break;
+                            }
+                            if watchdog_stop_thread.load(std::sync::atomic::Ordering::Acquire) {
+                                return;
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(25));
+                        }
+                        if watchdog_core.app_watchdog_pong() != nonce
+                            && !watchdog_stop_thread.load(std::sync::atomic::Ordering::Acquire)
+                        {
+                            eprintln!("[Main] App helper watchdog timed out; terminating helper");
+                            dispatch_helper_lifecycle_event(
+                                &watchdog_core,
+                                ProcessEventKind::WatchdogTimeout,
+                                helper_pid,
+                            );
+                            let _ = watchdog_registry.kill_tree(helper_process_id, 250);
+                            break;
+                        }
+                    }
+                })
+                .map_err(|e| FerrumError::BootstrapError(format!("spawn app watchdog: {e}")))?;
 
             // ── P-25: Send security policy to the helper ────────────────────
             // Dispatch the security policy right after registration so
@@ -1138,7 +1218,9 @@ impl App {
             let status = child
                 .wait()
                 .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?;
+            watchdog_stop.store(true, std::sync::atomic::Ordering::Release);
             let exit_code = status.code().unwrap_or(1);
+            unregister_app_node(&self.core)?;
 
             let payload = ferrum_ipc_protocol::messages::HelperExitedPayload {
                 helper_type: "app".to_string(),
@@ -1174,15 +1256,25 @@ impl App {
                 break;
             }
 
+            dispatch_helper_lifecycle_event(
+                &self.core,
+                ProcessEventKind::HelperCrashed,
+                child.id(),
+            );
+
             eprintln!("[Main] Helper exited with non-zero status: {status:?}");
 
-            if !helper_restart.enabled || attempts >= helper_restart.max_attempts {
-                eprintln!("[Main] App helper exceeded max restart attempts. Exiting Main.");
-                std::process::exit(1);
+            let exhausted = !helper_restart.enabled || attempts >= helper_restart.max_attempts;
+            if exhausted {
+                self.core.trigger_shutdown();
+                return Err(FerrumError::AppHelperCrashed {
+                    attempts,
+                    exit_code: status.code(),
+                });
             }
 
             attempts += 1;
-            let backoff = helper_restart.backoff_ms * (1 << (attempts - 1));
+            let backoff = restart_backoff_ms(helper_restart.backoff_ms, attempts);
             eprintln!(
                 "[Main] App helper crashed, restarting in {}ms (attempt {})",
                 backoff, attempts
@@ -1300,6 +1392,52 @@ impl App {
         // Fallback to next to exe if all fails (it will error later on spawn)
         next_to_exe
     }
+}
+
+fn restart_backoff_ms(base_ms: u64, attempt: u32) -> u64 {
+    let shift = attempt.saturating_sub(1).min(63);
+    base_ms.saturating_mul(1u64 << shift)
+}
+
+fn unregister_app_node(core: &Arc<FerrumEngineCore>) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            FerrumError::BootstrapError(format!("build app-helper cleanup runtime: {error}"))
+        })?;
+    runtime.block_on(core.router().unregister_node(ProcessIdentity::App));
+    Ok(())
+}
+
+fn dispatch_helper_lifecycle_event(core: &Arc<FerrumEngineCore>, kind: ProcessEventKind, pid: u32) {
+    let payload = ProcessEventPayload {
+        kind,
+        id: format!("app-helper:{pid}"),
+        pid,
+        data: Some(serde_json::json!({ "role": "app-helper" })),
+    };
+    let Ok(payload_bytes) = serde_json::to_vec(&payload) else {
+        return;
+    };
+    let header = MessageHeader::new(
+        MessageType::ProcessEvent,
+        0,
+        0,
+        0,
+        payload_bytes.len() as u32,
+    );
+    let router = core.router();
+    std::thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        let _ =
+            runtime.block_on(router.dispatch_packet(ProcessIdentity::App, &header, &payload_bytes));
+    });
 }
 
 fn resolve_serve_dir_for_helper(serve_dir: &str) -> Result<std::path::PathBuf> {
@@ -2003,7 +2141,7 @@ mod tests {
     // P-26: invoke error envelope.
 
     #[test]
-    fn p26_invoke_error_serializes_code_and_message() {
+    fn invoke_error_serializes_code_and_message() {
         let err = InvokeError::new(4001, "Permission denied: fs:read");
         let v: serde_json::Value = serde_json::to_value(&err).unwrap();
         assert_eq!(v["code"], 4001);
@@ -2011,7 +2149,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_invoke_error_constructors() {
+    fn invoke_error_constructors() {
         assert_eq!(InvokeError::permission_denied("fs:write").code, 4001);
         assert_eq!(InvokeError::not_found("user").code, 4004);
         assert_eq!(InvokeError::invalid_payload("bad shape").code, 4000);
@@ -2028,7 +2166,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_into_invoke_response_for_unit_resolves_to_null() {
+    fn into_invoke_response_for_unit_resolves_to_null() {
         // () must resolve the Promise with JSON null. Returning ()
         // from a handler is the documented "fire and forget" shape.
         let resp = ().into_response();
@@ -2037,7 +2175,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_into_invoke_response_invoke_error_envelope() {
+    fn into_invoke_response_invoke_error_envelope() {
         let handler_result: std::result::Result<(), InvokeError> =
             Err(InvokeError::permission_denied("fs:read"));
         let resp = handler_result.into_response();
@@ -2047,7 +2185,7 @@ mod tests {
     }
 
     #[test]
-    fn p26_into_invoke_response_legacy_string_err() {
+    fn into_invoke_response_legacy_string_err() {
         // Existing handlers that returned Err(String) keep working —
         // the Err side is serialized as a bare string under the legacy
         // envelope.
@@ -2057,12 +2195,32 @@ mod tests {
         assert_eq!(err, serde_json::Value::String("boom".into()));
     }
 
+    #[test]
+    fn restart_backoff_is_exponential_and_saturating() {
+        assert_eq!(restart_backoff_ms(1_000, 1), 1_000);
+        assert_eq!(restart_backoff_ms(1_000, 2), 2_000);
+        assert_eq!(restart_backoff_ms(u64::MAX, 2), u64::MAX);
+        assert_eq!(restart_backoff_ms(1, u32::MAX), 1u64 << 63);
+    }
+
+    #[test]
+    fn app_helper_crash_error_preserves_supervision_context() {
+        let error = FerrumError::AppHelperCrashed {
+            attempts: 5,
+            exit_code: Some(101),
+        };
+        assert_eq!(
+            error.to_string(),
+            "app helper exited after 5 restart attempts (exit code: Some(101))"
+        );
+    }
+
     // P-15: asset protocol decision matrix.
 
     /// P-15: production default for `BuildConfig::asset_protocol` is
     /// `Some("ferrum")` — no open localhost port.
     #[test]
-    fn p15_build_config_default_uses_ferrum_protocol() {
+    fn build_config_default_uses_ferrum_protocol() {
         let cfg = BuildConfig::default();
         assert_eq!(cfg.asset_protocol.as_deref(), Some("ferrum"));
     }
@@ -2070,7 +2228,7 @@ mod tests {
     /// P-15: the decision helper picks `ferrum://` whenever the build
     /// config explicitly asks for it, regardless of dev_server.
     #[test]
-    fn p15_should_use_ferrum_protocol_explicit_ferrum() {
+    fn should_use_ferrum_protocol_explicit_ferrum() {
         let cfg = BuildConfig {
             asset_protocol: Some("ferrum".into()),
             ..Default::default()
@@ -2080,7 +2238,7 @@ mod tests {
 
     /// P-15: explicit `http` opts back into the localhost server.
     #[test]
-    fn p15_should_use_ferrum_protocol_explicit_http() {
+    fn should_use_ferrum_protocol_explicit_http() {
         let cfg = BuildConfig {
             asset_protocol: Some("http".into()),
             ..BuildConfig::default()
@@ -2091,7 +2249,7 @@ mod tests {
     /// P-15: legacy `None` falls back to HTTP (preserves behaviour of
     /// configs authored before the production default was flipped).
     #[test]
-    fn p15_should_use_ferrum_protocol_legacy_none_is_http() {
+    fn should_use_ferrum_protocol_legacy_none_is_http() {
         let cfg = BuildConfig {
             asset_protocol: None,
             ..BuildConfig::default()
@@ -2103,7 +2261,7 @@ mod tests {
     /// Vite/HMR users point `dev_server` at the bundler and we keep
     /// using the localhost HTTP path so HMR works.
     #[test]
-    fn p15_should_use_ferrum_protocol_dev_server_wins() {
+    fn should_use_ferrum_protocol_dev_server_wins() {
         let cfg = BuildConfig::default(); // ferrum
         assert!(!should_use_ferrum_protocol(
             &cfg,
@@ -2119,7 +2277,7 @@ mod tests {
     /// functions in parallel by default — without the lock the
     /// sibling tests would observe `FERRUM_DEV=1` and fail.)
     #[test]
-    fn p15_should_use_ferrum_protocol_dev_env_wins() {
+    fn should_use_ferrum_protocol_dev_env_wins() {
         let _guard = FERRUM_DEV_TEST_LOCK
             .get_or_init(|| std::sync::Mutex::new(()))
             .lock()

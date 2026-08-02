@@ -11,7 +11,18 @@
       "required": ["name", "version"],
       "properties": {
         "name":    { "type": "string" },
-        "version": { "type": "string" }
+        "version": { "type": "string" },
+        "helper_restart": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "max_attempts": { "type": "integer", "minimum": 0, "default": 5 },
+            "backoff_ms": { "type": "integer", "minimum": 0, "default": 1000 },
+            "watchdog_interval_ms": { "type": "integer", "minimum": 100, "default": 5000 },
+            "watchdog_timeout_ms": { "type": "integer", "minimum": 100, "default": 15000 }
+          }
+        }
       }
     },
     "window": { "$ref": "#/definitions/windowConfig" },

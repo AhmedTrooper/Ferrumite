@@ -95,6 +95,14 @@ pub struct PluginId(pub u64);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CapabilityToken(pub u64);
 
+/// Framework liveness probe exchanged between Main and a helper.
+/// The responder echoes `nonce` unchanged so a delayed reply from an earlier
+/// probe cannot satisfy the current watchdog interval.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WatchdogPayload {
+    pub nonce: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[repr(u16)]
 pub enum MessageType {
@@ -745,6 +753,12 @@ pub struct WebViewConsolePayload {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProcessEventKind {
+    /// Framework App helper lifecycle event: a new helper generation is ready.
+    HelperStarted,
+    /// Framework App helper lifecycle event: the helper exited unexpectedly.
+    HelperCrashed,
+    /// Framework App helper lifecycle event: the watchdog forced termination.
+    WatchdogTimeout,
     /// A tracked process has been spawned and a `pid` is now known.
     Spawned,
     /// A tracked process has exited on its own with the given code.

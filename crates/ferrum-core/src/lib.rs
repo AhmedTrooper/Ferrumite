@@ -128,6 +128,7 @@ pub struct FerrumEngineCore {
             >,
         >,
     >,
+    app_watchdog_pong: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl FerrumEngineCore {
@@ -162,6 +163,7 @@ impl FerrumEngineCore {
         let fs_watchers = fs_watcher::FsWatcherRegistry::new();
         let rollback_slot: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>> =
             Arc::new(parking_lot::Mutex::new(None));
+        let app_watchdog_pong = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
         // Register `process:*` invoke commands on the router so JS
         // can spawn, list, get, kill, and tree-kill tracked
@@ -265,6 +267,7 @@ impl FerrumEngineCore {
             sandbox_attestations: Arc::new(parking_lot::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            app_watchdog_pong,
         })
     }
 
@@ -346,6 +349,7 @@ impl FerrumEngineCore {
             sandbox_attestations: Arc::new(parking_lot::Mutex::new(
                 std::collections::HashMap::new(),
             )),
+            app_watchdog_pong: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
@@ -353,6 +357,16 @@ impl FerrumEngineCore {
         &self,
     ) -> Arc<parking_lot::Mutex<std::collections::HashMap<String, u32>>> {
         Arc::clone(&self.plugin_workers)
+    }
+
+    pub fn record_app_watchdog_pong(&self, nonce: u64) {
+        self.app_watchdog_pong
+            .store(nonce, std::sync::atomic::Ordering::Release);
+    }
+
+    pub fn app_watchdog_pong(&self) -> u64 {
+        self.app_watchdog_pong
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// P-03: store the most recent sandbox attestation for a helper.
@@ -433,44 +447,6 @@ impl FerrumEngineCore {
         let router = Arc::clone(&self.router);
         let shutdown = Arc::clone(&self.shutdown_notifier);
 
-        // Periodic Framework Heartbeat (Emitting events to UI)
-        let router_heartbeat = Arc::clone(&self.router);
-        tokio::spawn(async move {
-            let mut count = 0;
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                count += 1;
-                let _ = router_heartbeat
-                    .emit_event(
-                        "heartbeat".to_string(),
-                        serde_json::json!({ "tick": count, "uptime": count * 2 }),
-                    )
-                    .await;
-            }
-        });
-
-        // Periodic Zero-Copy Binary Event (Emitting theme color pulses to UI)
-        let router_binary = Arc::clone(&self.router);
-        tokio::spawn(async move {
-            let colors = [
-                vec![67, 97, 238],  // HSL tailored primary blue: #4361ee
-                vec![247, 37, 133], // Hot pink: #f72585
-                vec![114, 9, 183],  // Deep purple: #7209b7
-                vec![58, 12, 163],  // Royal indigo: #3a0ca3
-                vec![76, 201, 240], // Neon cyan: #4cc9f0
-                vec![241, 90, 34],  // Vibrant orange: #f15a22
-            ];
-            let mut index = 0;
-            loop {
-                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-                let color = &colors[index % colors.len()];
-                let _ = router_binary
-                    .emit_binary_event("color_pulse".to_string(), color.clone())
-                    .await;
-                index += 1;
-            }
-        });
-
         tokio::select! {
             _ = shutdown.notified() => {
                 println!("[Main Process] Teardown intercept triggered. Purging node tracking queues...");
@@ -483,6 +459,14 @@ impl FerrumEngineCore {
                             let payload = &packet[header_size..];
 
                             match header.msg_type {
+                                ferrum_ipc_protocol::messages::MessageType::WatchdogPong => {
+                                    if let Ok(pong) = serde_json::from_slice::<ferrum_ipc_protocol::messages::WatchdogPayload>(payload) {
+                                        if identity == ProcessIdentity::App {
+                                            self.record_app_watchdog_pong(pong.nonce);
+                                        }
+                                        println!("[Main] Watchdog pong from {:?}: nonce={}", identity, pong.nonce);
+                                    }
+                                }
                                 ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
                                     if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
                                         let handler_opt = {

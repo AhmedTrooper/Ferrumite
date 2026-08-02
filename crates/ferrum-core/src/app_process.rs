@@ -456,6 +456,14 @@ impl WindowRegistry {
     }
 }
 
+fn watchdog_pong_packet(nonce: u64) -> Result<Vec<u8>, serde_json::Error> {
+    let payload = serde_json::to_vec(&ferrum_ipc_protocol::messages::WatchdogPayload { nonce })?;
+    let header = MessageHeader::new(MessageType::WatchdogPong, 0, 0, 0, payload.len() as u32);
+    let mut packet = ferrum_ipc_protocol::codec::serialize_header(&header).to_vec();
+    packet.extend_from_slice(&payload);
+    Ok(packet)
+}
+
 /// Top-level app-process state, owned by the winit `ApplicationHandler`.
 struct AppProcess {
     shared: Rc<SharedDelegateState>,
@@ -857,6 +865,15 @@ impl AppProcess {
         );
         let payload = &packet[header_size..];
         match header.msg_type {
+            MessageType::WatchdogPing => {
+                if let Ok(ping) = serde_json::from_slice::<
+                    ferrum_ipc_protocol::messages::WatchdogPayload,
+                >(payload)
+                    && let Ok(response) = watchdog_pong_packet(ping.nonce)
+                {
+                    let _ = self.shared.main_sender.send(response);
+                }
+            }
             MessageType::ApplySecurityPolicy => {
                 // P-25: Main sends this once at bootstrap. Overwrite the
                 // shared policy so all subsequent navigation requests and
@@ -2834,7 +2851,7 @@ mod tests {
     /// dropped silently (no IPC packet sent). With an explicit
     /// allow_ipc glob matching the origin, the invoke must pass.
     #[test]
-    fn p25_handle_invoke_message_respects_allow_ipc() {
+    fn invoke_message_respects_ipc_origin_allowlist() {
         use ipc_channel::ipc;
         use winit::event_loop::EventLoop;
         #[cfg(target_os = "linux")]
@@ -2915,7 +2932,7 @@ mod tests {
     /// even when `allow_ipc` is wide open. The defence-in-depth
     /// promise: the URL allowlist is the LAST check, not the FIRST.
     #[test]
-    fn p25_handle_invoke_message_denies_dangerous_schemes() {
+    fn invoke_message_denies_dangerous_schemes() {
         use ipc_channel::ipc;
         use winit::event_loop::EventLoop;
         #[cfg(target_os = "linux")]
@@ -3015,5 +3032,21 @@ mod tests {
             .status()
             .expect("Failed to execute test_drift.js");
         assert!(status.success(), "API drift detected!");
+    }
+
+    #[test]
+    fn watchdog_pong_echoes_nonce_with_bounded_payload() {
+        let packet = super::watchdog_pong_packet(0xfeed_beef).expect("serialize pong");
+        let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
+        let header = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size])
+            .expect("deserialize pong header");
+        assert_eq!(
+            header.msg_type,
+            ferrum_ipc_protocol::messages::MessageType::WatchdogPong
+        );
+        assert_eq!(header.payload_len as usize, packet.len() - header_size);
+        let payload: ferrum_ipc_protocol::messages::WatchdogPayload =
+            serde_json::from_slice(&packet[header_size..]).expect("deserialize pong payload");
+        assert_eq!(payload.nonce, 0xfeed_beef);
     }
 }
