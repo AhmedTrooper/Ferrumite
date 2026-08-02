@@ -1,1 +1,7 @@
-export function onNavigationBlocked(cb: (e: unknown) => void): () => void { return window.ferrum.security.onNavigationBlocked(cb); }
+export interface NavigationBlockedEvent {
+  url: string;
+}
+
+export function onNavigationBlocked(cb: (event: NavigationBlockedEvent) => void): () => void {
+  return window.ferrum.security.onNavigationBlocked(cb as (event: unknown) => void);
+}
