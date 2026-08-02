@@ -83,9 +83,11 @@ where
 /// `code` follows HTTP-style semantics for consistency: 4xx for
 /// caller errors (bad args, denied), 5xx for server/runtime errors.
 /// The framework reserves the lower range for built-in error codes:
-///   - 4001 → permission denied
-///   - 4004 → not found
-///   - 4000 → invalid payload
+///
+/// - 4001 → permission denied
+/// - 4004 → not found
+/// - 4000 → invalid payload
+///
 /// User codes are encouraged to live in the 1000–3999 range or the
 /// 4096–65535 range so they never collide with framework reserves.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -148,6 +150,13 @@ impl From<(u16, &str)> for InvokeError {
 /// handlers, and the path to the `ferrum-helper` binary, then call
 /// `.build().await?.run()` to spawn the helper process and block
 /// until the user closes the winit window.
+type InvokeHandler = Box<
+    dyn Fn(serde_json::Value) -> std::result::Result<serde_json::Value, serde_json::Value>
+        + Send
+        + Sync,
+>;
+type RegisteredCommand = (Option<String>, InvokeHandler);
+
 pub struct AppBuilder {
     window_builder: Option<WindowBuilder>,
     helper_binary_path: Option<PathBuf>,
@@ -156,20 +165,7 @@ pub struct AppBuilder {
     /// `required_permission` identifier; when present, the enforcer
     /// gates the command on `verify_generic_permission(permission_id)`
     /// before the user's handler runs. P-05.
-    commands: HashMap<
-        String,
-        (
-            Option<String>,
-            Box<
-                dyn Fn(
-                        serde_json::Value,
-                    )
-                        -> std::result::Result<serde_json::Value, serde_json::Value>
-                    + Send
-                    + Sync,
-            >,
-        ),
-    >,
+    commands: HashMap<String, RegisteredCommand>,
     preloaded_css: Vec<String>,
     shortcut_manager: crate::shortcut::ShortcutManager,
     registry: crate::window::WindowRegistry,
@@ -1120,7 +1116,7 @@ impl App {
                                     }
                                     runtime_for_update.store_manifest(
                                         manifest,
-                                        cfg_clone.auto_apply.clone(),
+                                        cfg_clone.auto_apply,
                                     );
                                 }
                                 Ok(None) => {
@@ -1191,7 +1187,7 @@ impl App {
                 "[Main] App helper crashed, restarting in {}ms (attempt {})",
                 backoff, attempts
             );
-            std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
+            std::thread::sleep(std::time::Duration::from_millis(backoff));
         }
 
         // Tear down the core so the run_loop task exits cleanly.
@@ -1447,10 +1443,10 @@ fn resolve_window_create_config(
     };
 
     // Layer 2: matching entry in windows[] config.
-    if let Some(js_label) = js_args.get("label").and_then(|v| v.as_str()) {
-        if let Some(matching) = core.config().windows.iter().find(|w| w.label == js_label) {
-            config = matching.clone();
-        }
+    if let Some(js_label) = js_args.get("label").and_then(|v| v.as_str())
+        && let Some(matching) = core.config().windows.iter().find(|w| w.label == js_label)
+    {
+        config = matching.clone();
     }
 
     // Layer 1: JS args override everything.
@@ -1522,23 +1518,29 @@ fn build_first_window_config(
 
     let from_config = cfg.windows.first();
     WindowConfig {
-        label: if builder.get_label() == "main" && from_config.is_some() {
-            from_config.unwrap().label.clone()
+        label: if builder.get_label() == "main" {
+            from_config.map_or_else(
+                || builder.get_label().to_string(),
+                |window| window.label.clone(),
+            )
         } else {
             builder.get_label().to_string()
         },
-        title: if builder.get_title() == "Ferrumite App" && from_config.is_some() {
-            from_config.unwrap().title.clone()
+        title: if builder.get_title() == "Ferrumite App" {
+            from_config.map_or_else(
+                || builder.get_title().to_string(),
+                |window| window.title.clone(),
+            )
         } else {
             builder.get_title().to_string()
         },
-        width: if (builder.get_width() - 800.0).abs() < f64::EPSILON && from_config.is_some() {
-            from_config.unwrap().width
+        width: if (builder.get_width() - 800.0).abs() < f64::EPSILON {
+            from_config.map_or(builder.get_width(), |window| window.width)
         } else {
             builder.get_width()
         },
-        height: if (builder.get_height() - 600.0).abs() < f64::EPSILON && from_config.is_some() {
-            from_config.unwrap().height
+        height: if (builder.get_height() - 600.0).abs() < f64::EPSILON {
+            from_config.map_or(builder.get_height(), |window| window.height)
         } else {
             builder.get_height()
         },
@@ -1595,7 +1597,7 @@ fn spawn_plugin_broker_and_instances_with_attempts(
     use std::process::{Command, Stdio};
 
     let config = core.config();
-    let instances: Vec<_> = config.plugins.instances.iter().cloned().collect();
+    let instances: Vec<_> = config.plugins.instances.to_vec();
 
     // 1. Spawn the broker via the same handshake shape as the App
     //    helper (create_bootstrap_link + child handshake + parent
@@ -1722,7 +1724,7 @@ fn spawn_plugin_broker_and_instances_with_attempts(
                 "[Main] Broker crashed, restarting in {}ms (attempt {})",
                 backoff, next_attempts
             );
-            std::thread::sleep(std::time::Duration::from_millis(backoff as u64));
+            std::thread::sleep(std::time::Duration::from_millis(backoff));
 
             if let Ok(_spawned) = spawn_plugin_broker_and_instances_with_attempts(
                 &helper_path_for_reaper,
@@ -1904,21 +1906,23 @@ mod tests {
         let rt = tokio::runtime::Runtime::new().unwrap();
         let _guard = rt.enter();
 
-        let mut cfg = FerrumConfig::default();
-        cfg.windows = vec![WindowConfig {
-            label: "settings".into(),
-            title: "Settings from config".into(),
-            width: 600.0,
-            height: 450.0,
-            resizable: false,
-            visible: true,
-            decorations: true,
-            transparent: false,
-            fullscreen: false,
-            html_path: Some("settings.html".into()),
-            vibrancy: None,
+        let cfg = FerrumConfig {
+            windows: vec![WindowConfig {
+                label: "settings".into(),
+                title: "Settings from config".into(),
+                width: 600.0,
+                height: 450.0,
+                resizable: false,
+                visible: true,
+                decorations: true,
+                transparent: false,
+                fullscreen: false,
+                html_path: Some("settings.html".into()),
+                vibrancy: None,
+                ..Default::default()
+            }],
             ..Default::default()
-        }];
+        };
 
         let core = FerrumEngineCore::bootstrap_for_test(cfg);
 
@@ -2067,8 +2071,10 @@ mod tests {
     /// config explicitly asks for it, regardless of dev_server.
     #[test]
     fn p15_should_use_ferrum_protocol_explicit_ferrum() {
-        let mut cfg = BuildConfig::default();
-        cfg.asset_protocol = Some("ferrum".into());
+        let cfg = BuildConfig {
+            asset_protocol: Some("ferrum".into()),
+            ..Default::default()
+        };
         assert!(should_use_ferrum_protocol(&cfg, None));
     }
 

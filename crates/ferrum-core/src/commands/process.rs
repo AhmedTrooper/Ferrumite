@@ -325,7 +325,9 @@ pub fn install_process_event_forwarder(
             let router = Arc::clone(&self.router);
             tokio::spawn(async move {
                 use crate::ipc::ProcessIdentity;
-                let _ = router.dispatch_packet(ProcessIdentity::App, &header, &payload);
+                let _ = router
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                    .await;
             });
         }
 
@@ -367,7 +369,9 @@ pub fn install_process_event_forwarder(
             let router = Arc::clone(&self.router);
             tokio::spawn(async move {
                 use crate::ipc::ProcessIdentity;
-                let _ = router.dispatch_packet(ProcessIdentity::App, &header, &payload);
+                let _ = router
+                    .dispatch_packet(ProcessIdentity::App, &header, &payload)
+                    .await;
             });
         }
     }

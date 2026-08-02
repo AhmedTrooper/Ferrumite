@@ -189,8 +189,8 @@ impl DialogService {
             opts.buttons.clone()
         };
         let typed = buttons_to_typed(&buttons);
-        if typed.is_some() {
-            dlg = dlg.set_buttons(typed.unwrap());
+        if let Some(typed) = typed {
+            dlg = dlg.set_buttons(typed);
         }
         if let Some(idx) = opts.default_button {
             tracing::debug!(
@@ -316,8 +316,10 @@ mod tests {
 
     #[test]
     fn title_falls_back_to_default() {
-        let mut cfg = OsServiceConfig::default();
-        cfg.default_dialog_title = "Pinned".into();
+        let cfg = OsServiceConfig {
+            default_dialog_title: "Pinned".into(),
+            ..Default::default()
+        };
         let svc = DialogService::new(Arc::new(cfg));
         assert_eq!(svc.title(&None), "Pinned");
         assert_eq!(svc.title(&Some("Custom".into())), "Custom");

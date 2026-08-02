@@ -175,6 +175,10 @@ impl ShmRegistry {
     pub fn len(&self) -> usize {
         self.segments.len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.segments.is_empty()
+    }
 }
 
 impl Default for ShmRegistry {

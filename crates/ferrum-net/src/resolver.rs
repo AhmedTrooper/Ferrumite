@@ -148,10 +148,10 @@ impl StaticResolver {
 
 impl ProxyResolver for StaticResolver {
     fn resolve_window(&self, window_label: Option<&str>) -> ProxyResult<Option<ProxyDecision>> {
-        if let Some(cfg) = self.window.read().as_ref() {
-            if cfg.scope_id.is_none() || cfg.scope_id.as_deref() == window_label {
-                return Ok(pick_from_config(cfg));
-            }
+        if let Some(cfg) = self.window.read().as_ref()
+            && (cfg.scope_id.is_none() || cfg.scope_id.as_deref() == window_label)
+        {
+            return Ok(pick_from_config(cfg));
         }
         Ok(None)
     }

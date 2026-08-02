@@ -40,7 +40,7 @@ pub fn is_always_allowed_url(url: &url::Url) -> bool {
     match url.scheme() {
         "about" | "ferrum" => true,
         "http" => url.host_str() == Some("127.0.0.1"),
-        "https" => url.host_str().map_or(false, |h| h.ends_with(".ferrum.app")),
+        "https" => url.host_str().is_some_and(|h| h.ends_with(".ferrum.app")),
         _ => false,
     }
 }

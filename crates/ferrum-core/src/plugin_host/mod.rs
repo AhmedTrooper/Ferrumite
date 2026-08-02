@@ -164,7 +164,7 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
                                 let mut resp_packet = Vec::with_capacity(
                                     std::mem::size_of::<MessageHeader>() + response_bytes.len(),
                                 );
-                                resp_packet.extend_from_slice(&serialize_header(&response_header));
+                                resp_packet.extend_from_slice(serialize_header(&response_header));
                                 resp_packet.extend_from_slice(&response_bytes);
                                 let _ = main_sender.send(resp_packet);
                             }

@@ -52,22 +52,18 @@ fn default_format() -> String {
 /// `.next-build/` to the live app directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
+#[derive(Default)]
 pub enum ApplyStrategy {
     /// Atomic swap on the next app launch. Simplest; the user just
     /// has to close + reopen.
     OnLaunch,
     /// Atomic swap when the user explicitly quits. Safe because the
     /// new code hasn't started executing yet.
+    #[default]
     OnQuit,
     /// Stage only; the user must call `apply_now()` (which restarts
     /// the app) from JS. Use when "auto-update" feels intrusive.
     Manual,
-}
-
-impl Default for ApplyStrategy {
-    fn default() -> Self {
-        ApplyStrategy::OnQuit
-    }
 }
 
 /// Phases of an update flow, surfaced to the JS shim via the

@@ -87,16 +87,15 @@ async fn proxy_handler(State(state): State<AppState>, mut req: Request) -> Respo
         .to_string();
 
     // Check if it's a websocket upgrade request
-    if let Some(upgrade) = req.headers().get(header::UPGRADE) {
-        if upgrade.as_bytes().eq_ignore_ascii_case(b"websocket") {
-            let target_ws = format!("{}{}", state.target_ws, path);
-            let mut parts = req.into_parts();
-            if let Ok(ws_upgrade) = WebSocketUpgrade::from_request_parts(&mut parts.0, &state).await
-            {
-                return ws_upgrade.on_upgrade(move |socket| handle_ws_proxy(socket, target_ws));
-            }
-            req = Request::from_parts(parts.0, parts.1);
+    if let Some(upgrade) = req.headers().get(header::UPGRADE)
+        && upgrade.as_bytes().eq_ignore_ascii_case(b"websocket")
+    {
+        let target_ws = format!("{}{}", state.target_ws, path);
+        let mut parts = req.into_parts();
+        if let Ok(ws_upgrade) = WebSocketUpgrade::from_request_parts(&mut parts.0, &state).await {
+            return ws_upgrade.on_upgrade(move |socket| handle_ws_proxy(socket, target_ws));
         }
+        req = Request::from_parts(parts.0, parts.1);
     }
 
     let target_url = format!("{}{}", state.target_url, path);

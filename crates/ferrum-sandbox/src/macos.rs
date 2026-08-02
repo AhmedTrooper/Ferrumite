@@ -49,6 +49,10 @@
 use crate::{SandboxError, SandboxProfile};
 
 /// Master function to apply macOS sandbox based on profile.
+///
+/// # Safety
+/// Must be invoked during process bootstrap before executing untrusted code;
+/// applying a sandbox profile irreversibly restricts the current process.
 pub unsafe fn apply_macos_sandbox(profile: SandboxProfile) -> Result<(), SandboxError> {
     #[cfg(target_os = "macos")]
     {

@@ -25,18 +25,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut manifest_path: Option<String> = None;
 
     for arg in &args {
-        if arg.starts_with("--type=") {
-            process_type = arg[7..].to_string();
-        } else if arg.starts_with("--bootstrap-channel=") {
-            bootstrap_channel_name = arg[20..].to_string();
-        } else if arg.starts_with("--plugin-id=") {
-            plugin_id = arg[12..].to_string();
-        } else if arg.starts_with("--wasm-path=") {
-            wasm_path = arg[12..].to_string();
-        } else if arg.starts_with("--token=") {
-            token = arg[8..].parse().unwrap_or(0);
-        } else if arg.starts_with("--manifest-path=") {
-            manifest_path = Some(arg[16..].to_string());
+        if let Some(value) = arg.strip_prefix("--type=") {
+            process_type = value.to_string();
+        } else if let Some(value) = arg.strip_prefix("--bootstrap-channel=") {
+            bootstrap_channel_name = value.to_string();
+        } else if let Some(value) = arg.strip_prefix("--plugin-id=") {
+            plugin_id = value.to_string();
+        } else if let Some(value) = arg.strip_prefix("--wasm-path=") {
+            wasm_path = value.to_string();
+        } else if let Some(value) = arg.strip_prefix("--token=") {
+            token = value.parse().unwrap_or(0);
+        } else if let Some(value) = arg.strip_prefix("--manifest-path=") {
+            manifest_path = Some(value.to_string());
         }
     }
 

@@ -163,6 +163,10 @@ impl FsWatcherRegistry {
     pub fn len(&self) -> usize {
         self.watchers.lock().len()
     }
+
+    pub fn is_empty(&self) -> bool {
+        self.watchers.lock().is_empty()
+    }
 }
 
 fn classify_event_kind(kind: &notify::EventKind) -> FsChangeKind {

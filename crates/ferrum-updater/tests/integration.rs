@@ -1,6 +1,5 @@
 use ferrum_updater::{
-    ManifestKeyring, RollbackRegistry, UpdateManifest, download_bundle, rollback,
-    verify_manifest_signature,
+    ManifestKeyring, RollbackRegistry, UpdateManifest, download_bundle, verify_manifest_signature,
 };
 use httpmock::prelude::*;
 
@@ -28,7 +27,7 @@ async fn test_full_update_and_rollback_loop() {
 
     let server = MockServer::start();
 
-    use ed25519_dalek::{SecretKey, Signer, SigningKey};
+    use ed25519_dalek::{Signer, SigningKey};
     let secret = [1u8; 32];
     let signing_key = SigningKey::from_bytes(&secret);
     let pubkey_b64 = base64::Engine::encode(
@@ -44,7 +43,7 @@ async fn test_full_update_and_rollback_loop() {
     let payload_hash = hex::encode(hasher.finalize());
 
     // Serve the payload
-    let mock_bundle = server.mock(|when, then| {
+    let _mock_bundle = server.mock(|when, then| {
         when.method(GET).path("/bundle/2.0.0");
         then.status(200).body(payload_bytes);
     });
@@ -93,7 +92,7 @@ async fn test_full_update_and_rollback_loop() {
     assert!(app_dir.join("current/bundle").exists());
 
     // 3. Check initial boot state
-    let (outcome, registry) = RollbackRegistry::open(&app_dir, "2.0.0");
+    let (_outcome, registry) = RollbackRegistry::open(&app_dir, "2.0.0");
     let state = registry.snapshot();
     assert!(!state.marked_good);
 

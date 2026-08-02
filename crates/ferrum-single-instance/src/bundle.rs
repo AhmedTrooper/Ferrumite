@@ -38,11 +38,11 @@ pub fn write_macos_info_plist(
     let mut xml = fs::read_to_string(info_plist_path)
         .map_err(|e| BundleError::Io(format!("read {}: {e}", info_plist_path.display())))?;
     // Strip any prior Ferrumite-owned section so the call is idempotent.
-    if let Some(start) = xml.find("<!-- FERRUMITE_URL_TYPES_BEGIN -->") {
-        if let Some(end) = xml.find("<!-- FERRUMITE_URL_TYPES_END -->") {
-            let end_after = end + "<!-- FERRUMITE_URL_TYPES_END -->".len();
-            xml.replace_range(start..end_after, "");
-        }
+    if let Some(start) = xml.find("<!-- FERRUMITE_URL_TYPES_BEGIN -->")
+        && let Some(end) = xml.find("<!-- FERRUMITE_URL_TYPES_END -->")
+    {
+        let end_after = end + "<!-- FERRUMITE_URL_TYPES_END -->".len();
+        xml.replace_range(start..end_after, "");
     }
     let url_types = render_macos_url_types(bundle_id, schemes);
     let block = format!(

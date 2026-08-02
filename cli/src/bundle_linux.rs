@@ -68,10 +68,12 @@ impl LinuxBundleOptions {
     /// developer's machine (the store signs uploads). Kept for API
     /// parity with `bundle_macos` / `bundle_windows` so future
     /// store-auth flows drop in cleanly.
+    #[cfg(test)]
     pub fn signing_active(&self) -> bool {
         false
     }
 
+    #[cfg(test)]
     pub fn active(&self) -> bool {
         false
     }
@@ -211,33 +213,33 @@ pub fn merge_from_config(opts: &mut LinuxBundleOptions, config: &serde_json::Val
         None => return,
     };
     if let Some(snap) = linux.get("snap").and_then(|v| v.as_object()) {
-        if let Some(s) = snap.get("grade").and_then(|v| v.as_str()) {
-            if opts.snap_grade.is_none()
-                && !s.is_empty()
-                && matches!(s, "stable" | "candidate" | "beta" | "edge")
-            {
-                opts.snap_grade = Some(s.to_string());
-            }
+        if let Some(s) = snap.get("grade").and_then(|v| v.as_str())
+            && opts.snap_grade.is_none()
+            && !s.is_empty()
+            && matches!(s, "stable" | "candidate" | "beta" | "edge")
+        {
+            opts.snap_grade = Some(s.to_string());
         }
-        if let Some(s) = snap.get("confinement").and_then(|v| v.as_str()) {
-            if opts.snap_confinement.is_none()
-                && !s.is_empty()
-                && matches!(s, "strict" | "devmode" | "classic")
-            {
-                opts.snap_confinement = Some(s.to_string());
-            }
+        if let Some(s) = snap.get("confinement").and_then(|v| v.as_str())
+            && opts.snap_confinement.is_none()
+            && !s.is_empty()
+            && matches!(s, "strict" | "devmode" | "classic")
+        {
+            opts.snap_confinement = Some(s.to_string());
         }
     }
     if let Some(flatpak) = linux.get("flatpak").and_then(|v| v.as_object()) {
-        if let Some(s) = flatpak.get("runtime").and_then(|v| v.as_str()) {
-            if opts.flatpak_runtime.is_none() && !s.is_empty() {
-                opts.flatpak_runtime = Some(s.to_string());
-            }
+        if let Some(s) = flatpak.get("runtime").and_then(|v| v.as_str())
+            && opts.flatpak_runtime.is_none()
+            && !s.is_empty()
+        {
+            opts.flatpak_runtime = Some(s.to_string());
         }
-        if let Some(s) = flatpak.get("sdk").and_then(|v| v.as_str()) {
-            if opts.flatpak_sdk.is_none() && !s.is_empty() {
-                opts.flatpak_sdk = Some(s.to_string());
-            }
+        if let Some(s) = flatpak.get("sdk").and_then(|v| v.as_str())
+            && opts.flatpak_sdk.is_none()
+            && !s.is_empty()
+        {
+            opts.flatpak_sdk = Some(s.to_string());
         }
     }
 }
@@ -1123,8 +1125,10 @@ mod tests {
         // (today merge_from_config is a no-op for require_tools, but
         // that's the assertion we want: config defaults are
         // preserved, not silently flipped off).
-        let mut merged = LinuxBundleOptions::default();
-        merged.require_tools = true;
+        let mut merged = LinuxBundleOptions {
+            require_tools: true,
+            ..Default::default()
+        };
         let config = serde_json::json!({
             "linux": {
                 "snap": { "grade": "candidate" }

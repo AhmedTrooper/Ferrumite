@@ -76,34 +76,23 @@ pub struct ProcessEntry {
 }
 
 impl ProcessEntry {
-    pub(crate) fn new(
-        id: ProcessId,
-        pid: u32,
-        program: String,
-        args: Vec<String>,
-        label: Option<String>,
-        parent: ParentRef,
-        kill_on_parent_exit: bool,
-        capture_buffer: usize,
-        stdout_mode: StdioMode,
-        stderr_mode: StdioMode,
-    ) -> Self {
+    pub(crate) fn new(id: ProcessId, pid: u32, spec: &crate::SpawnSpec) -> Self {
         Self {
             id,
             pid,
             status: ProcessStatus::Spawning { pid },
             metadata: ProcessMetadata {
-                program,
-                args,
-                label,
-                parent,
+                program: spec.program.clone(),
+                args: spec.args.clone(),
+                label: spec.label.clone(),
+                parent: spec.parent.clone(),
                 started_at_ms: now_ms(),
             },
-            kill_on_parent_exit,
-            stdout_ring: VecDeque::with_capacity(capture_buffer),
-            stdout_capacity: capture_buffer,
-            stdout_mode,
-            stderr_mode,
+            kill_on_parent_exit: spec.kill_on_parent_exit,
+            stdout_ring: VecDeque::with_capacity(spec.capture_stdout_buffer),
+            stdout_capacity: spec.capture_stdout_buffer,
+            stdout_mode: spec.stdout_mode,
+            stderr_mode: spec.stderr_mode,
             stdout_chunk_offset: 0,
             stderr_chunk_offset: 0,
         }

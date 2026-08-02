@@ -48,7 +48,7 @@ pub enum BundleFormat {
 }
 
 impl BundleFormat {
-    pub fn from_str(s: &str) -> Self {
+    pub fn from_name(s: &str) -> Self {
         match s {
             "zip" => BundleFormat::Zip,
             "raw" => BundleFormat::Raw,
@@ -177,7 +177,7 @@ pub async fn apply_update(
     let fmt = manifest
         .platforms
         .first()
-        .map(|p| BundleFormat::from_str(&p.format))
+        .map(|p| BundleFormat::from_name(&p.format))
         .unwrap_or(BundleFormat::Raw);
     let bundle_path = current.join("bundle");
     if bundle_path.exists() {
@@ -277,11 +277,11 @@ async fn extract_zip(bundle: &Path, dest: &Path) -> Result<(), UpdaterError> {
             std::fs::create_dir_all(&outpath)
                 .map_err(|e| UpdaterError::Staging(format!("zip create_dir: {}", e)))?;
         } else {
-            if let Some(p) = outpath.parent() {
-                if !p.exists() {
-                    std::fs::create_dir_all(&p)
-                        .map_err(|e| UpdaterError::Staging(format!("zip parent dir: {}", e)))?;
-                }
+            if let Some(p) = outpath.parent()
+                && !p.exists()
+            {
+                std::fs::create_dir_all(p)
+                    .map_err(|e| UpdaterError::Staging(format!("zip parent dir: {}", e)))?;
             }
             let mut outfile = std::fs::File::create(&outpath)
                 .map_err(|e| UpdaterError::Staging(format!("zip create_file: {}", e)))?;
@@ -330,13 +330,13 @@ pub async fn rollback(app_dir: &Path) -> Result<(), UpdaterError> {
 /// already cleaned by a successful apply). P-19.
 pub fn cleanup_staging(app_dir: &Path) {
     let next = stage_dir(app_dir);
-    if next.exists() {
-        if let Err(e) = std::fs::remove_dir_all(&next) {
-            eprintln!(
-                "[updater] failed to remove staged dir '{}': {e}",
-                next.display()
-            );
-        }
+    if next.exists()
+        && let Err(e) = std::fs::remove_dir_all(&next)
+    {
+        eprintln!(
+            "[updater] failed to remove staged dir '{}': {e}",
+            next.display()
+        );
     }
 }
 
@@ -378,10 +378,10 @@ mod tests {
 
     #[test]
     fn bundle_format_from_str_is_robust() {
-        assert_eq!(BundleFormat::from_str("tar.gz"), BundleFormat::TarGz);
-        assert_eq!(BundleFormat::from_str("zip"), BundleFormat::Zip);
-        assert_eq!(BundleFormat::from_str("raw"), BundleFormat::Raw);
-        assert_eq!(BundleFormat::from_str("garbage"), BundleFormat::TarGz);
+        assert_eq!(BundleFormat::from_name("tar.gz"), BundleFormat::TarGz);
+        assert_eq!(BundleFormat::from_name("zip"), BundleFormat::Zip);
+        assert_eq!(BundleFormat::from_name("raw"), BundleFormat::Raw);
+        assert_eq!(BundleFormat::from_name("garbage"), BundleFormat::TarGz);
     }
 
     #[test]
@@ -424,13 +424,13 @@ mod tests {
         header2.set_size(5);
         header2.set_mode(0o644);
 
-        let mut raw_header = header2.as_bytes().clone();
+        let mut raw_header = *header2.as_bytes();
         let slip_path = b"../escape.txt\0";
         raw_header[0..slip_path.len()].copy_from_slice(slip_path);
 
         let mut cksum = 0;
         for (i, b) in raw_header.iter().enumerate() {
-            if i >= 148 && i < 156 {
+            if (148..156).contains(&i) {
                 cksum += 32;
             } else {
                 cksum += *b as u32;
