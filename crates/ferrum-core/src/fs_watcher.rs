@@ -32,6 +32,10 @@ use uuid::Uuid;
 
 use crate::ipc::FerrumIpcRouter;
 
+/// Maximum live filesystem watchers per application process.
+/// This bounds native watcher threads and descriptor usage.
+pub const MAX_FS_WATCHERS: usize = 32;
+
 /// Coarse-grained event kind sent over the wire. We deliberately do
 /// not surface every `notify::EventKind` variant — JS code only
 /// needs to distinguish "something happened to this file" with the
@@ -95,6 +99,13 @@ impl FsWatcherRegistry {
             ));
         }
 
+        let mut watchers = self.watchers.lock();
+        if watchers.len() >= MAX_FS_WATCHERS {
+            return Err(format!(
+                "filesystem watcher limit reached ({MAX_FS_WATCHERS})"
+            ));
+        }
+
         let id = Uuid::new_v4().to_string();
         let router = Arc::clone(router);
         let id_for_cb = id.clone();
@@ -142,7 +153,6 @@ impl FsWatcherRegistry {
             .watch(&path, mode)
             .map_err(|e| format!("arm watcher on {}: {e}", path.to_string_lossy()))?;
 
-        let mut watchers = self.watchers.lock();
         watchers.insert(id.clone(), WatcherEntry { _watcher: watcher });
         Ok(id)
     }
@@ -217,6 +227,25 @@ mod tests {
         // Returning an error on duplicate unwatch helps the JS side detect leaked handles or double-free bugs.
         assert!(reg.unwatch(&id).is_err());
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn watcher_admission_is_bounded() {
+        let reg = fresh_registry();
+        let router = Arc::new(FerrumIpcRouter::new());
+        let dir = std::env::temp_dir().join("ferrum_fs_watch_test_limit");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_FS_WATCHERS {
+            ids.push(reg.watch(&router, dir.clone(), false).unwrap());
+        }
+        let error = reg.watch(&router, dir.clone(), false).unwrap_err();
+        assert!(error.contains("watcher limit reached"));
+        for id in ids {
+            reg.unwatch(&id).unwrap();
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
