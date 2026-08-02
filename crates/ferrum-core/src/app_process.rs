@@ -581,16 +581,16 @@ impl AppProcess {
                 );
             }
 
-            if let Some(position) = pending_mousemove {
-                if let Some(entry) = self.registry.get_mut(&label) {
-                    let point = WebViewPoint::Device(servo::DevicePoint::new(
-                        position.x as f32,
-                        position.y as f32,
-                    ));
-                    let _ = entry.webview.notify_input_event(InputEvent::MouseMove(
-                        servo::MouseMoveEvent::new(point),
-                    ));
-                }
+            if let Some(position) = pending_mousemove
+                && let Some(entry) = self.registry.get_mut(&label)
+            {
+                let point = WebViewPoint::Device(servo::DevicePoint::new(
+                    position.x as f32,
+                    position.y as f32,
+                ));
+                let _ = entry
+                    .webview
+                    .notify_input_event(InputEvent::MouseMove(servo::MouseMoveEvent::new(point)));
             }
 
             if let Some(delta) = pending_scroll {
@@ -619,12 +619,11 @@ impl AppProcess {
     }
 
     fn flush_window_state_if_dirty(&mut self) {
-        if self.window_state_dirty {
-            if let Some(t) = self.last_window_state_change {
-                if t.elapsed() >= std::time::Duration::from_millis(200) {
-                    self.flush_window_state_now();
-                }
-            }
+        if self.window_state_dirty
+            && let Some(t) = self.last_window_state_change
+            && t.elapsed() >= std::time::Duration::from_millis(200)
+        {
+            self.flush_window_state_now();
         }
     }
 
@@ -700,7 +699,7 @@ impl AppProcess {
                 );
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {
-                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                        entry.webview.evaluate_javascript(&script, |_| ());
                     }
                 }
             }
@@ -735,7 +734,7 @@ impl AppProcess {
                 );
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {
-                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                        entry.webview.evaluate_javascript(&script, |_| ());
                     }
                 }
             }
@@ -770,7 +769,7 @@ impl AppProcess {
                 );
                 for label in self.registry.labels().cloned().collect::<Vec<_>>() {
                     if let Some(entry) = self.registry.get(&label) {
-                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                        entry.webview.evaluate_javascript(&script, |_| ());
                     }
                 }
             }
@@ -822,7 +821,7 @@ impl AppProcess {
                                 id = id_escaped
                             )
                         };
-                        let _ = entry.webview.evaluate_javascript(&script, |_| ());
+                        entry.webview.evaluate_javascript(&script, |_| ());
                     }
                 }
             }
@@ -862,14 +861,14 @@ impl AppProcess {
                 // P-25: Main sends this once at bootstrap. Overwrite the
                 // shared policy so all subsequent navigation requests and
                 // resource loads pick up the new rules.
-                if let Ok(policy) = serde_json::from_slice::<SecurityPolicyPayload>(payload) {
-                    if let Ok(mut w) = self.shared.security_policy.write() {
-                        eprintln!(
-                            "[App] P-25 security policy applied: csp={:?} allow_nav={:?}",
-                            policy.csp, policy.allow_navigation
-                        );
-                        *w = policy;
-                    }
+                if let Ok(policy) = serde_json::from_slice::<SecurityPolicyPayload>(payload)
+                    && let Ok(mut w) = self.shared.security_policy.write()
+                {
+                    eprintln!(
+                        "[App] P-25 security policy applied: csp={:?} allow_nav={:?}",
+                        policy.csp, policy.allow_navigation
+                    );
+                    *w = policy;
                 }
             }
             MessageType::WindowCreate => {
@@ -912,28 +911,27 @@ impl AppProcess {
                 if let Ok(p) = serde_json::from_slice::<
                     ferrum_ipc_protocol::messages::EmitEventToPayload,
                 >(payload)
+                    && let Some(entry) = self.registry.get(&p.target_label)
                 {
-                    if let Some(entry) = self.registry.get(&p.target_label) {
-                        // Reuse the broadcast dispatch path by synthesising the
-                        // same `[u32 BE name_len][name bytes][json_body]` frame
-                        // that `EmitEvent` carries, so the JS shim sees an
-                        // identical `ferrum-event` CustomEvent regardless of
-                        // whether the event arrived targeted or broadcast.
-                        let name_bytes = p.name.as_bytes();
-                        let name_len = name_bytes.len() as u32;
-                        let json_body =
-                            serde_json::to_vec(&p.data).unwrap_or_else(|_| b"null".to_vec());
-                        let mut frame = Vec::with_capacity(4 + name_bytes.len() + json_body.len());
-                        frame.extend_from_slice(&name_len.to_be_bytes());
-                        frame.extend_from_slice(name_bytes);
-                        frame.extend_from_slice(&json_body);
-                        dispatch_packet_to_webview(
-                            &entry.webview,
-                            MessageType::EmitEvent,
-                            &frame,
-                            header.sequence_id,
-                        );
-                    }
+                    // Reuse the broadcast dispatch path by synthesising the
+                    // same `[u32 BE name_len][name bytes][json_body]` frame
+                    // that `EmitEvent` carries, so the JS shim sees an
+                    // identical `ferrum-event` CustomEvent regardless of
+                    // whether the event arrived targeted or broadcast.
+                    let name_bytes = p.name.as_bytes();
+                    let name_len = name_bytes.len() as u32;
+                    let json_body =
+                        serde_json::to_vec(&p.data).unwrap_or_else(|_| b"null".to_vec());
+                    let mut frame = Vec::with_capacity(4 + name_bytes.len() + json_body.len());
+                    frame.extend_from_slice(&name_len.to_be_bytes());
+                    frame.extend_from_slice(name_bytes);
+                    frame.extend_from_slice(&json_body);
+                    dispatch_packet_to_webview(
+                        &entry.webview,
+                        MessageType::EmitEvent,
+                        &frame,
+                        header.sequence_id,
+                    );
                 }
             }
             MessageType::CommandResponse => {
@@ -1026,84 +1024,83 @@ impl AppProcess {
                     }
                 }
                 "tray:set-menu" => {
-                    if let Some(items_val) = cmd.args.get("items") {
-                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(
+                    if let Some(items_val) = cmd.args.get("items")
+                        && let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(
                             items_val.clone(),
-                        ) {
-                            fn build_tray_menu(
-                                items: &[crate::menu::MenuItemConfig],
-                            ) -> Result<tray_icon::menu::Menu, String> {
-                                let menu = tray_icon::menu::Menu::new();
-                                for item in items {
-                                    if let Some(sub) = build_tray_menu_item(item)? {
-                                        let _ = menu.append(&*sub);
+                        )
+                    {
+                        fn build_tray_menu(
+                            items: &[crate::menu::MenuItemConfig],
+                        ) -> Result<tray_icon::menu::Menu, String> {
+                            let menu = tray_icon::menu::Menu::new();
+                            for item in items {
+                                if let Some(sub) = build_tray_menu_item(item)? {
+                                    let _ = menu.append(&*sub);
+                                }
+                            }
+                            Ok(menu)
+                        }
+                        fn build_tray_menu_item(
+                            item: &crate::menu::MenuItemConfig,
+                        ) -> Result<Option<Box<dyn tray_icon::menu::IsMenuItem>>, String>
+                        {
+                            if let Some(predef) = &item.predefined {
+                                let text = item.label.as_deref();
+                                let p_item: Box<dyn tray_icon::menu::IsMenuItem> = match predef
+                                    .to_lowercase()
+                                    .as_str()
+                                {
+                                    "separator" => {
+                                        Box::new(tray_icon::menu::PredefinedMenuItem::separator())
                                     }
-                                }
-                                Ok(menu)
+                                    "quit" => {
+                                        Box::new(tray_icon::menu::PredefinedMenuItem::quit(text))
+                                    }
+                                    _ => Box::new(tray_icon::menu::PredefinedMenuItem::separator()),
+                                };
+                                return Ok(Some(p_item));
                             }
-                            fn build_tray_menu_item(
-                                item: &crate::menu::MenuItemConfig,
-                            ) -> Result<Option<Box<dyn tray_icon::menu::IsMenuItem>>, String>
-                            {
-                                if let Some(predef) = &item.predefined {
-                                    let text = item.label.as_deref();
-                                    let p_item: Box<dyn tray_icon::menu::IsMenuItem> =
-                                        match predef.to_lowercase().as_str() {
-                                            "separator" => Box::new(
-                                                tray_icon::menu::PredefinedMenuItem::separator(),
-                                            ),
-                                            "quit" => Box::new(
-                                                tray_icon::menu::PredefinedMenuItem::quit(text),
-                                            ),
-                                            _ => Box::new(
-                                                tray_icon::menu::PredefinedMenuItem::separator(),
-                                            ),
-                                        };
-                                    return Ok(Some(p_item));
-                                }
-                                let id = item
-                                    .id
-                                    .clone()
-                                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-                                let label = item.label.as_deref().unwrap_or("");
-                                let enabled = item.enabled.unwrap_or(true);
-                                let m_item =
-                                    tray_icon::menu::MenuItem::with_id(id, label, enabled, None);
-                                Ok(Some(Box::new(m_item)))
-                            }
+                            let id = item
+                                .id
+                                .clone()
+                                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                            let label = item.label.as_deref().unwrap_or("");
+                            let enabled = item.enabled.unwrap_or(true);
+                            let m_item =
+                                tray_icon::menu::MenuItem::with_id(id, label, enabled, None);
+                            Ok(Some(Box::new(m_item)))
+                        }
 
-                            if let Ok(menu) = build_tray_menu(&items) {
-                                if let Some(tray) = self.tray.as_mut() {
-                                    tray.set_menu(Some(Box::new(menu)));
-                                }
-                            }
+                        if let Ok(menu) = build_tray_menu(&items)
+                            && let Some(tray) = self.tray.as_mut()
+                        {
+                            tray.set_menu(Some(Box::new(menu)));
                         }
                     }
                 }
                 "menu:set" => {
-                    if let Some(items_val) = cmd.args.get("items") {
-                        if let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(
+                    if let Some(items_val) = cmd.args.get("items")
+                        && let Ok(items) = serde_json::from_value::<Vec<crate::menu::MenuItemConfig>>(
                             items_val.clone(),
-                        ) {
-                            if let Ok(menu) = crate::menu::build_muda_menu(&items) {
-                                #[cfg(target_os = "macos")]
-                                let _ = menu.init_for_nsapp();
+                        )
+                        && let Ok(menu) = crate::menu::build_muda_menu(&items)
+                    {
+                        #[cfg(target_os = "macos")]
+                        let _ = menu.init_for_nsapp();
 
-                                #[cfg(not(target_os = "macos"))]
-                                {
-                                    for label in self.registry.labels() {
-                                        if let Some(entry) = self.registry.get(label) {
-                                            let _ = crate::menu::attach_menu_to_window(
-                                                &menu,
-                                                entry.window.as_ref(),
-                                            );
-                                        }
-                                    }
+                        #[cfg(not(target_os = "macos"))]
+                        {
+                            for label in self.registry.labels() {
+                                if let Some(entry) = self.registry.get(label) {
+                                    let _ = crate::menu::attach_menu_to_window(
+                                        &menu,
+                                        entry.window.as_ref(),
+                                    );
                                 }
-
-                                self.app_menu = Some(menu);
                             }
                         }
+
+                        self.app_menu = Some(menu);
                     }
                 }
                 "shortcut:register-global" => {
@@ -1114,7 +1111,7 @@ impl AppProcess {
                     ) {
                         if let Ok(hk) = global_hotkey::hotkey::HotKey::from_str(accel) {
                             if let Some(m) = &self.global_hotkey_manager {
-                                if let Ok(_) = m.register(hk) {
+                                if m.register(hk).is_ok() {
                                     self.global_hotkeys
                                         .insert(hk.id(), (accel.to_string(), id.to_string(), hk));
                                 } else {
@@ -1235,7 +1232,7 @@ impl AppProcess {
                     cmd.args.get("x").and_then(|v| v.as_f64()),
                     cmd.args.get("y").and_then(|v| v.as_f64()),
                 ) {
-                    let _ = win.set_outer_position(LogicalPosition::new(x, y));
+                    win.set_outer_position(LogicalPosition::new(x, y));
                 }
             }
             "set_min_size" => {
@@ -1272,17 +1269,17 @@ impl AppProcess {
                 let _ = win.drag_window();
             }
             "go_back" => {
-                let _ = entry
+                entry
                     .webview
                     .evaluate_javascript("window.history.back();", |_| ());
             }
             "go_forward" => {
-                let _ = entry
+                entry
                     .webview
                     .evaluate_javascript("window.history.forward();", |_| ());
             }
             "reload" => {
-                let _ = entry
+                entry
                     .webview
                     .evaluate_javascript("window.location.reload();", |_| ());
             }
@@ -1453,12 +1450,12 @@ impl AppProcess {
         let _ = self.registry.remove_by_label(label);
         if self.registry.is_empty() {
             self.emit_window_all_closed();
-            if !self.keep_alive_on_window_all_closed {
-                if let Some(proxy) = self.proxy.as_ref() {
-                    // Tell Main to exit; Main holds the
-                    // shutdown_notifier and can fire it.
-                    let _ = proxy.send_event(AppEvent::Wake);
-                }
+            if !self.keep_alive_on_window_all_closed
+                && let Some(proxy) = self.proxy.as_ref()
+            {
+                // Tell Main to exit; Main holds the
+                // shutdown_notifier and can fire it.
+                let _ = proxy.send_event(AppEvent::Wake);
             }
         }
     }
@@ -1557,9 +1554,11 @@ impl AppProcess {
             .cloned()
             .ok_or_else(|| "proxy not available".to_string())?;
         let waker = Waker { proxy };
-        let mut preferences = Preferences::default();
-        preferences.layout_grid_enabled = true;
-        preferences.layout_variable_fonts_enabled = true;
+        let preferences = Preferences {
+            layout_grid_enabled: true,
+            layout_variable_fonts_enabled: true,
+            ..Default::default()
+        };
         let mut protocol_registry = ProtocolRegistry::with_internal_protocols();
         if let Some(asset_root) = std::env::var_os("FERRUM_ASSET_ROOT") {
             let handler = crate::ferrum_protocol::FerrumProtocolHandler::new(asset_root.into())?;
@@ -1607,7 +1606,7 @@ impl AppProcess {
         for y in 0..size {
             for x in 0..size {
                 let i = ((y * size + x) * 4) as usize;
-                let pixel = if y >= 8 && y < 24 && x >= 10 && x < 22 {
+                let pixel = if (8..24).contains(&y) && (10..22).contains(&x) {
                     fg
                 } else {
                     bg
@@ -1646,33 +1645,33 @@ impl AppProcess {
         url: Option<String>,
     ) {
         println!("[App] create_window started for label={}", cfg.label);
-        if cfg.remember_state {
-            if let Some(saved) = self.window_states.get(&cfg.label) {
-                let monitors: Vec<crate::window_state::MonitorRect> = event_loop
-                    .available_monitors()
-                    .map(|m| crate::window_state::MonitorRect {
-                        x: m.position().x,
-                        y: m.position().y,
-                        width: m.size().width,
-                        height: m.size().height,
-                    })
-                    .collect();
-                let primary: Option<crate::window_state::MonitorRect> = event_loop
-                    .primary_monitor()
-                    .map(|m| crate::window_state::MonitorRect {
-                        x: m.position().x,
-                        y: m.position().y,
-                        width: m.size().width,
-                        height: m.size().height,
-                    });
-                let clamped =
-                    crate::window_state::clamp_geometry_to_monitors(saved, &monitors, primary);
-                cfg.x = Some(clamped.x as f64);
-                cfg.y = Some(clamped.y as f64);
-                cfg.width = clamped.width as f64;
-                cfg.height = clamped.height as f64;
-                cfg.maximized = Some(clamped.maximized);
-            }
+        if cfg.remember_state
+            && let Some(saved) = self.window_states.get(&cfg.label)
+        {
+            let monitors: Vec<crate::window_state::MonitorRect> = event_loop
+                .available_monitors()
+                .map(|m| crate::window_state::MonitorRect {
+                    x: m.position().x,
+                    y: m.position().y,
+                    width: m.size().width,
+                    height: m.size().height,
+                })
+                .collect();
+            let primary: Option<crate::window_state::MonitorRect> = event_loop
+                .primary_monitor()
+                .map(|m| crate::window_state::MonitorRect {
+                    x: m.position().x,
+                    y: m.position().y,
+                    width: m.size().width,
+                    height: m.size().height,
+                });
+            let clamped =
+                crate::window_state::clamp_geometry_to_monitors(saved, &monitors, primary);
+            cfg.x = Some(clamped.x as f64);
+            cfg.y = Some(clamped.y as f64);
+            cfg.width = clamped.width as f64;
+            cfg.height = clamped.height as f64;
+            cfg.maximized = Some(clamped.maximized);
         }
 
         if let Err(e) = self.ensure_servo() {
@@ -2067,7 +2066,7 @@ fn dispatch_packet_to_webview(
                             name = name_escaped,
                             hex = hex
                         );
-                        let _ = webview.evaluate_javascript(&script, |_| ());
+                        webview.evaluate_javascript(&script, |_| ());
                         return;
                     } else {
                         let name_str = String::from_utf8_lossy(name_bytes);
@@ -2081,7 +2080,7 @@ fn dispatch_packet_to_webview(
                              {{ detail: {body} }}));",
                             body = body_str
                         );
-                        let _ = webview.evaluate_javascript(&script, |_| ());
+                        webview.evaluate_javascript(&script, |_| ());
                         return;
                     }
                 }
@@ -2095,7 +2094,7 @@ fn dispatch_packet_to_webview(
                  {{ detail: {body} }}));",
                 body = body_str
             );
-            let _ = webview.evaluate_javascript(&script, |_| ());
+            webview.evaluate_javascript(&script, |_| ());
         }
         MessageType::CommandResponse => {
             // P-21: handled by `resolve_command_response` at the call
@@ -2118,7 +2117,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::ConfigChanged => {
@@ -2130,7 +2129,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::NotificationEvent => {
@@ -2151,7 +2150,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::ShmSegmentHandle => {
@@ -2166,7 +2165,7 @@ fn dispatch_packet_to_webview(
                 }))
                 .unwrap_or_else(|_| "null".into());
                 let script = format!("window.__ferrum_last_shm_handle = {body};", body = body);
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::ProcessStreamChunk => {
@@ -2191,7 +2190,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::DeepLinkEvent => {
@@ -2221,7 +2220,7 @@ fn dispatch_packet_to_webview(
                     argv_body = serde_json::to_string(&p.argv).unwrap_or_else(|_| "[]".into()),
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::SecondaryInstance => {
@@ -2240,7 +2239,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::UpdateAvailable => {
@@ -2258,7 +2257,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::UpdateProgress => {
@@ -2278,7 +2277,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::UpdateApplied => {
@@ -2296,7 +2295,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         MessageType::UpdateRolledBack => {
@@ -2315,7 +2314,7 @@ fn dispatch_packet_to_webview(
                      {{ detail: {body} }}));",
                     body = body
                 );
-                let _ = webview.evaluate_javascript(&script, |_| ());
+                webview.evaluate_javascript(&script, |_| ());
             }
         }
         _ => {}
@@ -2383,7 +2382,7 @@ fn resolve_command_response(
             )
         }
     };
-    let _ = webview.evaluate_javascript(&snippet, |_| ());
+    webview.evaluate_javascript(&snippet, |_| ());
 }
 
 /// Per-window WebView delegate. Each window has one of these; they all
@@ -2591,7 +2590,7 @@ impl WebViewDelegate for WindowDelegate {
         // script body comes from `security_policy::nav_blocked_event_script`
         // so the encoding is testable in isolation.
         let script = crate::security_policy::nav_blocked_event_script(&url_str);
-        let _ = webview.evaluate_javascript(&script, |_| ());
+        webview.evaluate_javascript(&script, |_| ());
     }
 
     /// P-25 — CSP header injection.
@@ -2653,36 +2652,34 @@ impl WebViewDelegate for WindowDelegate {
         // P-02: Intercept custom domain and scheme for deterministic origin
         let is_custom_protocol = url.scheme() == "ferrum"
             || (url.scheme() == "https"
-                && url.host_str().map_or(false, |h| h.ends_with(".ferrum.app")));
+                && url.host_str().is_some_and(|h| h.ends_with(".ferrum.app")));
 
-        if is_custom_protocol {
-            if let Ok(asset_base) = std::env::var("FERRUM_LOCAL_ASSET_URL") {
-                let path = url.path();
-                let query = url.query().map(|q| format!("?{}", q)).unwrap_or_default();
-                let target_url = format!("{}{}{}", asset_base, path, query);
+        if is_custom_protocol && let Ok(asset_base) = std::env::var("FERRUM_LOCAL_ASSET_URL") {
+            let path = url.path();
+            let query = url.query().map(|q| format!("?{}", q)).unwrap_or_default();
+            let target_url = format!("{}{}{}", asset_base, path, query);
 
-                let response = servo::WebResourceResponse::new(url.clone());
-                let mut intercepted = load.intercept(response);
+            let response = servo::WebResourceResponse::new(url.clone());
+            let mut intercepted = load.intercept(response);
 
-                // InterceptedWebResourceLoad is not Send, so we must fetch synchronously.
-                // Since we are proxying to localhost, this is virtually instantaneous.
-                if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    rt.block_on(async move {
-                        if let Ok(mut client_resp) = reqwest::get(&target_url).await {
-                            while let Ok(Some(chunk)) = client_resp.chunk().await {
-                                intercepted.send_body_data(chunk.to_vec());
-                            }
+            // InterceptedWebResourceLoad is not Send, so we must fetch synchronously.
+            // Since we are proxying to localhost, this is virtually instantaneous.
+            if let Ok(rt) = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                rt.block_on(async move {
+                    if let Ok(mut client_resp) = reqwest::get(&target_url).await {
+                        while let Ok(Some(chunk)) = client_resp.chunk().await {
+                            intercepted.send_body_data(chunk.to_vec());
                         }
-                        intercepted.finish();
-                    });
-                } else {
-                    intercepted.cancel();
-                }
-                return;
+                    }
+                    intercepted.finish();
+                });
+            } else {
+                intercepted.cancel();
             }
+            return;
         }
 
         let csp_value = {
@@ -2710,9 +2707,7 @@ impl WebViewDelegate for WindowDelegate {
             || url_path.ends_with(".htm")
             || url_path == "/"
             || url_path.is_empty();
-        if !is_html {
-            return;
-        }
+        if !is_html {}
 
         // Build an intercepted response that forwards the original
         // status + body but appends the CSP header. We cannot "pass

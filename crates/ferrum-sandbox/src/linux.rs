@@ -35,6 +35,10 @@ use crate::{SandboxError, SandboxProfile};
 use libc::c_int;
 
 /// Master function to apply Linux sandbox based on profile.
+///
+/// # Safety
+/// Must be called before untrusted threads start; namespace and seccomp
+/// changes affect the current process and cannot be safely reversed.
 pub unsafe fn apply_linux_sandbox(profile: SandboxProfile) -> Result<(), SandboxError> {
     unsafe { enforce_linux_namespaces(profile)? };
     activate_seccomp_filter(profile)?;
@@ -42,6 +46,10 @@ pub unsafe fn apply_linux_sandbox(profile: SandboxProfile) -> Result<(), Sandbox
 }
 
 /// Locks down the active OS thread context using aggressive Linux namespace isolation.
+///
+/// # Safety
+/// The caller must ensure this runs during controlled process bootstrap,
+/// before other threads depend on the current namespace membership.
 pub unsafe fn enforce_linux_namespaces(profile: SandboxProfile) -> Result<(), SandboxError> {
     let mut flags: c_int = 0;
 

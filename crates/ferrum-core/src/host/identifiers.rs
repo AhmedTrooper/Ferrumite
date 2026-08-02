@@ -200,20 +200,20 @@ pub fn identifier_kind(id: &str) -> IdentifierKind {
         "shell:open-path" | "shell:show-in-folder" => IdentifierKind::Path,
         // Network-scoped
         "network:fetch" | "http:fetch" => IdentifierKind::Network,
-        _ if ALL_IDENTIFIERS.iter().any(|k| *k == id) => IdentifierKind::Generic,
+        _ if ALL_IDENTIFIERS.contains(&id) => IdentifierKind::Generic,
         _ => IdentifierKind::Unknown,
     }
 }
 
 /// True if `id` is in [`ALL_IDENTIFIERS`].
 pub fn is_known(id: &str) -> bool {
-    ALL_IDENTIFIERS.iter().any(|k| *k == id)
+    ALL_IDENTIFIERS.contains(&id)
 }
 
 /// True if `id` is in [`PLUGIN_IDENTIFIERS`]. Plugin manifests are
 /// validated against this narrower set on spawn.
 pub fn is_plugin_identifier(id: &str) -> bool {
-    PLUGIN_IDENTIFIERS.iter().any(|k| *k == id)
+    PLUGIN_IDENTIFIERS.contains(&id)
 }
 
 /// First unknown identifier encountered during validation.

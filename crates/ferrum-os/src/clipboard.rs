@@ -189,11 +189,12 @@ mod tests {
     use super::*;
 
     fn cfg_with(max_bytes: usize, max_pixels: u64) -> OsServiceConfig {
-        let mut cfg = OsServiceConfig::default();
-        cfg.max_clipboard_image_bytes = max_bytes;
-        cfg.max_clipboard_image_pixels = max_pixels;
-        cfg.clipboard_image_byte_warning_threshold = max_bytes; // silence warnings in tests
-        cfg
+        OsServiceConfig {
+            max_clipboard_image_bytes: max_bytes,
+            max_clipboard_image_pixels: max_pixels,
+            clipboard_image_byte_warning_threshold: max_bytes,
+            ..Default::default()
+        }
     }
 
     #[test]

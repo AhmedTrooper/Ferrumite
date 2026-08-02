@@ -28,12 +28,12 @@ impl Scope {
     /// Returns `true` if `self` is more specific than `other` — i.e. it
     /// should win when both define the same path.
     pub fn overrides(&self, other: &Scope) -> bool {
-        match (self, other) {
+        matches!(
+            (self, other),
             (Scope::Window { .. }, Scope::App)
-            | (Scope::Window { .. }, Scope::Global)
-            | (Scope::App, Scope::Global) => true,
-            _ => false,
-        }
+                | (Scope::Window { .. }, Scope::Global)
+                | (Scope::App, Scope::Global)
+        )
     }
 
     /// Returns `true` if the two scopes refer to the same window.

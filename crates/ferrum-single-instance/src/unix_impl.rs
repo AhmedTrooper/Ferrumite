@@ -77,15 +77,15 @@ fn runtime_dir() -> PathBuf {
     //    on logout. Perfect for our lock files.
     // 2. APPDATA on Windows is handled in windows_impl.rs; here we fall
     //    through to TMPDIR / HOME.
-    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
+    if let Some(dir) = std::env::var_os("XDG_RUNTIME_DIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
     }
-    if let Some(dir) = std::env::var_os("TMPDIR") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
+    if let Some(dir) = std::env::var_os("TMPDIR")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
     }
     if let Some(home) = std::env::var_os("HOME") {
         let p = PathBuf::from(home);
@@ -97,10 +97,10 @@ fn runtime_dir() -> PathBuf {
         }
         #[cfg(not(target_os = "macos"))]
         {
-            if let Some(cache) = std::env::var_os("XDG_CACHE_HOME") {
-                if !cache.is_empty() {
-                    return PathBuf::from(cache);
-                }
+            if let Some(cache) = std::env::var_os("XDG_CACHE_HOME")
+                && !cache.is_empty()
+            {
+                return PathBuf::from(cache);
             }
             return p.join(".cache");
         }

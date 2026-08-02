@@ -582,6 +582,7 @@ impl AppStoreCapabilities {
     /// Returns `true` only when **every** capability is at its
     /// default value. Lets the config-merge helper detect "unset
     /// vs explicitly-disabled" without boolean ambiguity.
+    #[allow(dead_code)]
     pub fn is_default(&self) -> bool {
         self == &Self::default()
     }
@@ -1098,10 +1099,6 @@ mod tests {
     }
 
     // ---- P-36 tests ----
-
-    fn s(x: &str) -> String {
-        x.to_string()
-    }
 
     #[test]
     fn parse_sandbox_mode_accepts_all_aliases() {

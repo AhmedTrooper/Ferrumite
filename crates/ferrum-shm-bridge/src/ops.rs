@@ -22,10 +22,7 @@ pub fn write_into(shm: &Arc<FerrumShm>, offset: usize, bytes: &[u8]) -> ShmResul
         return Err(ShmError::OutOfRange(end, slice.len()));
     }
     // Bypassing bounds checks on copy because we verified segment size and lifetime above.
-    unsafe {
-        let dst = shm.as_mut_slice().as_mut_ptr().add(offset);
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), dst, bytes.len());
-    }
+    unsafe { shm.write_unchecked(offset, bytes) }
     Ok(())
 }
 

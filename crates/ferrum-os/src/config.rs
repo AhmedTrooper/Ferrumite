@@ -42,30 +42,30 @@ impl OsServiceConfig {
     /// Exposes configuration via environment variables for easy overriding in deployment.
     pub fn from_env() -> Self {
         let mut cfg = Self::default();
-        if let Ok(v) = std::env::var("FERRUM_OS_CLIPBOARD_MAX_BYTES") {
-            if let Ok(n) = v.parse::<usize>() {
-                cfg.max_clipboard_image_bytes = n;
-            }
+        if let Ok(v) = std::env::var("FERRUM_OS_CLIPBOARD_MAX_BYTES")
+            && let Ok(n) = v.parse::<usize>()
+        {
+            cfg.max_clipboard_image_bytes = n;
         }
-        if let Ok(v) = std::env::var("FERRUM_OS_CLIPBOARD_MAX_PIXELS") {
-            if let Ok(n) = v.parse::<u64>() {
-                cfg.max_clipboard_image_pixels = n;
-            }
+        if let Ok(v) = std::env::var("FERRUM_OS_CLIPBOARD_MAX_PIXELS")
+            && let Ok(n) = v.parse::<u64>()
+        {
+            cfg.max_clipboard_image_pixels = n;
         }
-        if let Ok(v) = std::env::var("FERRUM_OS_NOTIFICATION_TIMEOUT_MS") {
-            if let Ok(n) = v.parse::<u32>() {
-                cfg.default_notification_timeout_ms = n;
-            }
+        if let Ok(v) = std::env::var("FERRUM_OS_NOTIFICATION_TIMEOUT_MS")
+            && let Ok(n) = v.parse::<u32>()
+        {
+            cfg.default_notification_timeout_ms = n;
         }
-        if let Ok(v) = std::env::var("FERRUM_OS_DIALOG_TITLE") {
-            if !v.is_empty() {
-                cfg.default_dialog_title = v;
-            }
+        if let Ok(v) = std::env::var("FERRUM_OS_DIALOG_TITLE")
+            && !v.is_empty()
+        {
+            cfg.default_dialog_title = v;
         }
-        if let Ok(v) = std::env::var("FERRUM_OS_CLIPBOARD_WARNING_BYTES") {
-            if let Ok(n) = v.parse::<usize>() {
-                cfg.clipboard_image_byte_warning_threshold = n;
-            }
+        if let Ok(v) = std::env::var("FERRUM_OS_CLIPBOARD_WARNING_BYTES")
+            && let Ok(n) = v.parse::<usize>()
+        {
+            cfg.clipboard_image_byte_warning_threshold = n;
         }
         cfg
     }

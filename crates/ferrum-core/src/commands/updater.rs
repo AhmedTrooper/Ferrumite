@@ -119,7 +119,9 @@ pub fn register_updater_commands(
                             .unwrap();
                         rt.block_on(async move {
                             use crate::ipc::ProcessIdentity;
-                            let _ = router.dispatch_packet(ProcessIdentity::App, &header, &body);
+                            let _ = router
+                                .dispatch_packet(ProcessIdentity::App, &header, &body)
+                                .await;
                         });
                     });
                     Ok(serde_json::json!({ "ok": true, "available": true }))
@@ -285,11 +287,11 @@ async fn run_download(
                 let _ = runtime_for_sink;
             }
             UpdateProgressEvent::Bytes(downloaded, total) => {
-                let percent = if total > 0 {
-                    ((downloaded * 100) / total).min(100) as u32
-                } else {
-                    0
-                };
+                let percent = downloaded
+                    .saturating_mul(100)
+                    .checked_div(total)
+                    .unwrap_or(0)
+                    .min(100) as u32;
                 publish_progress_blocking(
                     &router_for_sink,
                     "downloading",
@@ -391,7 +393,9 @@ fn publish_progress_blocking(
     let Ok(rt) = rt else { return };
     rt.block_on(async {
         use crate::ipc::ProcessIdentity;
-        let _ = router.dispatch_packet(ProcessIdentity::App, &header, &body);
+        let _ = router
+            .dispatch_packet(ProcessIdentity::App, &header, &body)
+            .await;
     });
 }
 
@@ -463,7 +467,9 @@ pub fn publish_update_available(
     let Ok(rt) = rt else { return };
     rt.block_on(async {
         use crate::ipc::ProcessIdentity;
-        let _ = router.dispatch_packet(ProcessIdentity::App, &header, &body);
+        let _ = router
+            .dispatch_packet(ProcessIdentity::App, &header, &body)
+            .await;
     });
 }
 

@@ -125,7 +125,7 @@ pub fn register_http_commands(
             .map_err(|_| serde_json::Value::String("request thread panicked".to_string()))?
             .map_err(serde_json::Value::String)?;
 
-        let is_ok = status >= 200 && status < 300;
+        let is_ok = (200..300).contains(&status);
         Ok(serde_json::json!({
             "status": status,
             "ok": is_ok,

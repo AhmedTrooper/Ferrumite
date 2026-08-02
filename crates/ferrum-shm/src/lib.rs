@@ -57,7 +57,6 @@ impl ShmChannel {
 // wraps OS shared memory to let us send data between processes without copying it
 pub struct FerrumShm {
     shmem: Shmem,
-    size: usize,
 }
 
 unsafe impl Send for FerrumShm {}
@@ -74,16 +73,14 @@ impl FerrumShm {
             .os_id(os_handle_id)
             .create()?;
 
-        Ok(Self { shmem, size })
+        Ok(Self { shmem })
     }
 
     // connects to a shared memory block that the main process already created
     pub fn attach(os_handle_id: &str) -> Result<Self, ShmemError> {
         let shmem = ShmemConf::new().os_id(os_handle_id).open()?;
 
-        let size = shmem.len() - 1;
-
-        Ok(Self { shmem, size })
+        Ok(Self { shmem })
     }
 
     /// Unlinks the underlying OS-level shared memory object so a subsequent
@@ -128,13 +125,20 @@ impl FerrumShm {
         unsafe { &self.shmem.as_slice()[1..] }
     }
 
-    // provides mutable access to the payload, skipping the 1-byte atomic lock header
+    /// Copies bytes into the payload at `offset`.
+    ///
+    /// # Safety
+    ///
+    /// The caller must ensure exclusive logical access to the destination
+    /// range and prevent concurrent reads or writes through other mappings.
     #[inline]
-    pub unsafe fn as_mut_slice(&self) -> &mut [u8] {
-        // Edition 2024 Compliance: Internal unsafe steps inside an unsafe fn must have explicit blocks
+    pub unsafe fn write_unchecked(&self, offset: usize, bytes: &[u8]) {
         unsafe {
-            let ptr = self.shmem.as_ptr().add(1);
-            std::slice::from_raw_parts_mut(ptr, self.size)
+            std::ptr::copy_nonoverlapping(
+                bytes.as_ptr(),
+                self.shmem.as_ptr().add(1 + offset),
+                bytes.len(),
+            )
         }
     }
 
@@ -176,9 +180,8 @@ mod tests {
 
         // 3. Mutate bytes via unsafe mapping pointers directly on client boundary
         unsafe {
-            let buffer = client_shm.as_mut_slice();
-            buffer[0] = 0xAA;
-            buffer[1023] = 0xFF;
+            client_shm.write_unchecked(0, &[0xAA]);
+            client_shm.write_unchecked(1023, &[0xFF]);
         }
 
         // 4. Force synchronization update notification transitions

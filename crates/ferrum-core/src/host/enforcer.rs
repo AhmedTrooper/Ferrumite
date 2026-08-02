@@ -100,16 +100,16 @@ impl CentralizedCapabilityEnforcer {
                     }
                 }
                 crate::host::config::PermissionScope::Detailed(map) => {
-                    if let Some(pattern_val) = map.get("path") {
-                        if let Some(pattern) = pattern_val.as_str() {
-                            let pattern_normalized = expand_variables(pattern);
-                            if match_wildcard(&pattern_normalized, &target_path_normalized) {
-                                println!(
-                                    "[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'",
-                                    target_path, pattern
-                                );
-                                return false;
-                            }
+                    if let Some(pattern_val) = map.get("path")
+                        && let Some(pattern) = pattern_val.as_str()
+                    {
+                        let pattern_normalized = expand_variables(pattern);
+                        if match_wildcard(&pattern_normalized, &target_path_normalized) {
+                            println!(
+                                "[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'",
+                                target_path, pattern
+                            );
+                            return false;
                         }
                     }
                 }
@@ -126,12 +126,12 @@ impl CentralizedCapabilityEnforcer {
                     }
                 }
                 crate::host::config::PermissionScope::Detailed(map) => {
-                    if let Some(pattern_val) = map.get("path") {
-                        if let Some(pattern) = pattern_val.as_str() {
-                            let pattern_normalized = expand_variables(pattern);
-                            if match_wildcard(&pattern_normalized, &target_path_normalized) {
-                                return true; // Authorized!
-                            }
+                    if let Some(pattern_val) = map.get("path")
+                        && let Some(pattern) = pattern_val.as_str()
+                    {
+                        let pattern_normalized = expand_variables(pattern);
+                        if match_wildcard(&pattern_normalized, &target_path_normalized) {
+                            return true; // Authorized!
                         }
                     }
                 }
@@ -175,36 +175,34 @@ impl CentralizedCapabilityEnforcer {
                     }
                 }
                 crate::host::config::PermissionScope::Detailed(map) => {
-                    if let Some(url_val) = map.get("url") {
-                        if let Some(pattern) = url_val.as_str() {
-                            let pattern_normalized = pattern.trim().to_lowercase();
-                            if match_wildcard(&pattern_normalized, &target_url_normalized) {
-                                // If methods constraint is defined, check if this method matches
-                                if let Some(methods_val) = map.get("methods") {
-                                    if let Some(methods) = methods_val.as_array() {
-                                        let matches_method = methods.iter().any(|m| {
-                                            m.as_str()
-                                                .map(|s| {
-                                                    s.trim().to_uppercase() == method_normalized
-                                                })
-                                                .unwrap_or(false)
-                                        });
-                                        if matches_method {
-                                            println!(
-                                                "[Enforcer] Network fetch [{}]: '{}' explicitly BLOCKED by detailed deny rules",
-                                                method, target_url
-                                            );
-                                            return false;
-                                        }
+                    if let Some(url_val) = map.get("url")
+                        && let Some(pattern) = url_val.as_str()
+                    {
+                        let pattern_normalized = pattern.trim().to_lowercase();
+                        if match_wildcard(&pattern_normalized, &target_url_normalized) {
+                            // If methods constraint is defined, check if this method matches
+                            if let Some(methods_val) = map.get("methods") {
+                                if let Some(methods) = methods_val.as_array() {
+                                    let matches_method = methods.iter().any(|m| {
+                                        m.as_str()
+                                            .map(|s| s.trim().to_uppercase() == method_normalized)
+                                            .unwrap_or(false)
+                                    });
+                                    if matches_method {
+                                        println!(
+                                            "[Enforcer] Network fetch [{}]: '{}' explicitly BLOCKED by detailed deny rules",
+                                            method, target_url
+                                        );
+                                        return false;
                                     }
-                                } else {
-                                    // No specific methods defined -> blocks all methods for this URL
-                                    println!(
-                                        "[Enforcer] Network fetch to '{}' explicitly BLOCKED by detailed deny rules",
-                                        target_url
-                                    );
-                                    return false;
                                 }
+                            } else {
+                                // No specific methods defined -> blocks all methods for this URL
+                                println!(
+                                    "[Enforcer] Network fetch to '{}' explicitly BLOCKED by detailed deny rules",
+                                    target_url
+                                );
+                                return false;
                             }
                         }
                     }
@@ -222,27 +220,25 @@ impl CentralizedCapabilityEnforcer {
                     }
                 }
                 crate::host::config::PermissionScope::Detailed(map) => {
-                    if let Some(url_val) = map.get("url") {
-                        if let Some(pattern) = url_val.as_str() {
-                            let pattern_normalized = pattern.trim().to_lowercase();
-                            if match_wildcard(&pattern_normalized, &target_url_normalized) {
-                                // Check if specific methods are allowed
-                                if let Some(methods_val) = map.get("methods") {
-                                    if let Some(methods) = methods_val.as_array() {
-                                        let matches_method = methods.iter().any(|m| {
-                                            m.as_str()
-                                                .map(|s| {
-                                                    s.trim().to_uppercase() == method_normalized
-                                                })
-                                                .unwrap_or(false)
-                                        });
-                                        if matches_method {
-                                            return true; // Authorized!
-                                        }
+                    if let Some(url_val) = map.get("url")
+                        && let Some(pattern) = url_val.as_str()
+                    {
+                        let pattern_normalized = pattern.trim().to_lowercase();
+                        if match_wildcard(&pattern_normalized, &target_url_normalized) {
+                            // Check if specific methods are allowed
+                            if let Some(methods_val) = map.get("methods") {
+                                if let Some(methods) = methods_val.as_array() {
+                                    let matches_method = methods.iter().any(|m| {
+                                        m.as_str()
+                                            .map(|s| s.trim().to_uppercase() == method_normalized)
+                                            .unwrap_or(false)
+                                    });
+                                    if matches_method {
+                                        return true; // Authorized!
                                     }
-                                } else {
-                                    return true; // No methods restriction -> Authorized for all methods!
                                 }
+                            } else {
+                                return true; // No methods restriction -> Authorized for all methods!
                             }
                         }
                     }
@@ -302,7 +298,7 @@ mod tests {
     async fn test_strict_capability_authorization_matrix_filtering() {
         let enforcer = CentralizedCapabilityEnforcer::new(PermissionsConfig::default());
 
-        let secure_token = 0xDEADC0DE90abcdef;
+        let secure_token = 0xDEADC0DE90ABCDEF;
         let mock_fs_read_bit = 1 << 0;
         let mock_network_bit = 1 << 2;
 

@@ -84,12 +84,12 @@ pub struct FerrumEngineCore {
     /// native file/folder/message dialogs, and clipboard text + RGBA
     /// image access. Every subsystem shares an explicit
     /// [`OsServiceConfig`] so limits/defaults stay application-owned.
-    os_services: Arc<ferrum_os::OsServices>,
+    _os_services: Arc<ferrum_os::OsServices>,
     /// Shared-memory segment registry for zero-copy JS ↔ Rust bulk
     /// transfers. Lives on the Main process; the App process
     /// re-attaches by OS id, so only the id string crosses the IPC
     /// boundary.
-    shm_registry: Arc<ferrum_shm_bridge::ShmRegistry>,
+    _shm_registry: Arc<ferrum_shm_bridge::ShmRegistry>,
     /// Primary-side single-instance handle. `None` when the OS-level
     /// lock could not be acquired (because another Ferrumite app
     /// instance owned it). When `Some`, the held `crossbeam_channel`
@@ -106,7 +106,7 @@ pub struct FerrumEngineCore {
     /// `notify::RecommendedWatcher` whose callback turns native
     /// filesystem events into `ferrum-fs-change` JS CustomEvents.
     /// See [`crate::fs_watcher`] for details.
-    fs_watchers: Arc<fs_watcher::FsWatcherRegistry>,
+    _fs_watchers: Arc<fs_watcher::FsWatcherRegistry>,
     /// Rollback registry handle, populated by `App::run` once the
     /// `<app_dir>/.rollbacks/state.json` file is open. `None` before
     /// that (and in test bootstraps that don't go through `App::run`).
@@ -255,11 +255,11 @@ impl FerrumEngineCore {
             proxy_registry,
             config_store,
             secret_store,
-            os_services,
-            shm_registry,
+            _os_services: os_services,
+            _shm_registry: shm_registry,
             single_instance: None,
             updater,
-            fs_watchers,
+            _fs_watchers: fs_watchers,
             rollback_registry: Arc::clone(&rollback_slot),
             plugin_workers,
             sandbox_attestations: Arc::new(parking_lot::Mutex::new(
@@ -336,11 +336,11 @@ impl FerrumEngineCore {
             proxy_registry,
             config_store,
             secret_store,
-            os_services,
-            shm_registry,
+            _os_services: os_services,
+            _shm_registry: shm_registry,
             single_instance: None,
             updater,
-            fs_watchers,
+            _fs_watchers: fs_watchers,
             rollback_registry: Arc::new(parking_lot::Mutex::new(None)),
             plugin_workers,
             sandbox_attestations: Arc::new(parking_lot::Mutex::new(
@@ -440,17 +440,19 @@ impl FerrumEngineCore {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(2)).await;
                 count += 1;
-                let _ = router_heartbeat.emit_event(
-                    "heartbeat".to_string(),
-                    serde_json::json!({ "tick": count, "uptime": count * 2 }),
-                );
+                let _ = router_heartbeat
+                    .emit_event(
+                        "heartbeat".to_string(),
+                        serde_json::json!({ "tick": count, "uptime": count * 2 }),
+                    )
+                    .await;
             }
         });
 
         // Periodic Zero-Copy Binary Event (Emitting theme color pulses to UI)
         let router_binary = Arc::clone(&self.router);
         tokio::spawn(async move {
-            let colors = vec![
+            let colors = [
                 vec![67, 97, 238],  // HSL tailored primary blue: #4361ee
                 vec![247, 37, 133], // Hot pink: #f72585
                 vec![114, 9, 183],  // Deep purple: #7209b7
@@ -462,7 +464,9 @@ impl FerrumEngineCore {
             loop {
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 let color = &colors[index % colors.len()];
-                let _ = router_binary.emit_binary_event("color_pulse".to_string(), color.clone());
+                let _ = router_binary
+                    .emit_binary_event("color_pulse".to_string(), color.clone())
+                    .await;
                 index += 1;
             }
         });
@@ -474,8 +478,8 @@ impl FerrumEngineCore {
             _ = async {
                 while let Some((identity, packet)) = router.next_message().await {
                     let header_size = std::mem::size_of::<ferrum_ipc_protocol::messages::MessageHeader>();
-                    if packet.len() >= header_size {
-                        if let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
+                    if packet.len() >= header_size
+                        && let Ok(header) = ferrum_ipc_protocol::codec::deserialize_header(&packet[..header_size]) {
                             let payload = &packet[header_size..];
 
                             match header.msg_type {
@@ -570,10 +574,7 @@ impl FerrumEngineCore {
                                                 .map(|s| s.to_string());
                                             let inner_args = req.args.get("args").cloned()
                                                 .unwrap_or(serde_json::Value::Null);
-                                            let inner_payload = match serde_json::to_vec(&inner_args) {
-                                                Ok(b) => b,
-                                                Err(_) => Vec::new(),
-                                            };
+                                            let inner_payload = serde_json::to_vec(&inner_args).unwrap_or_default();
                                             match (plugin_id, command) {
                                                 (Some(plugin_id), Some(command)) => {
                                                     let exec = ferrum_ipc_protocol::messages::PluginWorkerExecPayload {
@@ -974,7 +975,6 @@ impl FerrumEngineCore {
                                 }
                             }
                         }
-                    }
                 }
             } => {}
         }
@@ -1069,11 +1069,10 @@ impl FerrumEngineCore {
 /// (resolved relative to the current working directory). The directory
 /// is created on demand by [`ferrum_config::ConfigStore::new`].
 fn config_file_dir() -> std::path::PathBuf {
-    let dir = std::env::current_dir()
+    std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join(".ferrumite")
-        .join("config");
-    dir
+        .join("config")
 }
 
 #[cfg(test)]

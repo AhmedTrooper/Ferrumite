@@ -6,7 +6,6 @@ use boa_engine::{
     Context, JsNativeError, JsResult, JsString, JsValue, Source, js_string,
     native_function::NativeFunction,
 };
-use parking_lot::Mutex;
 use url::Url;
 
 use crate::error::{ProxyError, ProxyResult};
@@ -44,41 +43,28 @@ fn arg_str(args: &[JsValue], idx: usize, ctx: &mut Context) -> JsResult<JsString
 #[derive(Clone)]
 pub struct PacScript {
     source: Arc<String>,
-    ctx: Arc<Mutex<Option<Context>>>,
 }
 
 impl PacScript {
     // Builds the JS context eagerly so we can catch and report syntax errors before the first request.
     pub fn compile(source: impl Into<String>) -> ProxyResult<Self> {
         let source: String = source.into();
-        let ctx = Arc::new(Mutex::new(None));
-        {
-            let mut guard = ctx.lock();
-            *guard = Some(Self::build_context(&source)?);
-        }
+        Self::build_context(&source)?;
         Ok(Self {
             source: Arc::new(source),
-            ctx,
         })
     }
 
     // Invokes the script's FindProxyForURL function to determine the routing directive for a specific request.
     pub fn evaluate(&self, url: &Url) -> ProxyResult<String> {
-        let mut guard = self.ctx.lock();
-        let ctx = match guard.as_mut() {
-            Some(c) => c,
-            None => {
-                *guard = Some(Self::build_context(&self.source)?);
-                guard.as_mut().expect("just initialised")
-            }
-        };
+        let mut ctx = Self::build_context(&self.source)?;
 
         let url_arg = js_string!(url.as_str());
         let host_arg = js_string!(url.host_str().unwrap_or(""));
 
         let func = ctx
             .global_object()
-            .get(js_string!("FindProxyForURL"), ctx)
+            .get(js_string!("FindProxyForURL"), &mut ctx)
             .map_err(|e| ProxyError::PacFailed(format!("{e:?}")))?;
 
         let obj = func
@@ -91,7 +77,7 @@ impl PacScript {
             .typed::<(JsString, JsString), JsValue>();
 
         let result = js_func
-            .call(ctx, (url_arg, host_arg))
+            .call(&mut ctx, (url_arg, host_arg))
             .map_err(|e| ProxyError::PacFailed(format!("{e:?}")))?;
 
         result

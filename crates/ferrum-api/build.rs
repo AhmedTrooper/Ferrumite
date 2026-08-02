@@ -11,7 +11,6 @@
 ///
 /// This script just emits `rerun-if-changed` directives so that incremental
 /// rebuilds of `ferrum-api` stay correct when the helper's source changes.
-
 fn main() {
     println!("cargo:rerun-if-changed=../ferrum-helper/src");
     println!("cargo:rerun-if-changed=../ferrum-helper/Cargo.toml");

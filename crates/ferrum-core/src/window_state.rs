@@ -36,10 +36,10 @@ pub struct WindowGeometry {
 
 /// Resolves the OS-specific application data directory for storing persistent state.
 pub fn app_data_dir() -> PathBuf {
-    if let Ok(dir) = std::env::var("FERRUM_APP_DATA") {
-        if !dir.is_empty() {
-            return PathBuf::from(dir);
-        }
+    if let Ok(dir) = std::env::var("FERRUM_APP_DATA")
+        && !dir.is_empty()
+    {
+        return PathBuf::from(dir);
     }
     #[cfg(target_os = "windows")]
     {
@@ -59,15 +59,15 @@ pub fn app_data_dir() -> PathBuf {
     }
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     {
-        if let Ok(xdg) = std::env::var("XDG_DATA_HOME") {
-            if !xdg.is_empty() {
-                return PathBuf::from(xdg).join("ferrumite");
-            }
+        if let Ok(xdg) = std::env::var("XDG_DATA_HOME")
+            && !xdg.is_empty()
+        {
+            return PathBuf::from(xdg).join("ferrumite");
         }
-        if let Ok(home) = std::env::var("HOME") {
-            if !home.is_empty() {
-                return PathBuf::from(home).join(".local/share/ferrumite");
-            }
+        if let Ok(home) = std::env::var("HOME")
+            && !home.is_empty()
+        {
+            return PathBuf::from(home).join(".local/share/ferrumite");
         }
     }
     std::env::current_dir()
@@ -82,10 +82,10 @@ pub fn window_state_file_path() -> PathBuf {
 
 /// Loads saved window states into memory to allow restoration during window creation.
 pub fn load_window_states(path: &Path) -> HashMap<String, WindowGeometry> {
-    if let Ok(bytes) = fs::read(path) {
-        if let Ok(states) = serde_json::from_slice::<HashMap<String, WindowGeometry>>(&bytes) {
-            return states;
-        }
+    if let Ok(bytes) = fs::read(path)
+        && let Ok(states) = serde_json::from_slice::<HashMap<String, WindowGeometry>>(&bytes)
+    {
+        return states;
     }
     HashMap::new()
 }

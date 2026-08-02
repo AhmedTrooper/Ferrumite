@@ -58,7 +58,9 @@ pub fn spawn_single_instance_forwarder(
                                 let r = Arc::clone(&router);
                                 tokio::spawn(async move {
                                     use crate::ipc::ProcessIdentity;
-                                    let _ = r.dispatch_packet(ProcessIdentity::App, &header, &body);
+                                    let _ = r
+                                        .dispatch_packet(ProcessIdentity::App, &header, &body)
+                                        .await;
                                 });
                             }
                         }
@@ -78,7 +80,9 @@ pub fn spawn_single_instance_forwarder(
                             let r = Arc::clone(&router);
                             tokio::spawn(async move {
                                 use crate::ipc::ProcessIdentity;
-                                let _ = r.dispatch_packet(ProcessIdentity::App, &header, &body);
+                                let _ = r
+                                    .dispatch_packet(ProcessIdentity::App, &header, &body)
+                                    .await;
                             });
                         }
                     }

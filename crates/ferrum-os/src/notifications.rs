@@ -111,7 +111,7 @@ impl ActionListeners {
             label_to_id.insert(a.label.clone(), a.id.clone());
         }
         Self {
-            label_to_id: label_to_id,
+            label_to_id,
             cancelled,
         }
     }

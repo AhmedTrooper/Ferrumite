@@ -126,18 +126,7 @@ impl ProcessRegistry {
             .ok_or_else(|| RegistryError::Spawn("child has no pid (already reaped?)".into()))?;
         let id = ProcessId::new();
 
-        let entry = ProcessEntry::new(
-            id,
-            pid,
-            spec.program.clone(),
-            spec.args.clone(),
-            spec.label.clone(),
-            spec.parent.clone(),
-            spec.kill_on_parent_exit,
-            spec.capture_stdout_buffer,
-            spec.stdout_mode,
-            spec.stderr_mode,
-        );
+        let entry = ProcessEntry::new(id, pid, &spec);
 
         {
             let mut state = self.inner.state.lock();
@@ -183,18 +172,19 @@ impl ProcessRegistry {
         kill_on_parent_exit: bool,
     ) -> ProcessId {
         let id = ProcessId::new();
-        let entry = ProcessEntry::new(
-            id,
-            pid,
+        let spec = SpawnSpec {
             program,
             args,
             label,
-            parent.clone(),
+            parent: parent.clone(),
             kill_on_parent_exit,
-            /* capture */ 0,
-            StdioMode::Null,
-            StdioMode::Null,
-        );
+            capture_stdout_buffer: 0,
+            stdin_mode: StdioMode::Null,
+            stdout_mode: StdioMode::Null,
+            stderr_mode: StdioMode::Null,
+            ..SpawnSpec::default()
+        };
+        let entry = ProcessEntry::new(id, pid, &spec);
         let mut state = self.inner.state.lock();
         state.by_pid.insert(pid, id);
         state

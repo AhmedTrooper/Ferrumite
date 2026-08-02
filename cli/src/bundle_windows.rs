@@ -285,40 +285,47 @@ pub fn merge_from_config(opts: &mut WindowsBundleOptions, config: &serde_json::V
         Some(m) => m,
         None => return,
     };
-    if let Some(s) = win.get("cert_thumbprint").and_then(|v| v.as_str()) {
-        if opts.cert_thumbprint.is_none() && !s.is_empty() {
-            opts.cert_thumbprint = Some(s.to_string());
-        }
+    if let Some(s) = win.get("cert_thumbprint").and_then(|v| v.as_str())
+        && opts.cert_thumbprint.is_none()
+        && !s.is_empty()
+    {
+        opts.cert_thumbprint = Some(s.to_string());
     }
-    if let Some(s) = win.get("cert_store").and_then(|v| v.as_str()) {
-        if opts.cert_store.is_none() && !s.is_empty() {
-            opts.cert_store = Some(s.to_string());
-        }
+    if let Some(s) = win.get("cert_store").and_then(|v| v.as_str())
+        && opts.cert_store.is_none()
+        && !s.is_empty()
+    {
+        opts.cert_store = Some(s.to_string());
     }
-    if let Some(s) = win.get("publisher").and_then(|v| v.as_str()) {
-        if opts.publisher.is_none() && !s.is_empty() {
-            opts.publisher = Some(s.to_string());
-        }
+    if let Some(s) = win.get("publisher").and_then(|v| v.as_str())
+        && opts.publisher.is_none()
+        && !s.is_empty()
+    {
+        opts.publisher = Some(s.to_string());
     }
-    if let Some(s) = win.get("publisher_display_name").and_then(|v| v.as_str()) {
-        if opts.publisher_display_name.is_none() && !s.is_empty() {
-            opts.publisher_display_name = Some(s.to_string());
-        }
+    if let Some(s) = win.get("publisher_display_name").and_then(|v| v.as_str())
+        && opts.publisher_display_name.is_none()
+        && !s.is_empty()
+    {
+        opts.publisher_display_name = Some(s.to_string());
     }
-    if let Some(s) = win.get("timestamp_url").and_then(|v| v.as_str()) {
-        if opts.timestamp_url.is_none() && !s.is_empty() {
-            opts.timestamp_url = Some(s.to_string());
-        }
+    if let Some(s) = win.get("timestamp_url").and_then(|v| v.as_str())
+        && opts.timestamp_url.is_none()
+        && !s.is_empty()
+    {
+        opts.timestamp_url = Some(s.to_string());
     }
-    if let Some(s) = win.get("cert_pfx").and_then(|v| v.as_str()) {
-        if opts.cert_pfx.is_none() && !s.is_empty() {
-            opts.cert_pfx = Some(PathBuf::from(s));
-        }
+    if let Some(s) = win.get("cert_pfx").and_then(|v| v.as_str())
+        && opts.cert_pfx.is_none()
+        && !s.is_empty()
+    {
+        opts.cert_pfx = Some(PathBuf::from(s));
     }
-    if let Some(s) = win.get("cert_pfx_password").and_then(|v| v.as_str()) {
-        if opts.cert_pfx_password.is_none() && !s.is_empty() {
-            opts.cert_pfx_password = Some(s.to_string());
-        }
+    if let Some(s) = win.get("cert_pfx_password").and_then(|v| v.as_str())
+        && opts.cert_pfx_password.is_none()
+        && !s.is_empty()
+    {
+        opts.cert_pfx_password = Some(s.to_string());
     }
 }
 

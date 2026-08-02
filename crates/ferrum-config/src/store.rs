@@ -48,11 +48,13 @@ pub enum ConfigChangeOrigin {
 }
 
 /// The hierarchical, file-backed config store.
+type ConfigListener = Arc<dyn Fn(ConfigChange) + Send + Sync>;
+
 pub struct ConfigStore {
     root_dir: PathBuf,
     /// One document per scope, kept in memory and persisted on `flush`.
     scopes: RwLock<BTreeMap<Scope, ScopeState>>,
-    listeners: RwLock<Vec<Arc<dyn Fn(ConfigChange) + Send + Sync>>>,
+    listeners: RwLock<Vec<ConfigListener>>,
     /// Coalescing: track in-flight changes so a burst of `set` calls
     /// produces one fsync.
     dirty: parking_lot::Mutex<bool>,

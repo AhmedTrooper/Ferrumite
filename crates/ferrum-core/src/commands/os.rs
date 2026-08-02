@@ -456,7 +456,9 @@ pub fn install_notification_event_forwarder(
                 let router = Arc::clone(&router);
                 tokio::spawn(async move {
                     use crate::ipc::ProcessIdentity;
-                    let _ = router.dispatch_packet(ProcessIdentity::App, &header, &body);
+                    let _ = router
+                        .dispatch_packet(ProcessIdentity::App, &header, &body)
+                        .await;
                 });
             }
         })

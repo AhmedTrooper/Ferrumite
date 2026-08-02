@@ -3,6 +3,10 @@
 use crate::{SandboxError, SandboxProfile};
 
 /// Bootstraps the Windows sandbox prior to thread creation to guarantee process-wide integrity and Job Object limits.
+///
+/// # Safety
+/// Must run during controlled process bootstrap before untrusted threads or
+/// handles are created; integrity and job restrictions affect the process.
 pub unsafe fn enforce_windows_sandbox(profile: SandboxProfile) -> Result<(), SandboxError> {
     #[cfg(target_os = "windows")]
     {

@@ -122,7 +122,7 @@ pub struct PermissionRule {
     pub deny: Vec<PermissionScope>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PermissionsConfig {
     #[serde(default)]
     pub rules: Vec<PermissionRule>,
@@ -433,12 +433,6 @@ impl Default for AppConfig {
             version: default_app_version(),
             helper_restart: HelperRestartConfig::default(),
         }
-    }
-}
-
-impl Default for PermissionsConfig {
-    fn default() -> Self {
-        Self { rules: Vec::new() }
     }
 }
 

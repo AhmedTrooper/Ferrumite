@@ -63,26 +63,23 @@ impl FerrumHostCallBinder {
                     let payload = &packet_bytes[header_size..];
                     if let Ok(req) = serde_json::from_slice::<ferrum_ipc_protocol::messages::CommandRequest>(payload) {
                         if req.name.starts_with("fs:") {
-                            if let Some(path_val) = req.args.get("path") {
-                                if let Some(path_str) = path_val.as_str() {
+                            if let Some(path_val) = req.args.get("path")
+                                && let Some(path_str) = path_val.as_str() {
                                     let is_authorized = data.enforcer.verify_path_permission(&req.name, path_str);
                                     if !is_authorized {
                                         eprintln!("[Enforcer] WASM Plugin Sandbox VIOLATION: Denied access to '{}' for command '{}'", path_str, req.name);
                                         return 0; // Fail closed!
                                     }
                                 }
-                            }
-                        } else if req.name.starts_with("network:") {
-                            if let (Some(url_val), Some(method_val)) = (req.args.get("url"), req.args.get("method")) {
-                                if let (Some(url_str), Some(method_str)) = (url_val.as_str(), method_val.as_str()) {
+                        } else if req.name.starts_with("network:")
+                            && let (Some(url_val), Some(method_val)) = (req.args.get("url"), req.args.get("method"))
+                                && let (Some(url_str), Some(method_str)) = (url_val.as_str(), method_val.as_str()) {
                                     let is_authorized = data.enforcer.verify_network_permission(&req.name, url_str, method_str);
                                     if !is_authorized {
                                         eprintln!("[Enforcer] WASM Plugin Sandbox VIOLATION: Denied network fetch [{}]: '{}'", method_str, url_str);
                                         return 0; // Fail closed!
                                     }
                                 }
-                            }
-                        }
                     }
                 }
 

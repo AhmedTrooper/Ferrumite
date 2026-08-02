@@ -132,30 +132,26 @@ async fn auth_and_sanitize_middleware(mut req: Request, next: Next) -> Response 
     }
 
     // 2. Check query parameter: ?ferrum_token=<token>
-    if !authenticated {
-        if let Some(query) = uri.query() {
-            for pair in query.split('&') {
-                if let Some((k, v)) = pair.split_once('=') {
-                    if k == "ferrum_token" && v == expected {
-                        authenticated = true;
-                        break;
-                    }
-                }
+    if !authenticated && let Some(query) = uri.query() {
+        for pair in query.split('&') {
+            if let Some((k, v)) = pair.split_once('=')
+                && k == "ferrum_token"
+                && v == expected
+            {
+                authenticated = true;
+                break;
             }
         }
     }
 
     // 3. Check Authorization header: Bearer <token>
-    if !authenticated {
-        if let Some(auth_hdr) = req.headers().get(header::AUTHORIZATION) {
-            if let Ok(auth_str) = auth_hdr.to_str() {
-                if let Some(bearer) = auth_str.strip_prefix("Bearer ") {
-                    if bearer.trim() == expected {
-                        authenticated = true;
-                    }
-                }
-            }
-        }
+    if !authenticated
+        && let Some(auth_hdr) = req.headers().get(header::AUTHORIZATION)
+        && let Ok(auth_str) = auth_hdr.to_str()
+        && let Some(bearer) = auth_str.strip_prefix("Bearer ")
+        && bearer.trim() == expected
+    {
+        authenticated = true;
     }
 
     if !authenticated {

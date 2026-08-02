@@ -775,12 +775,11 @@ fn bundle_project(
         .arg("-C")
         .arg(bundle_dir)
         .arg(&app_name);
-    if let Ok(mut c) = tar_cmd.spawn() {
-        if let Ok(s) = c.wait() {
-            if s.success() {
-                println!("✅ Created release archive: {}", tarball_path.display());
-            }
-        }
+    if let Ok(mut c) = tar_cmd.spawn()
+        && let Ok(s) = c.wait()
+        && s.success()
+    {
+        println!("✅ Created release archive: {}", tarball_path.display());
     }
 
     // Generate OS-specific distribution packages (AppImage, DMG, NSIS)
@@ -816,7 +815,7 @@ fn bundle_project(
                     99, 0, 1, 0, 0, 5, 0, 1, 13, 10, 45, 180, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66,
                     96, 130,
                 ];
-                fs::write(&icon_path, &png_data)?;
+                fs::write(&icon_path, png_data)?;
             }
 
             let appimage_name = format!("{}-{}-x86_64.AppImage", app_name, app_version);
@@ -895,7 +894,7 @@ fn bundle_project(
             let snap_path = bundle_dir.join(format!("{}_{}.snap", app_name, app_version));
             bundle_linux::run_snapcraft(&project_dir, &snap_path, effective_linux_opts.dry_run)?;
             println!("✅ Created Linux Snap: {}", snap_path.display());
-            bundle_linux::run_post_bundle(&[snap_path.clone()], &effective_linux_opts)?;
+            bundle_linux::run_post_bundle(std::slice::from_ref(&snap_path), &effective_linux_opts)?;
         }
         "linux-flatpak" => {
             println!("📦 Building Linux Flatpak package...");
@@ -935,7 +934,10 @@ fn bundle_project(
                 effective_linux_opts.dry_run,
             )?;
             println!("✅ Created Linux Flatpak: {}", flatpak_path.display());
-            bundle_linux::run_post_bundle(&[flatpak_path.clone()], &effective_linux_opts)?;
+            bundle_linux::run_post_bundle(
+                std::slice::from_ref(&flatpak_path),
+                &effective_linux_opts,
+            )?;
         }
         "macos-dmg" | "macos" => {
             let app_bundle_dir = bundle_dir.join(format!("{}.app", app_name));
@@ -1113,7 +1115,7 @@ SectionEnd
             let msix_path = bundle_dir.join(format!("{}-{}.msix", app_name, app_version));
             bundle_windows::run_makeappx(&layout, &msix_path, effective_win_opts.dry_run)?;
             println!("✅ Created Windows MSIX: {}", msix_path.display());
-            bundle_windows::run_post_bundle(&[msix_path.clone()], &effective_win_opts)?;
+            bundle_windows::run_post_bundle(std::slice::from_ref(&msix_path), &effective_win_opts)?;
         }
         "windows-msi" => {
             println!("📦 Building Windows MSI package (WiX)...");
@@ -1130,7 +1132,7 @@ SectionEnd
             let msi_path = bundle_dir.join(format!("{}-{}.msi", app_name, app_version));
             bundle_windows::run_light(&_wixobj, &msi_path, effective_win_opts.dry_run)?;
             println!("✅ Created Windows MSI: {}", msi_path.display());
-            bundle_windows::run_post_bundle(&[msi_path.clone()], &effective_win_opts)?;
+            bundle_windows::run_post_bundle(std::slice::from_ref(&msi_path), &effective_win_opts)?;
         }
         _ => {
             println!(

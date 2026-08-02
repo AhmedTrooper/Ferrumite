@@ -44,14 +44,14 @@ impl NoProxyMatcher {
                 rules.push(NoProxyRule::Local);
                 continue;
             }
-            if let Some((addr, prefix)) = token.split_once('/') {
-                if let (Ok(ip), Ok(p)) = (addr.parse::<IpAddr>(), prefix.parse::<u8>()) {
-                    rules.push(NoProxyRule::Cidr {
-                        addr: ip,
-                        prefix: p,
-                    });
-                    continue;
-                }
+            if let Some((addr, prefix)) = token.split_once('/')
+                && let (Ok(ip), Ok(p)) = (addr.parse::<IpAddr>(), prefix.parse::<u8>())
+            {
+                rules.push(NoProxyRule::Cidr {
+                    addr: ip,
+                    prefix: p,
+                });
+                continue;
             }
             if let Ok(ip) = token.parse::<IpAddr>() {
                 rules.push(NoProxyRule::Ip(ip));
@@ -97,17 +97,17 @@ impl NoProxyMatcher {
                     }
                 }
                 NoProxyRule::Ip(ip) => {
-                    if let Ok(parsed) = host.parse::<IpAddr>() {
-                        if &parsed == ip {
-                            return true;
-                        }
+                    if let Ok(parsed) = host.parse::<IpAddr>()
+                        && &parsed == ip
+                    {
+                        return true;
                     }
                 }
                 NoProxyRule::Cidr { addr, prefix } => {
-                    if let Ok(parsed) = host.parse::<IpAddr>() {
-                        if in_cidr(parsed, *addr, *prefix) {
-                            return true;
-                        }
+                    if let Ok(parsed) = host.parse::<IpAddr>()
+                        && in_cidr(parsed, *addr, *prefix)
+                    {
+                        return true;
                     }
                 }
             }

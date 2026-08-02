@@ -30,13 +30,14 @@ pub enum ProcessIdentity {
 
 pub type CommandHandler =
     Arc<dyn Fn(serde_json::Value) -> Result<serde_json::Value, serde_json::Value> + Send + Sync>;
+type IncomingReceiver = mpsc::Receiver<(ProcessIdentity, Vec<u8>)>;
 
 /// Production-ready Inter-Process Communication coordinator sitting directly inside the Main Process loop.
 pub struct FerrumIpcRouter {
     senders: Arc<Mutex<HashMap<ProcessIdentity, IpcSender<Vec<u8>>>>>,
     pub(crate) handlers: Arc<parking_lot::Mutex<HashMap<String, CommandHandler>>>,
     incoming_tx: mpsc::Sender<(ProcessIdentity, Vec<u8>)>,
-    incoming_rx: Arc<Mutex<mpsc::Receiver<(ProcessIdentity, Vec<u8>)>>>,
+    incoming_rx: Arc<Mutex<IncomingReceiver>>,
 }
 
 impl FerrumIpcRouter {

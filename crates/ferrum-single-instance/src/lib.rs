@@ -52,10 +52,8 @@
 pub mod bundle;
 
 use std::io::Write;
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::path::PathBuf;
 
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -524,7 +522,3 @@ mod tests {
         assert_eq!(s.plain, argv);
     }
 }
-
-// Make sure unused imports don't bite us.
-#[allow(dead_code)]
-fn _unused_anchor(_p: &Path, _a: Arc<Mutex<()>>) {}
