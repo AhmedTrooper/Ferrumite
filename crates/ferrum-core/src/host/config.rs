@@ -508,24 +508,28 @@ impl DeepLinksConfig {
         if let Some(b) = &self.bundle_id {
             return b.clone();
         }
-        // Derive from app name: reverse-DNS-ish. Strip non-identifier
-        // chars, lowercase, and prepend `com.ferrumite.`.
-        let slug: String = app_name
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() {
-                    c.to_ascii_lowercase()
-                } else {
-                    '-'
-                }
-            })
-            .collect();
-        let trimmed = slug.trim_matches('-');
-        if trimmed.is_empty() {
-            "com.ferrumite.app".to_string()
-        } else {
-            format!("com.ferrumite.{}", trimmed)
-        }
+        derive_bundle_id(app_name)
+    }
+}
+
+pub fn derive_bundle_id(app_name: &str) -> String {
+    // Derive from app name: reverse-DNS-ish. Strip non-identifier
+    // chars, lowercase, and prepend `com.ferrumite.`.
+    let slug: String = app_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    let trimmed = slug.trim_matches('-');
+    if trimmed.is_empty() {
+        "com.ferrumite.app".to_string()
+    } else {
+        format!("com.ferrumite.{}", trimmed)
     }
 }
 

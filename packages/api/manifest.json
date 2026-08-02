@@ -142,6 +142,7 @@
   ],
   "app": [
     "getLaunchArgs",
+    "getMetadata",
     "onDeepLink",
     "onSecondInstance",
     "quit"
