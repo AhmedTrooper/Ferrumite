@@ -234,6 +234,7 @@ export interface WindowFerrumFs {
 }
 
 export interface WindowFerrumPlugin {
+  importFile: (id: string, destination: string) => Promise<unknown>;
   invoke: (id: string, cmd: string, args?: unknown) => Promise<unknown>;
   kill: (id: string) => Promise<unknown>;
   list: () => Promise<unknown>;

@@ -171,6 +171,7 @@
     "writeText"
   ],
   "plugin": [
+    "importFile",
     "invoke",
     "kill",
     "list"

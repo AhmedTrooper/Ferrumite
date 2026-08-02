@@ -40,6 +40,7 @@ shared_memory = "0.12.4"
 # Windowing & Graphics Engine
 winit = "0.30.0"
 servo = "0.3.0"
+servo-embedder-traits = "0.3.0"
 webrender = "0.68.0"
 raw-window-handle = "0.6.2"
 

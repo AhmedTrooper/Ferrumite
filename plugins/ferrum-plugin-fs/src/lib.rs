@@ -1,44 +1,39 @@
-//! `ferrum-plugin-fs` — file system helpers exposed as a plugin-shaped
-//! API surface.
-//!
-//! Today this crate provides:
-//! - the [`FsPlugin`] struct that implements
-//!   [`ferrum_plugin_api::plugin::FerrumPlugin`] so it slots into the
-//!   existing plugin lifecycle (the host calls `on_load` / `on_unload`
-//!   when the plugin is mounted);
-//! - a small set of pure-Rust helpers
-//!   ([`list_dir`]/[`read_text_file`]/[`write_text_file`]/[`write_bytes`]/[`stat`]) that apps wire
-//!   up through `invoke_handler("fs:list-dir", …)` etc. These helpers
-//!   will move into a `ferrum-plugin-fs` WASM module once the wasmtime
-//!   host plumbing for capability-gated IO is finished, but exposing
-//!   them as plain Rust today keeps the JS API stable while the host
-//!   grows.
-//!
-//! All paths are interpreted relative to the supplied base directory,
-//! and any attempt to traverse outside the base via `..` segments is
-//! rejected with [`FsError::PathTraversal`].
+//! Official filesystem WASM plugin for Ferrumite.
 
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
-use ferrum_plugin_api::context::PluginContext;
-use ferrum_plugin_api::plugin::FerrumPlugin;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-/// Errors raised by the FS plugin helpers.
-#[derive(Debug, Error, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+const MAX_TEXT_READ_BYTES: u64 = 48 * 1024;
+const MAX_BINARY_READ_BYTES: u64 = 12 * 1024;
+const MAX_DIRECTORY_ENTRIES: usize = 128;
+
+#[derive(Debug, Error, Serialize, PartialEq, Eq)]
+#[serde(tag = "kind", content = "message", rename_all = "snake_case")]
 pub enum FsError {
-    #[error("path traversal rejected: {0}")]
+    #[error("path is outside the plugin data directory: {0}")]
     PathTraversal(String),
-    #[error("not found: {0}")]
+    #[error("path was not found: {0}")]
     NotFound(String),
-    #[error("io error: {0}")]
+    #[error("resource exceeds the bounded plugin response limit: {0}")]
+    ResourceLimit(String),
+    #[error("invalid request: {0}")]
+    InvalidRequest(String),
+    #[error("I/O error: {0}")]
     Io(String),
 }
 
-/// One entry returned by [`list_dir`].
+#[derive(Debug, Deserialize)]
+struct FsRequest {
+    operation: String,
+    #[serde(default)]
+    path: String,
+    content: Option<String>,
+    bytes: Option<Vec<u8>>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct DirEntry {
     pub name: String,
@@ -48,66 +43,6 @@ pub struct DirEntry {
     pub size: u64,
 }
 
-/// Sandboxed `ls`-style listing. `base` is the directory the caller is
-/// allowed to inspect; `relative` is appended to `base` and normalized
-/// before any IO.
-pub fn list_dir(base: &Path, relative: &str) -> Result<Vec<DirEntry>, FsError> {
-    let full = resolve_within(base, relative)?;
-    let rd = fs::read_dir(&full).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => FsError::NotFound(full.display().to_string()),
-        _ => FsError::Io(e.to_string()),
-    })?;
-    let mut out = Vec::new();
-    for ent in rd {
-        let ent = match ent {
-            Ok(e) => e,
-            Err(e) => return Err(FsError::Io(e.to_string())),
-        };
-        let meta = match ent.metadata() {
-            Ok(m) => m,
-            Err(e) => return Err(FsError::Io(e.to_string())),
-        };
-        out.push(DirEntry {
-            name: ent.file_name().to_string_lossy().into_owned(),
-            path: ent.path().to_string_lossy().into_owned(),
-            is_dir: meta.is_dir(),
-            is_file: meta.is_file(),
-            size: meta.len(),
-        });
-    }
-    out.sort_by(|a, b| a.name.cmp(&b.name));
-    Ok(out)
-}
-
-/// Read a small text file as UTF-8. Returns `FsError::Io` on any
-/// decoding error so the caller can surface a useful message to JS.
-pub fn read_text_file(base: &Path, relative: &str) -> Result<String, FsError> {
-    let full = resolve_within(base, relative)?;
-    fs::read_to_string(&full).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => FsError::NotFound(full.display().to_string()),
-        _ => FsError::Io(e.to_string()),
-    })
-}
-
-/// Write a string to a file as UTF-8, creating or truncating it.
-pub fn write_text_file(base: &Path, relative: &str, content: String) -> Result<(), FsError> {
-    let full = resolve_within(base, relative)?;
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent).map_err(|e| FsError::Io(e.to_string()))?;
-    }
-    fs::write(&full, content.as_bytes()).map_err(|e| FsError::Io(e.to_string()))
-}
-
-/// Write raw bytes to a file, creating or truncating it.
-pub fn write_bytes(base: &Path, relative: &str, bytes: Vec<u8>) -> Result<(), FsError> {
-    let full = resolve_within(base, relative)?;
-    if let Some(parent) = full.parent() {
-        fs::create_dir_all(parent).map_err(|e| FsError::Io(e.to_string()))?;
-    }
-    fs::write(&full, &bytes).map_err(|e| FsError::Io(e.to_string()))
-}
-
-/// `stat`-like summary for a single path.
 #[derive(Debug, Serialize)]
 pub struct FileStat {
     pub path: String,
@@ -116,176 +51,338 @@ pub struct FileStat {
     pub size: u64,
 }
 
+pub fn list_dir(base: &Path, relative: &str) -> Result<Vec<DirEntry>, FsError> {
+    let full = resolve_existing(base, relative)?;
+    let entries = fs::read_dir(&full).map_err(|error| map_io(error, &full))?;
+    let mut result = Vec::new();
+    for entry in entries {
+        if result.len() == MAX_DIRECTORY_ENTRIES {
+            return Err(FsError::ResourceLimit(format!(
+                "directory contains more than {MAX_DIRECTORY_ENTRIES} entries"
+            )));
+        }
+        let entry = entry.map_err(|error| FsError::Io(error.to_string()))?;
+        let metadata = entry
+            .metadata()
+            .map_err(|error| FsError::Io(error.to_string()))?;
+        result.push(DirEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            path: relative_result_path(base, &entry.path()),
+            is_dir: metadata.is_dir(),
+            is_file: metadata.is_file(),
+            size: metadata.len(),
+        });
+    }
+    result.sort_by(|left, right| left.name.cmp(&right.name));
+    Ok(result)
+}
+
+pub fn read_text_file(base: &Path, relative: &str) -> Result<String, FsError> {
+    let full = resolve_existing(base, relative)?;
+    enforce_read_limit(&full, MAX_TEXT_READ_BYTES)?;
+    fs::read_to_string(&full).map_err(|error| map_io(error, &full))
+}
+
+pub fn read_bytes(base: &Path, relative: &str) -> Result<Vec<u8>, FsError> {
+    let full = resolve_existing(base, relative)?;
+    enforce_read_limit(&full, MAX_BINARY_READ_BYTES)?;
+    fs::read(&full).map_err(|error| map_io(error, &full))
+}
+
+pub fn write_text_file(base: &Path, relative: &str, content: &str) -> Result<(), FsError> {
+    write_file(base, relative, content.as_bytes())
+}
+
+pub fn write_bytes(base: &Path, relative: &str, bytes: &[u8]) -> Result<(), FsError> {
+    write_file(base, relative, bytes)
+}
+
 pub fn stat(base: &Path, relative: &str) -> Result<FileStat, FsError> {
-    let full = resolve_within(base, relative)?;
-    let meta = fs::metadata(&full).map_err(|e| match e.kind() {
-        std::io::ErrorKind::NotFound => FsError::NotFound(full.display().to_string()),
-        _ => FsError::Io(e.to_string()),
-    })?;
+    let full = resolve_existing(base, relative)?;
+    let metadata = fs::metadata(&full).map_err(|error| map_io(error, &full))?;
     Ok(FileStat {
-        path: full.to_string_lossy().into_owned(),
-        is_dir: meta.is_dir(),
-        is_file: meta.is_file(),
-        size: meta.len(),
+        path: relative_result_path(base, &full),
+        is_dir: metadata.is_dir(),
+        is_file: metadata.is_file(),
+        size: metadata.len(),
     })
 }
 
-/// Reject any path that contains a `..` segment after normalization,
-/// so a malicious caller can't `../../etc/passwd` out of `base`.
-fn resolve_within(base: &Path, relative: &str) -> Result<PathBuf, FsError> {
-    let rel = Path::new(relative);
-    for c in rel.components() {
-        if matches!(c, Component::ParentDir) {
-            return Err(FsError::PathTraversal(relative.to_string()));
+pub fn execute(base: &Path, input: &[u8]) -> Result<serde_json::Value, FsError> {
+    let request: FsRequest = serde_json::from_slice(input)
+        .map_err(|error| FsError::InvalidRequest(error.to_string()))?;
+    match request.operation.as_str() {
+        "list" => {
+            list_dir(base, &request.path).map(|entries| serde_json::json!({ "entries": entries }))
+        }
+        "read_text" => read_text_file(base, &request.path)
+            .map(|content| serde_json::json!({ "content": content })),
+        "read_bytes" => {
+            read_bytes(base, &request.path).map(|bytes| serde_json::json!({ "bytes": bytes }))
+        }
+        "write_text" => {
+            let content = request
+                .content
+                .ok_or_else(|| FsError::InvalidRequest("content is required".into()))?;
+            write_text_file(base, &request.path, &content)
+                .map(|()| serde_json::json!({ "ok": true }))
+        }
+        "write_bytes" => {
+            let bytes = request
+                .bytes
+                .ok_or_else(|| FsError::InvalidRequest("bytes is required".into()))?;
+            write_bytes(base, &request.path, &bytes).map(|()| serde_json::json!({ "ok": true }))
+        }
+        "stat" => stat(base, &request.path).map(|stat| serde_json::json!({ "stat": stat })),
+        operation => Err(FsError::InvalidRequest(format!(
+            "unsupported operation: {operation}"
+        ))),
+    }
+}
+
+fn validate_relative(relative: &str) -> Result<&Path, FsError> {
+    let path = Path::new(relative);
+    if path.is_absolute()
+        || path
+            .components()
+            .any(|component| matches!(component, Component::ParentDir | Component::Prefix(_)))
+    {
+        return Err(FsError::PathTraversal(relative.to_string()));
+    }
+    Ok(path)
+}
+
+fn canonical_base(base: &Path) -> Result<PathBuf, FsError> {
+    fs::canonicalize(base).map_err(|error| map_io(error, base))
+}
+
+fn resolve_existing(base: &Path, relative: &str) -> Result<PathBuf, FsError> {
+    let relative = validate_relative(relative)?;
+    let base = canonical_base(base)?;
+    let full = fs::canonicalize(base.join(relative))
+        .map_err(|error| map_io(error, &base.join(relative)))?;
+    if !full.starts_with(&base) {
+        return Err(FsError::PathTraversal(relative.display().to_string()));
+    }
+    Ok(full)
+}
+
+fn write_file(base: &Path, relative: &str, bytes: &[u8]) -> Result<(), FsError> {
+    let relative = validate_relative(relative)?;
+    if relative.as_os_str().is_empty() {
+        return Err(FsError::InvalidRequest("path is required".into()));
+    }
+    let base = canonical_base(base)?;
+    let relative_parent = relative.parent().unwrap_or_else(|| Path::new(""));
+    let mut parent = base.clone();
+    for component in relative_parent.components() {
+        parent.push(component.as_os_str());
+        match fs::create_dir(&parent) {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(FsError::Io(error.to_string())),
+        }
+        parent = fs::canonicalize(&parent).map_err(|error| map_io(error, &parent))?;
+        if !parent.starts_with(&base) {
+            return Err(FsError::PathTraversal(relative.display().to_string()));
         }
     }
-    Ok(base.join(rel))
-}
-
-pub struct FsPlugin {
-    base_dir: PathBuf,
-}
-
-impl FsPlugin {
-    pub fn new(base_dir: impl Into<PathBuf>) -> Self {
-        Self {
-            base_dir: base_dir.into(),
+    let file_name = relative
+        .file_name()
+        .ok_or_else(|| FsError::InvalidRequest("path must name a file".into()))?;
+    let destination = parent.join(file_name);
+    if destination.exists() {
+        let canonical_destination =
+            fs::canonicalize(&destination).map_err(|error| map_io(error, &destination))?;
+        if !canonical_destination.starts_with(&base) {
+            return Err(FsError::PathTraversal(relative.display().to_string()));
         }
     }
+    fs::write(destination, bytes).map_err(|error| FsError::Io(error.to_string()))
+}
 
-    pub fn base_dir(&self) -> &Path {
-        &self.base_dir
+fn enforce_read_limit(path: &Path, limit: u64) -> Result<(), FsError> {
+    let size = fs::metadata(path)
+        .map_err(|error| map_io(error, path))?
+        .len();
+    if size > limit {
+        Err(FsError::ResourceLimit(format!(
+            "file is {size} bytes; limit is {limit} bytes"
+        )))
+    } else {
+        Ok(())
     }
 }
 
-impl Default for FsPlugin {
-    fn default() -> Self {
-        Self::new(PathBuf::from("."))
-    }
+fn relative_result_path(base: &Path, path: &Path) -> String {
+    let canonical_base = fs::canonicalize(base).unwrap_or_else(|_| base.to_path_buf());
+    path.strip_prefix(canonical_base)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .into_owned()
 }
 
-impl FerrumPlugin for FsPlugin {
-    fn on_load(&self, ctx: PluginContext) {
-        println!(
-            "[FsPlugin] loaded (plugin_id={}, token={}, base_dir={})",
-            ctx.plugin_id(),
-            ctx.token(),
-            self.base_dir.display()
-        );
-    }
-
-    fn on_unload(&self, ctx: PluginContext) {
-        println!("[FsPlugin] unloaded (plugin_id={})", ctx.plugin_id());
+fn map_io(error: std::io::Error, path: &Path) -> FsError {
+    if error.kind() == std::io::ErrorKind::NotFound {
+        FsError::NotFound(path.display().to_string())
+    } else {
+        FsError::Io(error.to_string())
     }
 }
 
 #[cfg(target_arch = "wasm32")]
 #[unsafe(no_mangle)]
-pub extern "C" fn run_simple(ptr: i32, len: i32) -> i32 {
-    let payload = unsafe { std::slice::from_raw_parts(ptr as *const u8, len as usize) };
-    let json: serde_json::Value = match serde_json::from_slice(payload) {
-        Ok(v) => v,
-        Err(_) => return 0,
-    };
-
-    let path = json
-        .get("path")
-        .and_then(|v| v.as_str())
-        .unwrap_or("test.txt");
-    let content = json
-        .get("content")
-        .and_then(|v| v.as_str())
-        .unwrap_or("hello");
-
-    // Write to the WASI preopened temp dir
-    let _ = write_text_file(std::path::Path::new("/tmp"), path, content.to_string());
-
-    let res = b"{\"ok\":true}";
-    unsafe {
-        std::ptr::copy_nonoverlapping(res.as_ptr(), ptr as *mut u8, res.len());
+pub extern "C" fn run(ptr: i32, len: i32, out_ptr: i32, out_cap: i32) -> i32 {
+    let input = unsafe { std::slice::from_raw_parts(ptr as *const u8, len.max(0) as usize) };
+    let base = std::env::var_os("FERRUM_APP_DATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("/tmp"));
+    match execute(&base, input) {
+        Ok(value) => write_json(out_ptr, out_cap, &value),
+        Err(error) => write_json(out_ptr, out_cap, &serde_json::json!({ "error": error })),
     }
-    res.len() as i32
+}
+
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ferrum_alloc(len: i32) -> i32 {
+    let mut buffer = Vec::<u8>::with_capacity(len.max(0) as usize);
+    let ptr = buffer.as_mut_ptr();
+    std::mem::forget(buffer);
+    ptr as i32
+}
+
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ferrum_dealloc(ptr: i32, len: i32) {
+    if ptr > 0 && len > 0 {
+        unsafe {
+            drop(Vec::from_raw_parts(ptr as *mut u8, 0, len as usize));
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn write_json<T: Serialize>(ptr: i32, cap: i32, value: &T) -> i32 {
+    let mut bytes = serde_json::to_vec(value)
+        .unwrap_or_else(|_| b"{\"error\":{\"kind\":\"serialization\"}}".to_vec());
+    let capacity = cap.max(0) as usize;
+    if bytes.len() > capacity {
+        bytes = b"{\"error\":{\"kind\":\"response_too_large\"}}".to_vec();
+    }
+    if bytes.len() > capacity {
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+    }
+    bytes.len() as i32
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     fn fixture() -> tempfile::TempDir {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let mut f = fs::File::create(dir.path().join("hello.txt")).unwrap();
-        writeln!(f, "hello ferrumite").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("hello.txt"), "hello ferrumite").unwrap();
         fs::create_dir(dir.path().join("nested")).unwrap();
-        fs::write(dir.path().join("nested").join("inside.txt"), "nested body").unwrap();
+        fs::write(dir.path().join("nested/inside.txt"), "nested body").unwrap();
         dir
     }
 
     #[test]
-    fn list_dir_returns_sorted_entries() {
+    fn executes_all_fs_operations() {
         let dir = fixture();
-        let entries = list_dir(dir.path(), ".").expect("list");
-        assert!(entries.iter().any(|e| e.name == "hello.txt"));
-        assert!(entries.iter().any(|e| e.name == "nested" && e.is_dir));
+        let write = execute(
+            dir.path(),
+            br#"{"operation":"write_text","path":"state/value.txt","content":"saved"}"#,
+        )
+        .unwrap();
+        assert_eq!(write, serde_json::json!({ "ok": true }));
+        let read = execute(
+            dir.path(),
+            br#"{"operation":"read_text","path":"state/value.txt"}"#,
+        )
+        .unwrap();
+        assert_eq!(read, serde_json::json!({ "content": "saved" }));
+        let bytes = execute(
+            dir.path(),
+            br#"{"operation":"write_bytes","path":"state/raw.bin","bytes":[0,1,255]}"#,
+        )
+        .unwrap();
+        assert_eq!(bytes, serde_json::json!({ "ok": true }));
+        assert_eq!(
+            execute(
+                dir.path(),
+                br#"{"operation":"read_bytes","path":"state/raw.bin"}"#
+            )
+            .unwrap(),
+            serde_json::json!({ "bytes": [0, 1, 255] })
+        );
+        assert!(
+            execute(dir.path(), br#"{"operation":"list","path":"state"}"#).unwrap()["entries"]
+                .is_array()
+        );
+        assert_eq!(
+            execute(
+                dir.path(),
+                br#"{"operation":"stat","path":"state/value.txt"}"#
+            )
+            .unwrap()["stat"]["is_file"],
+            true
+        );
     }
 
     #[test]
-    fn list_dir_reads_nested_relative_path() {
+    fn rejects_parent_absolute_and_symlink_escape() {
         let dir = fixture();
-        let entries = list_dir(dir.path(), "nested").expect("nested");
-        assert_eq!(entries.len(), 1);
-        assert_eq!(entries[0].name, "inside.txt");
+        assert!(matches!(
+            read_text_file(dir.path(), "../secret"),
+            Err(FsError::PathTraversal(_))
+        ));
+        assert!(matches!(
+            read_text_file(dir.path(), "/etc/passwd"),
+            Err(FsError::PathTraversal(_))
+        ));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink("/etc", dir.path().join("escape")).unwrap();
+            assert!(matches!(
+                read_text_file(dir.path(), "escape/passwd"),
+                Err(FsError::PathTraversal(_))
+            ));
+            assert!(matches!(
+                write_text_file(dir.path(), "escape/ferrumite-test", "denied"),
+                Err(FsError::PathTraversal(_))
+            ));
+        }
     }
 
     #[test]
-    fn parent_dir_traversal_rejected() {
+    fn bounds_file_reads() {
         let dir = fixture();
-        let err = list_dir(dir.path(), "../etc").unwrap_err();
-        assert!(matches!(err, FsError::PathTraversal(_)));
+        fs::write(
+            dir.path().join("large.bin"),
+            vec![0; MAX_BINARY_READ_BYTES as usize + 1],
+        )
+        .unwrap();
+        assert!(matches!(
+            read_bytes(dir.path(), "large.bin"),
+            Err(FsError::ResourceLimit(_))
+        ));
     }
 
     #[test]
-    fn read_text_file_roundtrip() {
+    fn rejects_invalid_requests() {
         let dir = fixture();
-        let body = read_text_file(dir.path(), "hello.txt").expect("read");
-        assert!(body.contains("hello ferrumite"));
-    }
-
-    #[test]
-    fn read_missing_returns_not_found() {
-        let dir = fixture();
-        let err = read_text_file(dir.path(), "missing.txt").unwrap_err();
-        assert!(matches!(err, FsError::NotFound(_)));
-    }
-
-    #[test]
-    fn stat_reports_size() {
-        let dir = fixture();
-        let s = stat(dir.path(), "hello.txt").expect("stat");
-        assert!(s.is_file);
-        assert!(s.size > 0);
-    }
-
-    #[test]
-    fn write_text_creates_file_and_parent_dirs() {
-        let dir = fixture();
-        write_text_file(dir.path(), "new/deep/file.txt", "content".to_string()).expect("write");
-        let body = read_text_file(dir.path(), "new/deep/file.txt").expect("read");
-        assert_eq!(body, "content");
-    }
-
-    #[test]
-    fn write_bytes_overwrites_existing_file() {
-        let dir = fixture();
-        write_bytes(dir.path(), "hello.txt", vec![65, 66, 67]).expect("write");
-        let body = read_text_file(dir.path(), "hello.txt").expect("read");
-        assert_eq!(body, "ABC");
-    }
-
-    #[test]
-    fn write_rejected_on_parent_traversal() {
-        let dir = fixture();
-        let err = write_text_file(dir.path(), "../hack.txt", "evil".to_string()).unwrap_err();
-        assert!(matches!(err, FsError::PathTraversal(_)));
+        assert!(matches!(
+            execute(dir.path(), br#"{"operation":"write_text","path":"x"}"#),
+            Err(FsError::InvalidRequest(_))
+        ));
+        assert!(matches!(
+            execute(dir.path(), br#"{"operation":"remove","path":"x"}"#),
+            Err(FsError::InvalidRequest(_))
+        ));
     }
 }

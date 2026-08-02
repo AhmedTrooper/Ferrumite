@@ -141,7 +141,6 @@ pub fn run_plugin_worker(
     //    sharing internal state with another's.
     let mut config = Config::new();
     config.consume_fuel(true);
-    config.epoch_interruption(true);
     let engine = Engine::new(&config)?;
 
     // 4. Load the WASM module. Missing file → bubble error up so the
@@ -191,9 +190,7 @@ pub fn run_plugin_worker(
     // Give each plugin a durable, isolated data directory. The guest
     // sees it as `/tmp` for ABI compatibility and receives the same
     // path through `FERRUM_APP_DATA`.
-    let plugin_data_dir = crate::window_state::app_data_dir()
-        .join("plugins")
-        .join(format!("{:016x}", stable_hash(plugin_id)));
+    let plugin_data_dir = plugin_data_dir(plugin_id);
     std::fs::create_dir_all(&plugin_data_dir)?;
     let mut builder = WasiCtxBuilder::new();
     builder
@@ -355,9 +352,34 @@ fn invoke_export(
 
     // Try the `run` ABI first.
     if let Ok(typed) = func.typed::<(i32, i32, i32, i32), i32>(&*store) {
-        let in_ptr: i32 = 0;
-        let out_ptr: i32 = payload.len() as i32 + 16; // 16-byte alignment gap
         let out_cap: i32 = 64 * 1024;
+        let Some(alloc) = instance
+            .get_func(&mut *store, "ferrum_alloc")
+            .and_then(|func| func.typed::<i32, i32>(&*store).ok())
+        else {
+            return (false, b"plugin `run` ABI requires `ferrum_alloc`".to_vec());
+        };
+        let input_capacity = payload.len().max(1) as i32;
+        let in_ptr = match alloc.call(&mut *store, input_capacity) {
+            Ok(ptr) if ptr > 0 => ptr,
+            Ok(_) => return (false, b"plugin input allocation failed".to_vec()),
+            Err(error) => {
+                return (
+                    false,
+                    format!("plugin input allocation trapped: {error}").into_bytes(),
+                );
+            }
+        };
+        let out_ptr = match alloc.call(&mut *store, out_cap) {
+            Ok(ptr) if ptr > 0 => ptr,
+            Ok(_) => return (false, b"plugin output allocation failed".to_vec()),
+            Err(error) => {
+                return (
+                    false,
+                    format!("plugin output allocation trapped: {error}").into_bytes(),
+                );
+            }
+        };
         if let Err(e) = memory.write(&mut *store, in_ptr as usize, payload) {
             return (false, format!("memory write failed: {e:?}").into_bytes());
         }
@@ -376,7 +398,7 @@ fn invoke_export(
             Err(e) => {
                 return (
                     false,
-                    format!("export '{}' trap: {e}", command).into_bytes(),
+                    format!("export '{}' trap: {e:?}", command).into_bytes(),
                 );
             }
         }
@@ -429,6 +451,14 @@ fn stable_hash(s: &str) -> u64 {
         h = h.wrapping_mul(0x100000001b3);
     }
     h
+}
+
+/// Returns the durable private data directory shared by the host-side
+/// import bridge and the worker-side WASI preopen.
+pub fn plugin_data_dir(plugin_id: &str) -> std::path::PathBuf {
+    crate::window_state::app_data_dir()
+        .join("plugins")
+        .join(format!("{:016x}", stable_hash(plugin_id)))
 }
 
 #[cfg(test)]

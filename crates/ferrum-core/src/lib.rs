@@ -28,9 +28,7 @@ pub use commands::http::register_http_commands;
 pub use commands::menu_bridge::register_menu_bridge_commands;
 pub use commands::os::{install_notification_event_forwarder, register_os_commands};
 pub use commands::plugin::register_plugin_commands;
-pub use commands::process::{
-    install_process_event_forwarder, register_process_commands,
-};
+pub use commands::process::{install_process_event_forwarder, register_process_commands};
 pub use commands::proxy::register_proxy_commands;
 pub use commands::shell::register_shell_commands;
 pub use commands::shm::register_shm_commands;
@@ -240,7 +238,13 @@ impl FerrumEngineCore {
         register_font_commands(&router);
 
         let plugin_workers = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
-        register_plugin_commands(&router, Arc::clone(&plugin_workers));
+        register_plugin_commands(
+            &router,
+            Arc::clone(&plugin_workers),
+            Arc::clone(&os_services.dialogs),
+            Arc::clone(&config),
+            Arc::clone(&enforcer),
+        );
 
         Ok(Self {
             router,
@@ -313,7 +317,13 @@ impl FerrumEngineCore {
         let fs_watchers = fs_watcher::FsWatcherRegistry::new();
 
         let plugin_workers = Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new()));
-        register_plugin_commands(&router, Arc::clone(&plugin_workers));
+        register_plugin_commands(
+            &router,
+            Arc::clone(&plugin_workers),
+            Arc::clone(&os_services.dialogs),
+            Arc::new(config.clone()),
+            Arc::clone(&enforcer),
+        );
         register_http_commands(&router, &enforcer, &proxy_registry);
         register_font_commands(&router);
 
@@ -732,6 +742,11 @@ impl FerrumEngineCore {
                                         &framed,
                                     ).await;
                                 }
+                                ferrum_ipc_protocol::messages::MessageType::WebViewConsole => {
+                                    if let Ok(console) = serde_json::from_slice::<ferrum_ipc_protocol::messages::WebViewConsolePayload>(payload) {
+                                        println!("[WebView][{}][{}] {}", console.level, console.window_label, console.message);
+                                    }
+                                }
                                 ferrum_ipc_protocol::messages::MessageType::TrayEvent => {
                                     // P-06: the App process forwards
                                     // tray-icon interactions (clicks,
@@ -840,12 +855,14 @@ impl FerrumEngineCore {
                                             // otherwise we pass them
                                             // through as a string
                                             // inside `{ok}`.
-                                            let envelope = match serde_json::from_slice::<serde_json::Value>(&resp.payload) {
-                                                Ok(v) => serde_json::json!({ "ok": v }),
-                                                Err(_) => {
-                                                    let s = String::from_utf8_lossy(&resp.payload).to_string();
-                                                    serde_json::json!({ "ok": s })
-                                                }
+                                            let value = serde_json::from_slice::<serde_json::Value>(&resp.payload)
+                                                .unwrap_or_else(|_| serde_json::Value::String(
+                                                    String::from_utf8_lossy(&resp.payload).to_string()
+                                                ));
+                                            let envelope = if resp.success {
+                                                serde_json::json!({ "ok": value })
+                                            } else {
+                                                serde_json::json!({ "err": value })
                                             };
                                             let envelope_bytes = serde_json::to_vec(&envelope)
                                                 .unwrap_or_else(|_| b"{\"err\":\"PluginResponse serialise failed\"}".to_vec());
@@ -869,6 +886,40 @@ impl FerrumEngineCore {
                                             eprintln!(
                                                 "[Main] PluginResponse: bad JSON payload: {e}"
                                             );
+                                        }
+                                    }
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::PluginWorkerResult => {
+                                    match bincode::deserialize::<ferrum_ipc_protocol::messages::PluginWorkerResultPayload>(payload) {
+                                        Ok(result) => {
+                                            let value = serde_json::from_slice::<serde_json::Value>(&result.payload)
+                                                .unwrap_or_else(|_| serde_json::Value::String(
+                                                    String::from_utf8_lossy(&result.payload).to_string()
+                                                ));
+                                            let envelope = if result.success {
+                                                serde_json::json!({ "ok": value })
+                                            } else {
+                                                serde_json::json!({ "err": value })
+                                            };
+                                            let envelope_bytes = serde_json::to_vec(&envelope)
+                                                .unwrap_or_else(|_| b"{\"err\":\"Plugin result serialise failed\"}".to_vec());
+                                            let reply_header = ferrum_ipc_protocol::messages::MessageHeader::new(
+                                                ferrum_ipc_protocol::messages::MessageType::CommandResponse,
+                                                result.request_id as u32,
+                                                0,
+                                                0,
+                                                envelope_bytes.len() as u32,
+                                            );
+                                            if let Err(error) = router.dispatch_packet(
+                                                ProcessIdentity::App,
+                                                &reply_header,
+                                                &envelope_bytes,
+                                            ).await {
+                                                eprintln!("[Main] PluginWorkerResult dispatch failed: {error:?}");
+                                            }
+                                        }
+                                        Err(error) => {
+                                            eprintln!("[Main] PluginWorkerResult decode failed: {error}");
                                         }
                                     }
                                 }
@@ -1040,13 +1091,12 @@ mod tests {
         std::fs::create_dir_all(root.join("fonts/brand family")).unwrap();
         std::fs::write(root.join("fonts/brand family/Regular.woff2"), b"font").unwrap();
 
-        let url =
-            crate::commands::font::resolve_bundle_font_url_from(
-                "fonts/brand family/Regular.woff2",
-                &root,
-                "ferrum://app",
-            )
-            .unwrap();
+        let url = crate::commands::font::resolve_bundle_font_url_from(
+            "fonts/brand family/Regular.woff2",
+            &root,
+            "ferrum://app",
+        )
+        .unwrap();
         assert_eq!(url, "ferrum://app/fonts/brand%20family/Regular%2Ewoff2");
         assert!(
             crate::commands::font::resolve_bundle_font_url_from(

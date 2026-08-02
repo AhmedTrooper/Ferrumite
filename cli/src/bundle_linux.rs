@@ -1043,10 +1043,8 @@ mod tests {
     /// and the runtime config.
     #[test]
     fn p09_appimage_staging_tree_has_required_files() {
-        let tmp = std::env::temp_dir().join(format!(
-            "ferrumite-bundle-linux-p09-{}",
-            std::process::id()
-        ));
+        let tmp =
+            std::env::temp_dir().join(format!("ferrumite-bundle-linux-p09-{}", std::process::id()));
         let _ = fs::remove_dir_all(&tmp);
         let stage = tmp.join("stage");
         let bin = stage.join("bin");
@@ -1062,7 +1060,11 @@ mod tests {
             fs::set_permissions(bin.join("myapp"), fs::Permissions::from_mode(0o755)).unwrap();
         }
         fs::write(bin.join("ferrum-helper"), "#!/bin/sh\n").unwrap();
-        fs::write(stage.join("AppRun"), "#!/bin/sh\nexec $HERE/bin/myapp \"$@\"\n").unwrap();
+        fs::write(
+            stage.join("AppRun"),
+            "#!/bin/sh\nexec $HERE/bin/myapp \"$@\"\n",
+        )
+        .unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -1078,10 +1080,7 @@ mod tests {
         assert!(stage.join("AppRun").exists(), "AppRun missing");
         assert!(stage.join("myapp.desktop").exists(), ".desktop missing");
         assert!(stage.join("myapp.png").exists(), "icon missing");
-        assert!(
-            stage.join("ferrum.config.json").exists(),
-            "config missing"
-        );
+        assert!(stage.join("ferrum.config.json").exists(), "config missing");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

@@ -1,7 +1,8 @@
-# Standard SQLite and KV plugins
+# Standard filesystem, SQLite, and KV plugins
 
-Ferrumite ships two first-party persistence plugins:
+Ferrumite ships three first-party WASM plugins:
 
+- `ferrum-plugin-fs` provides bounded file reads, writes, directory listings, and metadata.
 - `ferrum-plugin-sqlite` provides SQLite `execute` and `query` operations.
 - `ferrum-plugin-kv` provides persistent JSON `get`, `set`, `delete`, and `keys` operations.
 
@@ -15,9 +16,10 @@ Install the Rust target:
 rustup target add wasm32-wasip1
 ```
 
-The KV plugin is pure Rust:
+The filesystem and KV plugins are pure Rust:
 
 ```bash
+cargo build --release --target wasm32-wasip1 -p ferrum-plugin-fs
 cargo build --release --target wasm32-wasip1 -p ferrum-plugin-kv
 ```
 
@@ -39,6 +41,11 @@ Add the artifacts to `ferrum.config.json` with no host capabilities. The workers
     "strict": true,
     "instances": [
       {
+        "id": "ferrum-plugin-fs",
+        "path": "target/wasm32-wasip1/release/ferrum_plugin_fs.wasm",
+        "permissions": []
+      },
+      {
         "id": "ferrum-plugin-sqlite",
         "path": "target/wasm32-wasip1/release/ferrum_plugin_sqlite.wasm",
         "permissions": []
@@ -52,6 +59,29 @@ Add the artifacts to `ferrum.config.json` with no host capabilities. The workers
   }
 }
 ```
+
+## Filesystem
+
+Write and read data inside the plugin's isolated directory:
+
+```js
+await window.ferrum.plugin.invoke("ferrum-plugin-fs", "run", {
+  operation: "write_text",
+  path: "settings/theme.txt",
+  content: "dark"
+});
+
+const result = await window.ferrum.plugin.invoke("ferrum-plugin-fs", "run", {
+  operation: "read_text",
+  path: "settings/theme.txt"
+});
+```
+
+The supported operations are `list`, `read_text`, `read_bytes`, `write_text`,
+`write_bytes`, and `stat`. All paths are relative; absolute paths, `..`, and
+symlink escapes are rejected. Text reads are limited to 48 KiB, binary reads
+to 12 KiB after JSON expansion, and listings to 128 entries to remain within
+the bounded worker response buffer.
 
 ## SQLite
 

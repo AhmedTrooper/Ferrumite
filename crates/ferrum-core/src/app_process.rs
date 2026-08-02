@@ -21,11 +21,12 @@ use ferrum_ipc_protocol::codec::serialize_header;
 use ferrum_ipc_protocol::messages::{
     CloseConfirmPayload, CommandRequest, ConfigChangeWireOrigin, ConfigChangedPayload, ConfigScope,
     HandshakeMessage, MessageHeader, MessageType, NotificationEventPayload, ProcessEventPayload,
-    SecurityPolicyPayload, WindowCommandPayload, WindowConfig, WindowCreatePayload,
-    WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
+    SecurityPolicyPayload, WebViewConsolePayload, WindowCommandPayload, WindowConfig,
+    WindowCreatePayload, WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
 
+use embedder_traits::ConsoleLogLevel;
 use servo::protocol_handler::ProtocolRegistry;
 use servo::{
     InputEvent, Key, KeyboardEvent, MouseButton, MouseButtonAction, MouseButtonEvent,
@@ -2492,6 +2493,34 @@ impl WindowDelegate {
 }
 
 impl WebViewDelegate for WindowDelegate {
+    fn show_console_message(&self, _webview: WebView, level: ConsoleLogLevel, message: String) {
+        const MAX_CONSOLE_MESSAGE_BYTES: usize = 16 * 1024;
+        let mut bounded = message;
+        if bounded.len() > MAX_CONSOLE_MESSAGE_BYTES {
+            let boundary = bounded
+                .char_indices()
+                .map(|(index, _)| index)
+                .take_while(|index| *index <= MAX_CONSOLE_MESSAGE_BYTES)
+                .last()
+                .unwrap_or(0);
+            bounded.truncate(boundary);
+            bounded.push_str("...[truncated]");
+        }
+        let level = format!("{level:?}").to_ascii_lowercase();
+        let payload = WebViewConsolePayload {
+            window_label: self.window_label.clone(),
+            level,
+            message: bounded,
+        };
+        if let Ok(bytes) = serde_json::to_vec(&payload) {
+            let header =
+                MessageHeader::new(MessageType::WebViewConsole, 0, 0, 0, bytes.len() as u32);
+            let mut packet = serialize_header(&header).to_vec();
+            packet.extend_from_slice(&bytes);
+            let _ = self.shared.main_sender.send(packet);
+        }
+    }
+
     fn notify_new_frame_ready(&self, _webview: WebView) {
         // First-Frame Auto-Reveal
         if !self.first_frame_seen.swap(true, Ordering::AcqRel) {

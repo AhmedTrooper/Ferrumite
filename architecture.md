@@ -214,7 +214,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE (first vertical)` — `ferrum-plugin-fs` is now a real `wasm32-wasip1` guest using the standard bounded `run` ABI. It supports list/read/write/stat operations inside the worker's durable preopened directory, rejects absolute paths, parent traversal, and symlink escapes, and bounds text reads, binary reads, and directory listings to the fixed worker response buffer. Plugin worker failures now preserve `success` through broker → Main so JavaScript rejects traps and missing exports instead of resolving them as strings. KV/SQLite already use the same guest ABI; signed plugin distribution remains future ecosystem work. |
 | **Why** | Strategic differentiator vs Tauri (in-process plugins) and Electron (Node). `ferrum-plugin-fs` comments admit helpers are plain Rust “until wasmtime host plumbing for capability-gated IO is finished.” KV/SQLite are solid pure logic but must be **loadable, permissioned, fuel-bounded** guests end-to-end like the README claims. |
 | **How to solve** | Finish one vertical: **fs plugin as WASM** loaded via PluginBroker/Worker with enforcer path checks; document build (`wasm32-wasip1`); config instances already in `ferrum.config.json`. KV/SQLite follow same template. No marketplace yet — **signed local plugins** only in 10 days. |
 | **Primary files** | `plugins/ferrum-plugin-{fs,kv,sqlite}/`, `crates/ferrum-core/src/plugin_{host,worker}/`, `crates/ferrum-plugin-api/`, `cli/src/npm_plugins.rs` |

@@ -2008,10 +2008,7 @@ mod tests {
 
     #[test]
     fn p26_invoke_error_constructors() {
-        assert_eq!(
-            InvokeError::permission_denied("fs:write").code,
-            4001
-        );
+        assert_eq!(InvokeError::permission_denied("fs:write").code, 4001);
         assert_eq!(InvokeError::not_found("user").code, 4004);
         assert_eq!(InvokeError::invalid_payload("bad shape").code, 4000);
         // All three should round-trip through serde.
@@ -2102,7 +2099,10 @@ mod tests {
     #[test]
     fn p15_should_use_ferrum_protocol_dev_server_wins() {
         let cfg = BuildConfig::default(); // ferrum
-        assert!(!should_use_ferrum_protocol(&cfg, Some("http://localhost:5173")));
+        assert!(!should_use_ferrum_protocol(
+            &cfg,
+            Some("http://localhost:5173")
+        ));
     }
 
     /// P-15: `FERRUM_DEV=1` is a kill switch — even a production
@@ -2135,6 +2135,9 @@ mod tests {
                 std::env::remove_var("FERRUM_DEV");
             },
         }
-        assert!(!result, "FERRUM_DEV=1 must force HTTP regardless of build config");
+        assert!(
+            !result,
+            "FERRUM_DEV=1 must force HTTP regardless of build config"
+        );
     }
 }

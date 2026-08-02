@@ -6,7 +6,7 @@
   "types": "dist/index.d.ts",
   "scripts": {
     "build": "tsc",
-    "test": "node test_drift.js"
+    "test": "bun test_drift.js"
   },
   "devDependencies": {
     "typescript": "^5.0.0"

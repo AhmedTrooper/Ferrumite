@@ -185,6 +185,8 @@ pub enum MessageType {
     /// Main → App → JS: a notification action was invoked, or the
     /// notification was closed. Payload is [`NotificationEventPayload`].
     NotificationEvent = 46,
+    /// App helper → Main: bounded WebView console output.
+    WebViewConsole = 66,
 
     // ── SHM bulk transfer (Main → App) ──
     /// Main → App → JS: a shared memory segment handle is being shared.
@@ -447,6 +449,7 @@ pub struct PluginCommandPayload {
 pub struct PluginResponsePayload {
     pub plugin_id: String,
     pub request_id: u64,
+    pub success: bool,
     pub payload: Vec<u8>,
 }
 
@@ -723,6 +726,15 @@ pub struct WindowEventPayload {
 pub struct CloseConfirmPayload {
     pub label: String,
     pub confirm: bool,
+}
+
+/// A console message emitted by page content. The helper truncates messages
+/// before sending them so untrusted page content cannot exhaust IPC memory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebViewConsolePayload {
+    pub window_label: String,
+    pub level: String,
+    pub message: String,
 }
 
 // ── Process Registry Events ───────────────────────────────────────────────

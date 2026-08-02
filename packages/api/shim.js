@@ -929,6 +929,12 @@
             },
             kill: function(plugin_id) {
                 return window.ferrum.invoke('plugin:kill', { plugin_id: plugin_id });
+            },
+            importFile: function(plugin_id, destination) {
+                return window.ferrum.invoke('plugin:import-file', {
+                    plugin_id: String(plugin_id),
+                    destination: String(destination)
+                });
             }
         }
     };

@@ -149,6 +149,7 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
                             let response = PluginResponsePayload {
                                 plugin_id: exec.plugin_id,
                                 request_id: exec.request_id,
+                                success: false,
                                 payload: serde_json::to_vec(&serde_json::json!({ "err": e }))
                                     .unwrap_or_default(),
                             };
@@ -187,6 +188,7 @@ pub fn run_plugin_broker(bootstrap_token: &str) -> Result<(), Box<dyn std::error
                         let response = PluginResponsePayload {
                             plugin_id: result.plugin_id.clone(),
                             request_id: result.request_id,
+                            success: result.success,
                             payload: result.payload.clone(),
                         };
                         let response_bytes = match serde_json::to_vec(&response) {
@@ -403,8 +405,54 @@ fn handle_plugin_spawn(
         let main_sender = main_sender.clone();
         move || {
             while let Ok(packet) = us_to_worker_rx.recv() {
-                if main_sender.send(packet).is_err() {
-                    // Main went away — exit the forwarding thread.
+                let header_size = std::mem::size_of::<MessageHeader>();
+                if packet.len() < header_size {
+                    eprintln!("[Plugin Broker] dropping short worker packet");
+                    continue;
+                }
+                let header = match deserialize_header(&packet[..header_size]) {
+                    Ok(header) => header,
+                    Err(_) => {
+                        eprintln!("[Plugin Broker] dropping worker packet with invalid header");
+                        continue;
+                    }
+                };
+                let payload = &packet[header_size..];
+                let outbound = if header.msg_type == MessageType::PluginWorkerResult {
+                    let result = match bincode::deserialize::<PluginWorkerResultPayload>(payload) {
+                        Ok(result) => result,
+                        Err(error) => {
+                            eprintln!("[Plugin Broker] invalid worker result: {error}");
+                            continue;
+                        }
+                    };
+                    let response = PluginResponsePayload {
+                        plugin_id: result.plugin_id,
+                        request_id: result.request_id,
+                        success: result.success,
+                        payload: result.payload,
+                    };
+                    let response_bytes = match serde_json::to_vec(&response) {
+                        Ok(bytes) => bytes,
+                        Err(error) => {
+                            eprintln!("[Plugin Broker] failed to encode worker response: {error}");
+                            continue;
+                        }
+                    };
+                    let response_header = MessageHeader::new(
+                        MessageType::PluginResponse,
+                        header.sequence_id,
+                        header.plugin_id,
+                        header.token,
+                        response_bytes.len() as u32,
+                    );
+                    let mut framed = serialize_header(&response_header).to_vec();
+                    framed.extend_from_slice(&response_bytes);
+                    framed
+                } else {
+                    packet
+                };
+                if main_sender.send(outbound).is_err() {
                     break;
                 }
             }
