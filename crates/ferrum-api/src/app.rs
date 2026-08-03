@@ -674,7 +674,7 @@ impl App {
                 let cfg = ferrum_single_instance::DeepLinkConfig::new(dl_cfg.schemes.clone());
                 let argv = raw_argv.clone();
                 let router_for_si = self.core.router();
-                match ferrum_single_instance::acquire(&bundle_id, &cfg, &argv, std::process::id()) {
+                match acquire_single_instance_for_launch(&bundle_id, &cfg, &argv) {
                     Ok(ferrum_single_instance::InstanceStatus::Primary(primary)) => {
                         eprintln!("[Main] single-instance primary acquired for {}", bundle_id);
                         // Cold-start deep links = argv entries that
@@ -1297,6 +1297,9 @@ impl App {
         }
 
         // Tear down the core so the run_loop task exits cleanly.
+        if let Some(args) = self.core.take_relaunch_request() {
+            spawn_replacement_process(args)?;
+        }
         self.core.trigger_shutdown();
         Ok(())
     }
@@ -1406,6 +1409,39 @@ impl App {
         // Fallback to next to exe if all fails (it will error later on spawn)
         next_to_exe
     }
+}
+
+fn acquire_single_instance_for_launch(
+    bundle_id: &str,
+    config: &ferrum_single_instance::DeepLinkConfig,
+    argv: &[String],
+) -> std::result::Result<
+    ferrum_single_instance::InstanceStatus,
+    ferrum_single_instance::SingleInstanceError,
+> {
+    let retry = std::env::var_os("FERRUMITE_RELAUNCH").is_some();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let status = ferrum_single_instance::acquire(bundle_id, config, argv, std::process::id())?;
+        if !retry || matches!(status, ferrum_single_instance::InstanceStatus::Primary(_)) {
+            return Ok(status);
+        }
+        if std::time::Instant::now() >= deadline {
+            return Ok(status);
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn spawn_replacement_process(args: Vec<String>) -> Result<()> {
+    let executable = std::env::current_exe()
+        .map_err(|error| FerrumError::BootstrapError(format!("relaunch executable: {error}")))?;
+    std::process::Command::new(executable)
+        .args(args)
+        .env("FERRUMITE_RELAUNCH", "1")
+        .spawn()
+        .map_err(|error| FerrumError::BootstrapError(format!("spawn relaunch: {error}")))?;
+    Ok(())
 }
 
 fn restart_backoff_ms(base_ms: u64, attempt: u32) -> u64 {

@@ -207,6 +207,7 @@ export interface WindowFerrumApp {
   onDeepLink: (cb: (e: unknown) => void) => () => void;
   onSecondInstance: (cb: (e: unknown) => void) => () => void;
   quit: () => Promise<unknown>;
+  relaunch: (args?: string[]) => Promise<unknown>;
 }
 
 export interface WindowFerrumUpdater {

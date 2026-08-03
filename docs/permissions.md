@@ -81,6 +81,7 @@ the verb describes the action.
 | `app:metadata` | Read the configured application name, version, and bundle identifier. |
 | `app:path` | Resolve a framework-owned application data, temporary, or executable path. |
 | `app:quit` | Gracefully terminate the Main process and all framework-managed child processes. |
+| `app:relaunch` | Gracefully stop the current application and start the same executable with bounded string arguments. |
 | `splashscreen:close` | Dismiss the splash window after the main window is ready. |
 
 ### `config:*` and `secret:*`
