@@ -253,6 +253,7 @@
             onHelperStarted: function(cb) { return window.ferrum.process.onEvent('helper-started', cb); },
             onHelperCrashed: function(cb) { return window.ferrum.process.onEvent('helper-crashed', cb); },
             onHelperRecovered: function(cb) { return window.ferrum.process.onEvent('helper-recovered', cb); },
+            onHelperRecoveryExhausted: function(cb) { return window.ferrum.process.onEvent('helper-recovery-exhausted', cb); },
             onWatchdogTimeout: function(cb) { return window.ferrum.process.onEvent('watchdog-timeout', cb); },
             onStdout: function(cb)  { return window.ferrum.process.onEvent('stdout', cb); },
             onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); },
@@ -1091,6 +1092,7 @@
             'helper-started': true,
             'helper-crashed': true,
             'helper-recovered': true,
+            'helper-recovery-exhausted': true,
             'watchdog-timeout': true,
             'spawned': true,
             'exited': true,
@@ -1103,8 +1105,14 @@
             !Number.isSafeInteger(pid) || pid < 0 || pid > 0xffffffff) {
             return;
         }
-        if ((kind === 'helper-started' || kind === 'helper-crashed' || kind === 'helper-recovered' || kind === 'watchdog-timeout') &&
+        if ((kind === 'helper-started' || kind === 'helper-crashed' || kind === 'helper-recovered' || kind === 'helper-recovery-exhausted' || kind === 'watchdog-timeout') &&
             (!data || data.role !== 'app-helper')) {
+            return;
+        }
+        if (kind === 'helper-recovery-exhausted' &&
+            (!Number.isSafeInteger(data.attempts) || data.attempts < 0 ||
+             !Number.isSafeInteger(data.max_attempts) || data.max_attempts < 0 ||
+             data.attempts > data.max_attempts)) {
             return;
         }
         if (kind === 'helper-recovered' &&
