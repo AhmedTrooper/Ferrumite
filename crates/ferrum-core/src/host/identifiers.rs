@@ -124,6 +124,7 @@ pub const ALL_IDENTIFIERS: &[&str] = &[
     "app:metadata",
     "app:path",
     "app:quit",
+    "app:relaunch",
     // config + secret (env + keychain)
     "config:exec",
     "secret:exec",

@@ -44,3 +44,8 @@ export async function getPath(name: AppPathName): Promise<string> {
 export function quit(): Promise<void> {
   return window.ferrum.app.quit() as Promise<void>;
 }
+
+/** Relaunch the current executable after graceful framework teardown. */
+export function relaunch(args?: string[]): Promise<void> {
+  return window.ferrum.app.relaunch(args) as Promise<void>;
+}

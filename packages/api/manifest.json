@@ -146,7 +146,8 @@
     "getPath",
     "onDeepLink",
     "onSecondInstance",
-    "quit"
+    "quit",
+    "relaunch"
   ],
   "updater": [
     "applyNow",

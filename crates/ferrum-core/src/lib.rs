@@ -64,6 +64,7 @@ pub struct FerrumEngineCore {
     enforcer: Arc<CentralizedCapabilityEnforcer>,
     shutdown_notifier: Arc<Notify>,
     shutdown_requested: Arc<std::sync::atomic::AtomicBool>,
+    relaunch_request: Arc<parking_lot::Mutex<Option<Vec<String>>>>,
     config: Arc<crate::host::config::FerrumConfig>,
     /// First-class, framework-managed process tracking. Every child
     /// process the app spawns (binaries, shell commands, plugin
@@ -147,6 +148,7 @@ impl FerrumEngineCore {
         ));
         let shutdown_notifier = Arc::new(Notify::new());
         let shutdown_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let relaunch_request = Arc::new(parking_lot::Mutex::new(None));
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
         let proxy_registry = ferrum_net::ProxyRegistry::new();
         let config_store = ferrum_config::ConfigStore::new(config_file_dir());
@@ -225,7 +227,9 @@ impl FerrumEngineCore {
             &router,
             Arc::clone(&rollback_slot),
             Arc::clone(&shutdown_notifier),
+            Arc::clone(&shutdown_requested),
             Arc::clone(&config),
+            Arc::clone(&relaunch_request),
         );
 
         // Register `tray:init` / `tray:set-tooltip` invoke commands
@@ -262,6 +266,7 @@ impl FerrumEngineCore {
             enforcer,
             shutdown_notifier,
             shutdown_requested,
+            relaunch_request,
             config,
             process_registry,
             proxy_registry,
@@ -292,6 +297,7 @@ impl FerrumEngineCore {
         ));
         let shutdown_notifier = Arc::new(Notify::new());
         let shutdown_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let relaunch_request = Arc::new(parking_lot::Mutex::new(None));
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
         let proxy_registry = ferrum_net::ProxyRegistry::new();
         let config_store = ferrum_config::ConfigStore::new(
@@ -346,6 +352,7 @@ impl FerrumEngineCore {
             enforcer,
             shutdown_notifier,
             shutdown_requested,
+            relaunch_request,
             config: Arc::new(config),
             process_registry,
             proxy_registry,
@@ -1029,6 +1036,10 @@ impl FerrumEngineCore {
     pub fn shutdown_requested(&self) -> bool {
         self.shutdown_requested
             .load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn take_relaunch_request(&self) -> Option<Vec<String>> {
+        self.relaunch_request.lock().take()
     }
 
     /// Clones and exposes a shared atomic handle instance of the

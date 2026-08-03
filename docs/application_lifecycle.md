@@ -31,6 +31,20 @@ Grant the calling window the lifecycle capability:
 
 `quit()` signals Ferrumite's Main shutdown path. Main then performs the normal managed-process cleanup instead of abruptly exiting from JavaScript. The capability is not granted by default; secondary or remote-content windows should normally remain unable to terminate the application.
 
+## Relaunch
+
+```ts
+import { relaunch } from '@ferrumite/api/app';
+
+await relaunch(['--restored-session']);
+```
+
+`relaunch()` requires `app:relaunch`. Ferrumite validates at most 64 string
+arguments, 4 KiB per argument and 64 KiB total. The replacement retries the
+single-instance lock for at most five seconds while the old Main process
+finishes graceful teardown. Ferrumite invokes the executable directly without
+a shell, so arguments are never interpreted as shell syntax.
+
 ## Application identity
 
 Use the runtime metadata API instead of duplicating package identity in frontend code:

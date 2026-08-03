@@ -15,7 +15,9 @@ pub fn register_app_lifecycle_commands(
     router: &Arc<FerrumIpcRouter>,
     rollback_slot: Arc<parking_lot::Mutex<Option<Arc<ferrum_updater::RollbackRegistry>>>>,
     shutdown_notifier: Arc<tokio::sync::Notify>,
+    shutdown_requested: Arc<std::sync::atomic::AtomicBool>,
     config: Arc<crate::host::config::FerrumConfig>,
+    relaunch_request: Arc<parking_lot::Mutex<Option<Vec<String>>>>,
 ) {
     router.register_command(
         "app:mark-boot-good".to_string(),
@@ -32,8 +34,25 @@ pub fn register_app_lifecycle_commands(
         },
     );
 
+    let quit_shutdown = Arc::clone(&shutdown_notifier);
+    let quit_requested = Arc::clone(&shutdown_requested);
     router.register_command("app:quit".to_string(), move |_args| {
-        shutdown_notifier.notify_one();
+        quit_requested.store(true, std::sync::atomic::Ordering::Release);
+        quit_shutdown.notify_one();
+        Ok(serde_json::json!({ "ok": true }))
+    });
+
+    let relaunch_shutdown = Arc::clone(&shutdown_notifier);
+    let relaunch_requested = Arc::clone(&shutdown_requested);
+    router.register_command("app:relaunch".to_string(), move |args| {
+        let argv = validate_relaunch_args(&args)?;
+        let mut pending = relaunch_request.lock();
+        if pending.is_some() {
+            return Err(serde_json::json!({ "err": "application relaunch already requested" }));
+        }
+        *pending = Some(argv);
+        relaunch_requested.store(true, std::sync::atomic::Ordering::Release);
+        relaunch_shutdown.notify_one();
         Ok(serde_json::json!({ "ok": true }))
     });
 
@@ -76,6 +95,36 @@ pub fn register_app_lifecycle_commands(
     });
 }
 
+const MAX_RELAUNCH_ARGS: usize = 64;
+const MAX_RELAUNCH_ARG_BYTES: usize = 4 * 1024;
+const MAX_RELAUNCH_TOTAL_BYTES: usize = 64 * 1024;
+
+fn validate_relaunch_args(args: &serde_json::Value) -> Result<Vec<String>, serde_json::Value> {
+    let values = args.get("args").and_then(serde_json::Value::as_array);
+    let Some(values) = values else {
+        return Ok(Vec::new());
+    };
+    if values.len() > MAX_RELAUNCH_ARGS {
+        return Err(serde_json::json!({ "err": "too many relaunch arguments" }));
+    }
+    let mut total = 0usize;
+    let mut argv = Vec::with_capacity(values.len());
+    for value in values {
+        let arg = value
+            .as_str()
+            .ok_or_else(|| serde_json::json!({ "err": "relaunch arguments must be strings" }))?;
+        if arg.len() > MAX_RELAUNCH_ARG_BYTES {
+            return Err(serde_json::json!({ "err": "relaunch argument exceeds 4 KiB" }));
+        }
+        total = total.saturating_add(arg.len());
+        if total > MAX_RELAUNCH_TOTAL_BYTES {
+            return Err(serde_json::json!({ "err": "relaunch arguments exceed 64 KiB" }));
+        }
+        argv.push(arg.to_string());
+    }
+    Ok(argv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -89,7 +138,9 @@ mod tests {
             &router,
             rollback_slot,
             Arc::clone(&shutdown),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
             Arc::new(crate::host::config::FerrumConfig::default()),
+            Arc::new(parking_lot::Mutex::new(None)),
         );
 
         let handler = router.handlers.lock().get("app:quit").cloned().unwrap();
@@ -113,7 +164,9 @@ mod tests {
             &router,
             Arc::new(parking_lot::Mutex::new(None)),
             Arc::new(tokio::sync::Notify::new()),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
             Arc::new(config),
+            Arc::new(parking_lot::Mutex::new(None)),
         );
 
         let handler = router.handlers.lock().get("app:metadata").cloned().unwrap();
@@ -134,10 +187,33 @@ mod tests {
             &router,
             Arc::new(parking_lot::Mutex::new(None)),
             Arc::new(tokio::sync::Notify::new()),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
             Arc::new(crate::host::config::FerrumConfig::default()),
+            Arc::new(parking_lot::Mutex::new(None)),
         );
         let handler = router.handlers.lock().get("app:path").cloned().unwrap();
         let error = handler(serde_json::json!({ "name": "credentials" })).unwrap_err();
         assert_eq!(error["err"], "unsupported application path: credentials");
+    }
+
+    #[test]
+    fn relaunch_arguments_are_bounded_and_string_only() {
+        assert_eq!(
+            validate_relaunch_args(&serde_json::json!({ "args": ["--safe", "value"] })).unwrap(),
+            vec!["--safe", "value"]
+        );
+        assert!(validate_relaunch_args(&serde_json::json!({ "args": [42] })).is_err());
+        assert!(
+            validate_relaunch_args(&serde_json::json!({
+                "args": vec!["x"; MAX_RELAUNCH_ARGS + 1]
+            }))
+            .is_err()
+        );
+        assert!(
+            validate_relaunch_args(&serde_json::json!({
+                "args": ["x".repeat(MAX_RELAUNCH_ARG_BYTES + 1)]
+            }))
+            .is_err()
+        );
     }
 }
