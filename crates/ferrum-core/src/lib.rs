@@ -1042,6 +1042,10 @@ impl FerrumEngineCore {
         self.relaunch_request.lock().take()
     }
 
+    pub fn relaunch_requested(&self) -> bool {
+        self.relaunch_request.lock().is_some()
+    }
+
     /// Clones and exposes a shared atomic handle instance of the
     /// centralized IPC router mesh network.
     #[inline]

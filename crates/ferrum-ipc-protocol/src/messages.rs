@@ -170,6 +170,7 @@ pub enum MessageType {
     /// window has been destroyed. Main decides whether to keep the
     /// process alive based on a user-registered keep_alive policy.
     WindowAllClosed = 42,
+    BeforeExit = 67,
 
     // ── Process registry events (Main → JS) ──
     /// Helper → Main → JS: lifecycle or stream event from a tracked
@@ -276,6 +277,11 @@ pub enum MessageType {
     /// sandbox actually did. Never claim "kernel isolation" without
     /// seeing `outcome_kind == "applied"` here.
     SandboxAttestation = 65,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BeforeExitPayload {
+    pub reason: String,
 }
 
 // ── NEW PAYLOAD STRUCTS ──
