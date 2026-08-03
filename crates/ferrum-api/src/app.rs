@@ -731,6 +731,7 @@ impl App {
             &self.core.config(),
         );
         let mut attempts = 0;
+        let mut crashed_helper_pid = None;
         let helper_restart = self.core.config().app.helper_restart.clone();
 
         loop {
@@ -1034,17 +1035,7 @@ impl App {
             // helper can construct the first winit Window + WebView on
             // its event-loop thread.
             // `first_config` is defined outside the loop to be reused on restart.
-            let core_for_first = Arc::clone(&self.core);
-            let first_config_clone = first_config.clone();
-            std::thread::spawn(move || {
-                let rt = tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                    .expect("Failed to build local tokio runtime for first window");
-                rt.block_on(async move {
-                    let _ = dispatch_window_create(&core_for_first, first_config_clone).await;
-                });
-            });
+            let mut configured_windows = vec![first_config.clone()];
 
             // Send `WindowCreate` for any additional `windows[]` entries
             // that are `visible: true` (lazy-spawn: `visible: false`
@@ -1058,17 +1049,32 @@ impl App {
                 .filter(|w| w.label != first_config.label && w.visible)
                 .cloned()
                 .collect();
-            for w in extra_windows {
-                let core_for_extra = Arc::clone(&self.core);
-                std::thread::spawn(move || {
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .expect("Failed to build local tokio runtime for window");
-                    rt.block_on(async move {
-                        let _ = dispatch_window_create(&core_for_extra, w).await;
-                    });
-                });
+            configured_windows.extend(extra_windows);
+            let mut restored_windows = Vec::with_capacity(configured_windows.len());
+            for window in configured_windows {
+                let label = window.label.clone();
+                if let Err(error) = dispatch_window_create_blocking(&self.core, window) {
+                    watchdog_stop.store(true, std::sync::atomic::Ordering::Release);
+                    let _ = self
+                        .core
+                        .process_registry()
+                        .kill_tree(helper_process_id, 250);
+                    let _ = child.wait();
+                    unregister_app_node(&self.core)?;
+                    self.core.trigger_shutdown();
+                    return Err(error);
+                }
+                restored_windows.push(label);
+            }
+
+            if let Some(previous_pid) = crashed_helper_pid.take() {
+                dispatch_helper_recovered_event(
+                    &self.core,
+                    attempts,
+                    previous_pid,
+                    helper_pid,
+                    restored_windows,
+                );
             }
 
             // ── Auto-updater boot ───────────────────────────────────────
@@ -1283,6 +1289,7 @@ impl App {
                 ProcessEventKind::HelperCrashed,
                 child.id(),
             );
+            crashed_helper_pid = Some(child.id());
 
             eprintln!("[Main] Helper exited with non-zero status: {status:?}");
 
@@ -1475,6 +1482,33 @@ fn dispatch_helper_lifecycle_event(core: &Arc<FerrumEngineCore>, kind: ProcessEv
         pid,
         data: Some(serde_json::json!({ "role": "app-helper" })),
     };
+    dispatch_process_event(core, payload);
+}
+
+fn dispatch_helper_recovered_event(
+    core: &Arc<FerrumEngineCore>,
+    attempt: u32,
+    previous_pid: u32,
+    new_pid: u32,
+    restored_windows: Vec<String>,
+) {
+    let data = ferrum_ipc_protocol::messages::HelperRecoveredData {
+        role: "app-helper".to_string(),
+        attempt,
+        previous_pid,
+        new_pid,
+        restored_windows,
+    };
+    let payload = ProcessEventPayload {
+        kind: ProcessEventKind::HelperRecovered,
+        id: format!("app-helper:{new_pid}"),
+        pid: new_pid,
+        data: serde_json::to_value(data).ok(),
+    };
+    dispatch_process_event(core, payload);
+}
+
+fn dispatch_process_event(core: &Arc<FerrumEngineCore>, payload: ProcessEventPayload) {
     let Ok(payload_bytes) = serde_json::to_vec(&payload) else {
         return;
     };
@@ -1623,37 +1657,35 @@ fn dispatch_window_command(
 /// helper process. The helper constructs the winit `Window` and
 /// Servo `WebView` on its event-loop thread. Resolves the asset
 /// server URL from `config.html_path` if present.
-async fn dispatch_window_create(core: &FerrumEngineCore, config: WindowConfig) {
-    // Resolve the HTML path to a fully-qualified URL against the
-    // asset server. Without this the helper falls back to about:blank
-    // (since `WindowConfig::html_path` is a relative path and the
-    // helper has no way to know the asset server's port).
+fn dispatch_window_create_blocking(
+    core: &Arc<FerrumEngineCore>,
+    config: WindowConfig,
+) -> Result<()> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| {
+            FerrumError::BootstrapError(format!("build window-create runtime: {error}"))
+        })?;
+    runtime.block_on(dispatch_window_create_checked(core, config))
+}
+
+async fn dispatch_window_create_checked(
+    core: &FerrumEngineCore,
+    config: WindowConfig,
+) -> Result<()> {
     let url = config
         .html_path
         .as_deref()
-        .map(|p| crate::asset_server::resolve_window_url(p).to_string());
-    eprintln!(
-        "[Main] dispatch_window_create: html_path={:?} url={:?}",
-        config.html_path, url
-    );
-    let payload = match serde_json::to_vec(&WindowCreatePayload {
-        config,
-        url: url.clone(),
-    }) {
-        Ok(p) => p,
-        Err(e) => {
-            eprintln!("[Main] Failed to serialize WindowCreatePayload: {e}");
-            return;
-        }
-    };
+        .map(|path| crate::asset_server::resolve_window_url(path).to_string());
+    let payload = serde_json::to_vec(&WindowCreatePayload { config, url }).map_err(|error| {
+        FerrumError::BootstrapError(format!("serialize window create: {error}"))
+    })?;
     let header = MessageHeader::new(MessageType::WindowCreate, 0, 0, 0, payload.len() as u32);
-    if let Err(e) = core
-        .router()
+    core.router()
         .dispatch_packet(ProcessIdentity::App, &header, &payload)
         .await
-    {
-        eprintln!("[Main] window:create dispatch error: {:?}", e);
-    }
+        .map_err(|error| FerrumError::BootstrapError(format!("dispatch window create: {error:?}")))
 }
 
 /// Resolve a `window:create` JS invoke payload against the three-layer

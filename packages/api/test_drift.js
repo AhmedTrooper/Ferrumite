@@ -53,6 +53,29 @@ if (helperEvents !== 1) {
     process.exit(1);
 }
 
+let recoveryEvents = 0;
+shimFerrum.process.onHelperRecovered((event) => {
+    recoveryEvents += 1;
+    if (event.data.attempt !== 1 || event.data.previous_pid !== 42 ||
+        event.data.new_pid !== 43 || event.data.restored_windows.join(',') !== 'main,settings') {
+        throw new Error('Helper recovery payload changed');
+    }
+});
+processEventHandler({ detail: { kind: 'helper-recovered', id: 'app-helper:43', pid: 43, data: {
+    role: 'app-helper', attempt: 1, previous_pid: 42, new_pid: 43,
+    restored_windows: ['main', 'settings']
+} } });
+processEventHandler({ detail: { kind: 'helper-recovered', id: 'app-helper:43', pid: 43, data: {
+    role: 'app-helper', attempt: 0, previous_pid: 42, new_pid: 43, restored_windows: ['main']
+} } });
+processEventHandler({ detail: { kind: 'helper-recovered', id: 'app-helper:43', pid: 43, data: {
+    role: 'app-helper', attempt: 1, previous_pid: 42, new_pid: 99, restored_windows: ['main']
+} } });
+if (recoveryEvents !== 1) {
+    console.error(`Process recovery validation failed: expected 1 accepted event, got ${recoveryEvents}`);
+    process.exit(1);
+}
+
 async function verifyInvokeTransport() {
     const invokePromise = shimFerrum.invoke('test:transport', { value: 'ok' });
     await Promise.resolve();

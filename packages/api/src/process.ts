@@ -45,8 +45,21 @@ export type HelperLifecycleEvent = {
   pid: number;
   data?: { role: 'app-helper' };
 };
+export type HelperRecoveredEvent = {
+  kind: 'helper-recovered';
+  id: string;
+  pid: number;
+  data: {
+    role: 'app-helper';
+    attempt: number;
+    previous_pid: number;
+    new_pid: number;
+    restored_windows: string[];
+  };
+};
 export function onHelperStarted(cb: (e: HelperLifecycleEvent) => void): () => void { return window.ferrum.process.onEvent('helper-started', cb as (e: unknown) => void); }
 export function onHelperCrashed(cb: (e: HelperLifecycleEvent) => void): () => void { return window.ferrum.process.onEvent('helper-crashed', cb as (e: unknown) => void); }
+export function onHelperRecovered(cb: (e: HelperRecoveredEvent) => void): () => void { return window.ferrum.process.onEvent('helper-recovered', cb as (e: unknown) => void); }
 export function onWatchdogTimeout(cb: (e: HelperLifecycleEvent) => void): () => void { return window.ferrum.process.onEvent('watchdog-timeout', cb as (e: unknown) => void); }
 export function onStdoutChunk(cb: (e: unknown) => void): () => void { return window.ferrum.process.onStdoutChunk(cb); }
 export function onStderrChunk(cb: (e: unknown) => void): () => void { return window.ferrum.process.onStderrChunk(cb); }
