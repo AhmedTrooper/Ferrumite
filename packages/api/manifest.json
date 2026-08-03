@@ -49,6 +49,7 @@
     "onExited",
     "onFailed",
     "onHelperCrashed",
+    "onHelperRecovered",
     "onHelperStarted",
     "onKilled",
     "onSpawned",

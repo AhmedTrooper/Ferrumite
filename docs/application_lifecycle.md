@@ -96,3 +96,27 @@ This API requires `app:path`. Only these three names are supported because they 
 `process.shutdownAll(graceMs)` waits for framework-managed child processes to exit within the requested grace period and resolves to `{ ok: true }` when cleanup completes. The capability is `process:shutdown-all`; it is denied by default and should be granted only to trusted windows.
 
 The process API also exposes typed results for `spawn()`, `list()`, `kill()`, and `killTree()`. Their result envelopes distinguish a process handle, a process summary list, a completed operation, and a killed-descendant count respectively; failures reject with the framework's typed invoke error.
+
+## Helper crash recovery
+
+When helper restart is enabled, trusted frontend code can observe a successful
+replacement generation:
+
+```ts
+import { onHelperRecovered } from '@ferrumite/api/process';
+
+const unsubscribe = onHelperRecovered(({ data }) => {
+  console.log(`helper ${data.previous_pid} recovered as ${data.new_pid}`);
+  console.log(`configured windows recreated: ${data.restored_windows.join(', ')}`);
+});
+```
+
+Ferrumite emits `helper-recovered` only after the replacement helper is
+registered and accepts creation packets for every configured visible window.
+The `attempt` field is the one-based restart attempt. Each listed window also
+uses Ferrumite's persisted, monitor-clamped geometry when available.
+
+This is deliberately a bounded restoration contract. It does not restore
+runtime-created windows, JavaScript heap state, DOM state, in-flight requests,
+or arbitrary application state. Applications should persist durable state as
+it changes and rebuild page state during normal startup.

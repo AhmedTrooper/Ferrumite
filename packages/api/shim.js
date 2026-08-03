@@ -252,6 +252,7 @@
             onFailed: function(cb)  { return window.ferrum.process.onEvent('failed', cb); },
             onHelperStarted: function(cb) { return window.ferrum.process.onEvent('helper-started', cb); },
             onHelperCrashed: function(cb) { return window.ferrum.process.onEvent('helper-crashed', cb); },
+            onHelperRecovered: function(cb) { return window.ferrum.process.onEvent('helper-recovered', cb); },
             onWatchdogTimeout: function(cb) { return window.ferrum.process.onEvent('watchdog-timeout', cb); },
             onStdout: function(cb)  { return window.ferrum.process.onEvent('stdout', cb); },
             onStderr: function(cb)  { return window.ferrum.process.onEvent('stderr', cb); },
@@ -1089,6 +1090,7 @@
         var knownKinds = {
             'helper-started': true,
             'helper-crashed': true,
+            'helper-recovered': true,
             'watchdog-timeout': true,
             'spawned': true,
             'exited': true,
@@ -1101,8 +1103,17 @@
             !Number.isSafeInteger(pid) || pid < 0 || pid > 0xffffffff) {
             return;
         }
-        if ((kind === 'helper-started' || kind === 'helper-crashed' || kind === 'watchdog-timeout') &&
+        if ((kind === 'helper-started' || kind === 'helper-crashed' || kind === 'helper-recovered' || kind === 'watchdog-timeout') &&
             (!data || data.role !== 'app-helper')) {
+            return;
+        }
+        if (kind === 'helper-recovered' &&
+            (!Number.isSafeInteger(data.attempt) || data.attempt < 1 || data.attempt > 0xffffffff ||
+             !Number.isSafeInteger(data.previous_pid) || data.previous_pid < 0 || data.previous_pid > 0xffffffff ||
+             data.new_pid !== pid || !Array.isArray(data.restored_windows) ||
+             data.restored_windows.some(function(label) {
+                 return typeof label !== 'string' || label.length === 0 || label.length > 128;
+             }))) {
             return;
         }
         var fire = function(list, payload) {

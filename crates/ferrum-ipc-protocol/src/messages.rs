@@ -771,6 +771,9 @@ pub enum ProcessEventKind {
     HelperStarted,
     /// Framework App helper lifecycle event: the helper exited unexpectedly.
     HelperCrashed,
+    /// Framework App helper lifecycle event: a replacement helper accepted
+    /// recreation of every configured visible window after a crash.
+    HelperRecovered,
     /// Framework App helper lifecycle event: the watchdog forced termination.
     WatchdogTimeout,
     /// A tracked process has been spawned and a `pid` is now known.
@@ -798,6 +801,18 @@ pub struct ProcessEventPayload {
     pub pid: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
+}
+
+/// Recovery metadata carried in [`ProcessEventPayload::data`] for
+/// [`ProcessEventKind::HelperRecovered`]. Runtime-created windows and page
+/// state are intentionally outside this contract.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HelperRecoveredData {
+    pub role: String,
+    pub attempt: u32,
+    pub previous_pid: u32,
+    pub new_pid: u32,
+    pub restored_windows: Vec<String>,
 }
 
 // ── Proxy Configuration (JS ⇄ Main) ─────────────────────────────────────
@@ -1369,4 +1384,35 @@ pub struct UpdateRolledBackPayload {
     pub failed_build: String,
     pub restored_build: String,
     pub reason: String,
+}
+
+#[cfg(test)]
+mod helper_recovery_tests {
+    use super::{HelperRecoveredData, ProcessEventKind, ProcessEventPayload};
+
+    #[test]
+    fn helper_recovery_payload_preserves_bounded_restoration_metadata() {
+        let payload = ProcessEventPayload {
+            kind: ProcessEventKind::HelperRecovered,
+            id: "app-helper:43".to_string(),
+            pid: 43,
+            data: Some(
+                serde_json::to_value(HelperRecoveredData {
+                    role: "app-helper".to_string(),
+                    attempt: 1,
+                    previous_pid: 42,
+                    new_pid: 43,
+                    restored_windows: vec!["main".to_string(), "settings".to_string()],
+                })
+                .unwrap(),
+            ),
+        };
+
+        let encoded = serde_json::to_value(payload).unwrap();
+        assert_eq!(encoded["kind"], "helper-recovered");
+        assert_eq!(encoded["data"]["attempt"], 1);
+        assert_eq!(encoded["data"]["previous_pid"], 42);
+        assert_eq!(encoded["data"]["new_pid"], 43);
+        assert_eq!(encoded["data"]["restored_windows"][1], "settings");
+    }
 }
