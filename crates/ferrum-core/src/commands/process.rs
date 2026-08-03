@@ -25,196 +25,176 @@ pub fn register_process_commands(
 
     // process:spawn — args is a `SpawnSpec`-shaped JSON object.
     let r_spawn = Arc::clone(&r);
-    let router_spawn = Arc::clone(router);
     let e_spawn = Arc::clone(enforcer);
-    tokio::spawn(async move {
-        router_spawn.register_command(
-            "process:spawn".to_string(),
-            move |args: serde_json::Value| {
-                if !e_spawn.verify_generic_permission("process:spawn") {
-                    return Err(
-                        serde_json::json!({ "err": "Permission denied for process:spawn" }),
-                    );
-                }
-                let spec: ferrum_process_registry::SpawnSpec = serde_json::from_value(args)
-                    .map_err(|e| serde_json::json!({ "err": format!("invalid spec: {e}") }))?;
-                // P-27: reject empty/whitespace programs and zero
-                // capture buffers before we touch the registry. The
-                // OS-level error messages from `tokio::process` for
-                // these shapes are inconsistent across platforms
-                // (Linux returns ENOENT, Windows returns a generic
-                // OS error), so we surface a single structured error
-                // the shim can match on.
-                spec.validate()
-                    .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
-                let registry = Arc::clone(&r_spawn);
-                // We need to drive the spawn on a tokio runtime —
-                // `ProcessRegistry::spawn` is sync but uses
-                // `tokio::process::Command::spawn` internally,
-                // which requires a runtime to be in scope. Use
-                // a blocking closure: hand off to a worker
-                // thread that owns its own current-thread
-                // runtime.
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let rt = tokio::runtime::Builder::new_current_thread()
-                        .enable_all()
-                        .build()
-                        .unwrap();
-                    let res = rt.block_on(async { registry.spawn(spec) });
-                    let _ = tx.send(res);
-                });
-                let result = rx
-                    .recv()
-                    .map_err(|_| serde_json::json!({ "err": "spawn thread died" }))?;
-                match result {
-                    Ok((id, pid)) => Ok(serde_json::json!({
-                        "ok": { "id": id.to_string(), "pid": pid }
-                    })),
-                    Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
-                }
-            },
-        );
-    });
+    router.register_command(
+        "process:spawn".to_string(),
+        move |args: serde_json::Value| {
+            if !e_spawn.verify_generic_permission("process:spawn") {
+                return Err(serde_json::json!({ "err": "Permission denied for process:spawn" }));
+            }
+            let spec: ferrum_process_registry::SpawnSpec = serde_json::from_value(args)
+                .map_err(|e| serde_json::json!({ "err": format!("invalid spec: {e}") }))?;
+            // P-27: reject empty/whitespace programs and zero
+            // capture buffers before we touch the registry. The
+            // OS-level error messages from `tokio::process` for
+            // these shapes are inconsistent across platforms
+            // (Linux returns ENOENT, Windows returns a generic
+            // OS error), so we surface a single structured error
+            // the shim can match on.
+            spec.validate()
+                .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+            let registry = Arc::clone(&r_spawn);
+            // We need to drive the spawn on a tokio runtime —
+            // `ProcessRegistry::spawn` is sync but uses
+            // `tokio::process::Command::spawn` internally,
+            // which requires a runtime to be in scope. Use
+            // a blocking closure: hand off to a worker
+            // thread that owns its own current-thread
+            // runtime.
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let res = rt.block_on(async { registry.spawn(spec) });
+                let _ = tx.send(res);
+            });
+            let result = rx
+                .recv()
+                .map_err(|_| serde_json::json!({ "err": "spawn thread died" }))?;
+            match result {
+                Ok((id, pid)) => Ok(serde_json::json!({
+                    "ok": { "id": id.to_string(), "pid": pid }
+                })),
+                Err(e) => Err(serde_json::json!({ "err": e.to_string() })),
+            }
+        },
+    );
 
     // process:list
     let r_list = Arc::clone(&r);
-    let router_list = Arc::clone(router);
     let e_list = Arc::clone(enforcer);
-    tokio::spawn(async move {
-        router_list.register_command(
-            "process:list".to_string(),
-            move |_args: serde_json::Value| {
-                // P-27: `process:list` exposes the full process
-                // table (program, args, status, PID, parent). Was
-                // previously ungated — that leaks whether private
-                // processes are running (e.g. another plugin's
-                // child) to every page. The capability is now
-                // required exactly like `process:spawn`.
-                if !e_list.verify_generic_permission("process:list") {
-                    return Err(serde_json::json!({ "err": "Permission denied for process:list" }));
-                }
-                let summaries: Vec<serde_json::Value> = r_list
-                    .list()
-                    .into_iter()
-                    .map(|s| serde_json::to_value(&s).unwrap_or(serde_json::Value::Null))
-                    .collect();
-                Ok(serde_json::json!({ "ok": summaries }))
-            },
-        );
-    });
+    router.register_command(
+        "process:list".to_string(),
+        move |_args: serde_json::Value| {
+            // P-27: `process:list` exposes the full process
+            // table (program, args, status, PID, parent). Was
+            // previously ungated — that leaks whether private
+            // processes are running (e.g. another plugin's
+            // child) to every page. The capability is now
+            // required exactly like `process:spawn`.
+            if !e_list.verify_generic_permission("process:list") {
+                return Err(serde_json::json!({ "err": "Permission denied for process:list" }));
+            }
+            let summaries: Vec<serde_json::Value> = r_list
+                .list()
+                .into_iter()
+                .map(|s| serde_json::to_value(&s).unwrap_or(serde_json::Value::Null))
+                .collect();
+            Ok(serde_json::json!({ "ok": summaries }))
+        },
+    );
 
     // process:get
     let r_get = Arc::clone(&r);
-    let router_get = Arc::clone(router);
     let e_get = Arc::clone(enforcer);
-    tokio::spawn(async move {
-        router_get.register_command("process:get".to_string(), move |args: serde_json::Value| {
-            // P-27: same gap as `process:list`. Returning a single
-            // entry still reveals program/args/env of any tracked
-            // process, including the user's private ones. Gate it.
-            if !e_get.verify_generic_permission("process:get") {
-                return Err(serde_json::json!({ "err": "Permission denied for process:get" }));
-            }
-            let id_str = args
-                .get("id")
-                .and_then(|v| v.as_str())
-                .ok_or_else(|| serde_json::json!({ "err": "missing id" }))?;
-            let id = uuid::Uuid::from_str(id_str)
-                .map_err(|e| serde_json::json!({ "err": format!("bad id: {e}") }))?;
-            let id = ferrum_process_registry::ProcessId(id);
-            let entry = r_get
-                .get(id)
-                .ok_or_else(|| serde_json::json!({ "err": "not found" }))?;
-            Ok(serde_json::to_value(&entry).unwrap_or(serde_json::Value::Null))
-        });
+    router.register_command("process:get".to_string(), move |args: serde_json::Value| {
+        // P-27: same gap as `process:list`. Returning a single
+        // entry still reveals program/args/env of any tracked
+        // process, including the user's private ones. Gate it.
+        if !e_get.verify_generic_permission("process:get") {
+            return Err(serde_json::json!({ "err": "Permission denied for process:get" }));
+        }
+        let id_str = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| serde_json::json!({ "err": "missing id" }))?;
+        let id = uuid::Uuid::from_str(id_str)
+            .map_err(|e| serde_json::json!({ "err": format!("bad id: {e}") }))?;
+        let id = ferrum_process_registry::ProcessId(id);
+        let entry = r_get
+            .get(id)
+            .ok_or_else(|| serde_json::json!({ "err": "not found" }))?;
+        Ok(serde_json::to_value(&entry).unwrap_or(serde_json::Value::Null))
     });
 
     // process:kill
     let r_kill = Arc::clone(&r);
-    let router_kill = Arc::clone(router);
     let e_kill = Arc::clone(enforcer);
-    tokio::spawn(async move {
-        router_kill.register_command(
-            "process:kill".to_string(),
-            move |args: serde_json::Value| {
-                if !e_kill.verify_generic_permission("process:kill") {
-                    return Err(serde_json::json!({ "err": "Permission denied for process:kill" }));
-                }
-                let (id, signal) = parse_kill_args(args)?;
-                let registry = Arc::clone(&r_kill);
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let res = registry.kill(id, signal);
-                    let _ = tx.send(res);
-                });
-                rx.recv()
-                    .map_err(|_| serde_json::json!({ "err": "kill thread died" }))?
-                    .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
-                Ok(serde_json::json!({ "ok": true }))
-            },
-        );
-    });
+    router.register_command(
+        "process:kill".to_string(),
+        move |args: serde_json::Value| {
+            if !e_kill.verify_generic_permission("process:kill") {
+                return Err(serde_json::json!({ "err": "Permission denied for process:kill" }));
+            }
+            let (id, signal) = parse_kill_args(args)?;
+            let registry = Arc::clone(&r_kill);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let res = registry.kill(id, signal);
+                let _ = tx.send(res);
+            });
+            rx.recv()
+                .map_err(|_| serde_json::json!({ "err": "kill thread died" }))?
+                .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+            Ok(serde_json::json!({ "ok": true }))
+        },
+    );
 
     // process:kill-tree
     let r_kt = Arc::clone(&r);
-    let router_kt = Arc::clone(router);
     let e_kt = Arc::clone(enforcer);
-    tokio::spawn(async move {
-        router_kt.register_command(
-            "process:kill-tree".to_string(),
-            move |args: serde_json::Value| {
-                if !e_kt.verify_generic_permission("process:kill-tree") {
-                    return Err(
-                        serde_json::json!({ "err": "Permission denied for process:kill-tree" }),
-                    );
-                }
-                let (id, grace_ms) = parse_kill_tree_args(args)?;
-                let registry = Arc::clone(&r_kt);
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let res = registry.kill_tree(id, grace_ms);
-                    let _ = tx.send(res);
-                });
-                let total = rx
-                    .recv()
-                    .map_err(|_| serde_json::json!({ "err": "kill-tree thread died" }))?
-                    .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
-                Ok(serde_json::json!({ "ok": { "killed": total } }))
-            },
-        );
-    });
+    router.register_command(
+        "process:kill-tree".to_string(),
+        move |args: serde_json::Value| {
+            if !e_kt.verify_generic_permission("process:kill-tree") {
+                return Err(
+                    serde_json::json!({ "err": "Permission denied for process:kill-tree" }),
+                );
+            }
+            let (id, grace_ms) = parse_kill_tree_args(args)?;
+            let registry = Arc::clone(&r_kt);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let res = registry.kill_tree(id, grace_ms);
+                let _ = tx.send(res);
+            });
+            let total = rx
+                .recv()
+                .map_err(|_| serde_json::json!({ "err": "kill-tree thread died" }))?
+                .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+            Ok(serde_json::json!({ "ok": { "killed": total } }))
+        },
+    );
 
     // process:shutdown-all
     let r_sa = Arc::clone(&r);
-    let router_sa = Arc::clone(router);
     let e_sa = Arc::clone(enforcer);
-    tokio::spawn(async move {
-        router_sa.register_command(
-            "process:shutdown-all".to_string(),
-            move |args: serde_json::Value| {
-                if !e_sa.verify_generic_permission("process:shutdown-all") {
-                    return Err(
-                        serde_json::json!({ "err": "Permission denied for process:shutdown-all" }),
-                    );
-                }
-                let grace_ms = args
-                    .get("grace_ms")
-                    .and_then(|v| v.as_u64())
-                    .unwrap_or(5000);
-                let registry = Arc::clone(&r_sa);
-                let (tx, rx) = std::sync::mpsc::channel();
-                std::thread::spawn(move || {
-                    let res = registry.shutdown_all(grace_ms);
-                    let _ = tx.send(res);
-                });
-                rx.recv()
-                    .map_err(|_| serde_json::json!({ "err": "shutdown thread died" }))?
-                    .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
-                Ok(serde_json::json!({ "ok": true }))
-            },
-        );
-    });
+    router.register_command(
+        "process:shutdown-all".to_string(),
+        move |args: serde_json::Value| {
+            if !e_sa.verify_generic_permission("process:shutdown-all") {
+                return Err(
+                    serde_json::json!({ "err": "Permission denied for process:shutdown-all" }),
+                );
+            }
+            let grace_ms = args
+                .get("grace_ms")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(5000);
+            let registry = Arc::clone(&r_sa);
+            let (tx, rx) = std::sync::mpsc::channel();
+            std::thread::spawn(move || {
+                let res = registry.shutdown_all(grace_ms);
+                let _ = tx.send(res);
+            });
+            rx.recv()
+                .map_err(|_| serde_json::json!({ "err": "shutdown thread died" }))?
+                .map_err(|e| serde_json::json!({ "err": e.to_string() }))?;
+            Ok(serde_json::json!({ "ok": true }))
+        },
+    );
 
     // Avoid unused-import warning for HashMap (kept for forward
     // compatibility with additional process commands).
@@ -455,4 +435,35 @@ pub fn install_process_event_forwarder(
     }
 
     registry.register_listener(Arc::new(IpcForwarder::new(Arc::clone(router))));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn process_commands_are_ready_when_registration_returns() {
+        let router = Arc::new(FerrumIpcRouter::new());
+        let registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
+        let enforcer = Arc::new(crate::host::enforcer::CentralizedCapabilityEnforcer::new(
+            crate::host::config::PermissionsConfig::default(),
+        ));
+
+        register_process_commands(&router, &registry, &enforcer);
+
+        let handlers = router.handlers.lock();
+        for name in [
+            "process:spawn",
+            "process:list",
+            "process:get",
+            "process:kill",
+            "process:kill-tree",
+            "process:shutdown-all",
+        ] {
+            assert!(
+                handlers.contains_key(name),
+                "missing synchronous handler {name}"
+            );
+        }
+    }
 }
