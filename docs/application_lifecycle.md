@@ -124,3 +124,8 @@ This is deliberately a bounded restoration contract. It does not restore
 runtime-created windows, JavaScript heap state, DOM state, in-flight requests,
 or arbitrary application state. Applications should persist durable state as
 it changes and rebuild page state during normal startup.
+
+If the configured restart budget is exhausted, Ferrumite emits
+`helper-recovery-exhausted` with the completed `attempts` and configured
+`max_attempts` values before returning the typed crash error. Treat this as a
+terminal app-process failure for the current Main process.

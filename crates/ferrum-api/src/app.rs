@@ -1295,6 +1295,12 @@ impl App {
 
             let exhausted = !helper_restart.enabled || attempts >= helper_restart.max_attempts;
             if exhausted {
+                dispatch_helper_recovery_exhausted_event(
+                    &self.core,
+                    attempts,
+                    helper_restart.max_attempts,
+                    child.id(),
+                );
                 self.core.trigger_shutdown();
                 return Err(FerrumError::AppHelperCrashed {
                     attempts,
@@ -1504,6 +1510,25 @@ fn dispatch_helper_recovered_event(
         id: format!("app-helper:{new_pid}"),
         pid: new_pid,
         data: serde_json::to_value(data).ok(),
+    };
+    dispatch_process_event(core, payload);
+}
+
+fn dispatch_helper_recovery_exhausted_event(
+    core: &Arc<FerrumEngineCore>,
+    attempts: u32,
+    max_attempts: u32,
+    previous_pid: u32,
+) {
+    let payload = ProcessEventPayload {
+        kind: ProcessEventKind::HelperRecoveryExhausted,
+        id: format!("app-helper:{previous_pid}"),
+        pid: previous_pid,
+        data: Some(serde_json::json!({
+            "role": "app-helper",
+            "attempts": attempts,
+            "max_attempts": max_attempts,
+        })),
     };
     dispatch_process_event(core, payload);
 }

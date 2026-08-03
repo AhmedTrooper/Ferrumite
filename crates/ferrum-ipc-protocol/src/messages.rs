@@ -774,6 +774,8 @@ pub enum ProcessEventKind {
     /// Framework App helper lifecycle event: a replacement helper accepted
     /// recreation of every configured visible window after a crash.
     HelperRecovered,
+    /// Framework App helper lifecycle event: restart policy exhausted.
+    HelperRecoveryExhausted,
     /// Framework App helper lifecycle event: the watchdog forced termination.
     WatchdogTimeout,
     /// A tracked process has been spawned and a `pid` is now known.
@@ -1414,5 +1416,11 @@ mod helper_recovery_tests {
         assert_eq!(encoded["data"]["previous_pid"], 42);
         assert_eq!(encoded["data"]["new_pid"], 43);
         assert_eq!(encoded["data"]["restored_windows"][1], "settings");
+    }
+
+    #[test]
+    fn helper_recovery_exhaustion_kind_has_stable_wire_name() {
+        let encoded = serde_json::to_value(ProcessEventKind::HelperRecoveryExhausted).unwrap();
+        assert_eq!(encoded, "helper-recovery-exhausted");
     }
 }

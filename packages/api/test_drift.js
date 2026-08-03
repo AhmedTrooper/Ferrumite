@@ -75,6 +75,16 @@ if (recoveryEvents !== 1) {
     console.error(`Process recovery validation failed: expected 1 accepted event, got ${recoveryEvents}`);
     process.exit(1);
 }
+let exhaustedEvents = 0;
+shimFerrum.process.onHelperRecoveryExhausted(() => { exhaustedEvents += 1; });
+processEventHandler({ detail: { kind: 'helper-recovery-exhausted', id: 'app-helper:43', pid: 43,
+    data: { role: 'app-helper', attempts: 3, max_attempts: 3 } } });
+processEventHandler({ detail: { kind: 'helper-recovery-exhausted', id: 'app-helper:43', pid: 43,
+    data: { role: 'app-helper', attempts: 4, max_attempts: 3 } } });
+if (exhaustedEvents !== 1) {
+    console.error(`Recovery exhaustion validation failed: expected 1 accepted event, got ${exhaustedEvents}`);
+    process.exit(1);
+}
 
 async function verifyInvokeTransport() {
     const invokePromise = shimFerrum.invoke('test:transport', { value: 'ok' });
