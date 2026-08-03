@@ -2,20 +2,17 @@
 
 use super::*;
 
+const MAX_HTTP_BODY_BYTES: usize = 10 * 1024 * 1024;
+const MAX_HTTP_REQUEST_BODY_BYTES: usize = 10 * 1024 * 1024;
+const MAX_HTTP_HEADERS: usize = 128;
+const MAX_HTTP_HEADER_BYTES: usize = 64 * 1024;
+const MAX_HTTP_TIMEOUT_MS: u64 = 120_000;
+
 pub fn register_http_commands(
     router: &Arc<FerrumIpcRouter>,
     enforcer: &Arc<crate::host::enforcer::CentralizedCapabilityEnforcer>,
     proxy_registry: &Arc<ferrum_net::ProxyRegistry>,
 ) {
-    #[derive(serde::Deserialize)]
-    struct HttpFetchArgs {
-        url: String,
-        method: Option<String>,
-        headers: Option<std::collections::HashMap<String, String>>,
-        body: Option<String>,
-        timeout_ms: Option<u64>,
-    }
-
     let enforcer = Arc::clone(enforcer);
     let proxy_registry = Arc::clone(proxy_registry);
 
@@ -34,6 +31,8 @@ pub fn register_http_commands(
                 "err": format!("SSRF guard rejected http:fetch: {rejection}")
             }));
         }
+
+        validate_fetch_limits(&fetch_args)?;
 
         let method_raw = fetch_args.method.as_deref().unwrap_or("GET");
         let method_upper = method_raw.trim().to_uppercase();
@@ -73,7 +72,7 @@ pub fn register_http_commands(
             req_builder = req_builder.body(body);
         }
 
-        let timeout_ms = fetch_args.timeout_ms.unwrap_or(30000);
+        let timeout_ms = fetch_args.timeout_ms.unwrap_or(30_000);
         req_builder = req_builder.timeout(std::time::Duration::from_millis(timeout_ms));
 
         let (tx, rx) = std::sync::mpsc::channel();
@@ -102,13 +101,26 @@ pub fn register_http_commands(
                     }
                 }
 
-                const MAX_BODY_BYTES: usize = 10 * 1024 * 1024; // 10 MiB
-                let bytes = response
-                    .bytes()
-                    .await
-                    .map_err(|e| format!("failed to read response body: {e}"))?;
-                if bytes.len() > MAX_BODY_BYTES {
+                if response
+                    .content_length()
+                    .is_some_and(|len| len > MAX_HTTP_BODY_BYTES as u64)
+                {
                     return Err("response body exceeds maximum allowed size (10 MiB)".to_string());
+                }
+
+                let mut response = response;
+                let mut bytes = Vec::new();
+                while let Some(chunk) = response
+                    .chunk()
+                    .await
+                    .map_err(|e| format!("failed to read response body: {e}"))?
+                {
+                    if bytes.len().saturating_add(chunk.len()) > MAX_HTTP_BODY_BYTES {
+                        return Err(
+                            "response body exceeds maximum allowed size (10 MiB)".to_string()
+                        );
+                    }
+                    bytes.extend_from_slice(&chunk);
                 }
 
                 let body_text = String::from_utf8_lossy(&bytes).to_string();
@@ -135,4 +147,104 @@ pub fn register_http_commands(
             "body_b64": body_b64
         }))
     });
+}
+
+fn validate_fetch_limits(args: &impl FetchLimits) -> Result<(), serde_json::Value> {
+    if args
+        .timeout_ms()
+        .is_some_and(|timeout| timeout == 0 || timeout > MAX_HTTP_TIMEOUT_MS)
+    {
+        return Err(serde_json::json!({
+            "err": format!("timeout_ms must be between 1 and {MAX_HTTP_TIMEOUT_MS}")
+        }));
+    }
+    if args.body_len() > MAX_HTTP_REQUEST_BODY_BYTES {
+        return Err(
+            serde_json::json!({ "err": "request body exceeds maximum allowed size (10 MiB)" }),
+        );
+    }
+    if args.header_count() > MAX_HTTP_HEADERS || args.header_bytes() > MAX_HTTP_HEADER_BYTES {
+        return Err(serde_json::json!({ "err": "request headers exceed framework limits" }));
+    }
+    Ok(())
+}
+
+trait FetchLimits {
+    fn timeout_ms(&self) -> Option<u64>;
+    fn body_len(&self) -> usize;
+    fn header_count(&self) -> usize;
+    fn header_bytes(&self) -> usize;
+}
+
+#[derive(serde::Deserialize)]
+struct HttpFetchArgs {
+    url: String,
+    method: Option<String>,
+    headers: Option<std::collections::HashMap<String, String>>,
+    body: Option<String>,
+    timeout_ms: Option<u64>,
+}
+
+impl FetchLimits for HttpFetchArgs {
+    fn timeout_ms(&self) -> Option<u64> {
+        self.timeout_ms
+    }
+    fn body_len(&self) -> usize {
+        self.body.as_ref().map_or(0, String::len)
+    }
+    fn header_count(&self) -> usize {
+        self.headers
+            .as_ref()
+            .map_or(0, std::collections::HashMap::len)
+    }
+    fn header_bytes(&self) -> usize {
+        self.headers.as_ref().map_or(0, |headers| {
+            headers
+                .iter()
+                .map(|(key, value)| key.len() + value.len())
+                .sum()
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args() -> HttpFetchArgs {
+        HttpFetchArgs {
+            url: "https://example.com".into(),
+            method: Some("GET".into()),
+            headers: None,
+            body: None,
+            timeout_ms: Some(30_000),
+        }
+    }
+
+    #[test]
+    fn fetch_limits_reject_unbounded_inputs() {
+        let mut request = args();
+        request.timeout_ms = Some(MAX_HTTP_TIMEOUT_MS + 1);
+        assert!(validate_fetch_limits(&request).is_err());
+
+        request = args();
+        request.body = Some("x".repeat(MAX_HTTP_REQUEST_BODY_BYTES + 1));
+        assert!(validate_fetch_limits(&request).is_err());
+
+        request = args();
+        request.headers = Some(
+            (0..=MAX_HTTP_HEADERS)
+                .map(|index| (format!("x-header-{index}"), "v".into()))
+                .collect(),
+        );
+        assert!(validate_fetch_limits(&request).is_err());
+    }
+
+    #[test]
+    fn fetch_limits_accept_documented_boundaries() {
+        let mut request = args();
+        request.timeout_ms = Some(MAX_HTTP_TIMEOUT_MS);
+        request.body = Some("x".repeat(MAX_HTTP_REQUEST_BODY_BYTES));
+        assert!(validate_fetch_limits(&request).is_ok());
+    }
 }
