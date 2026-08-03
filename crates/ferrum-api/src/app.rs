@@ -1217,9 +1217,21 @@ impl App {
             // Block the main thread until the helper exits. When the user
             // closes the winit window, the helper's event loop terminates,
             // the helper's process exits, and `child.wait()` returns.
-            let status = child
-                .wait()
-                .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?;
+            let status = loop {
+                if let Some(status) = child
+                    .try_wait()
+                    .map_err(|e| FerrumError::BootstrapError(format!("Helper wait failed: {e}")))?
+                {
+                    break status;
+                }
+                if self.core.shutdown_requested() {
+                    dispatch_app_shutdown(&self.core)?;
+                    break child.wait().map_err(|e| {
+                        FerrumError::BootstrapError(format!("Helper wait failed: {e}"))
+                    })?;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            };
             watchdog_stop.store(true, std::sync::atomic::Ordering::Release);
             let exit_code = status.code().unwrap_or(1);
             unregister_app_node(&self.core)?;
@@ -1440,6 +1452,18 @@ fn dispatch_helper_lifecycle_event(core: &Arc<FerrumEngineCore>, kind: ProcessEv
         let _ =
             runtime.block_on(router.dispatch_packet(ProcessIdentity::App, &header, &payload_bytes));
     });
+}
+
+fn dispatch_app_shutdown(core: &Arc<FerrumEngineCore>) -> Result<()> {
+    let header = MessageHeader::new(MessageType::Shutdown, 0, 0, 0, 0);
+    let router = core.router();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| FerrumError::BootstrapError(error.to_string()))?;
+    runtime
+        .block_on(router.dispatch_packet(ProcessIdentity::App, &header, &[]))
+        .map_err(|error| FerrumError::BootstrapError(format!("{error:?}")))
 }
 
 fn resolve_serve_dir_for_helper(serve_dir: &str) -> Result<std::path::PathBuf> {

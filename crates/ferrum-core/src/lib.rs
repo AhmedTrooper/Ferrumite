@@ -63,6 +63,7 @@ pub struct FerrumEngineCore {
     router: Arc<FerrumIpcRouter>,
     enforcer: Arc<CentralizedCapabilityEnforcer>,
     shutdown_notifier: Arc<Notify>,
+    shutdown_requested: Arc<std::sync::atomic::AtomicBool>,
     config: Arc<crate::host::config::FerrumConfig>,
     /// First-class, framework-managed process tracking. Every child
     /// process the app spawns (binaries, shell commands, plugin
@@ -145,6 +146,7 @@ impl FerrumEngineCore {
             config.permissions.clone(),
         ));
         let shutdown_notifier = Arc::new(Notify::new());
+        let shutdown_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
         let proxy_registry = ferrum_net::ProxyRegistry::new();
         let config_store = ferrum_config::ConfigStore::new(config_file_dir());
@@ -259,6 +261,7 @@ impl FerrumEngineCore {
             router,
             enforcer,
             shutdown_notifier,
+            shutdown_requested,
             config,
             process_registry,
             proxy_registry,
@@ -288,6 +291,7 @@ impl FerrumEngineCore {
             config.permissions.clone(),
         ));
         let shutdown_notifier = Arc::new(Notify::new());
+        let shutdown_requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let process_registry = Arc::new(ferrum_process_registry::ProcessRegistry::new());
         let proxy_registry = ferrum_net::ProxyRegistry::new();
         let config_store = ferrum_config::ConfigStore::new(
@@ -341,6 +345,7 @@ impl FerrumEngineCore {
             router,
             enforcer,
             shutdown_notifier,
+            shutdown_requested,
             config: Arc::new(config),
             process_registry,
             proxy_registry,
@@ -1016,7 +1021,14 @@ impl FerrumEngineCore {
     /// tracking sandboxes.
     #[inline]
     pub fn trigger_shutdown(&self) {
+        self.shutdown_requested
+            .store(true, std::sync::atomic::Ordering::Release);
         self.shutdown_notifier.notify_one();
+    }
+
+    pub fn shutdown_requested(&self) -> bool {
+        self.shutdown_requested
+            .load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Clones and exposes a shared atomic handle instance of the
