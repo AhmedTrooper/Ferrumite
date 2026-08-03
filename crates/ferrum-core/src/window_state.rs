@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// Represents physical monitor bounds for bounds checking and coordinate clamping.
@@ -95,11 +96,24 @@ pub fn save_window_states(
     path: &Path,
     states: &HashMap<String, WindowGeometry>,
 ) -> Result<(), std::io::Error> {
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
     let body = serde_json::to_vec_pretty(states)?;
-    fs::write(path, body)
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "window-state path has no parent directory",
+        )
+    })?;
+    fs::create_dir_all(parent)?;
+
+    let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
+    temporary.write_all(&body)?;
+    temporary.as_file().sync_all()?;
+    temporary.persist(path).map_err(|error| error.error)?;
+
+    #[cfg(unix)]
+    fs::File::open(parent)?.sync_all()?;
+
+    Ok(())
 }
 
 /// Adjusts restored window geometry against active monitors to prevent windows from opening off-screen.
@@ -290,5 +304,28 @@ mod tests {
         assert_eq!(states, loaded);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_window_states_atomically_replaces_existing_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("window-state.json");
+        fs::write(&path, br#"{"main":{"x":0}}"#).unwrap();
+
+        let states = HashMap::from([(
+            "main".to_string(),
+            WindowGeometry {
+                x: 25,
+                y: 30,
+                width: 1024,
+                height: 768,
+                maximized: true,
+            },
+        )]);
+
+        save_window_states(&path, &states).unwrap();
+
+        assert_eq!(load_window_states(&path), states);
+        assert_eq!(fs::read_dir(directory.path()).unwrap().count(), 1);
     }
 }

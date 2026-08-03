@@ -709,8 +709,10 @@ impl AppProcess {
     fn flush_window_state_now(&mut self) {
         if self.window_state_dirty {
             let path = crate::window_state::window_state_file_path();
-            let _ = crate::window_state::save_window_states(&path, &self.window_states);
-            self.window_state_dirty = false;
+            match crate::window_state::save_window_states(&path, &self.window_states) {
+                Ok(()) => self.window_state_dirty = false,
+                Err(error) => eprintln!("[App] failed to persist window state: {error}"),
+            }
         }
     }
 
