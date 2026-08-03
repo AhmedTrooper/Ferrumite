@@ -22,7 +22,8 @@ use ferrum_ipc_protocol::messages::{
     CloseConfirmPayload, CommandRequest, ConfigChangeWireOrigin, ConfigChangedPayload, ConfigScope,
     HandshakeMessage, MessageHeader, MessageType, NotificationEventPayload, ProcessEventPayload,
     SecurityPolicyPayload, WebViewConsolePayload, WindowCommandPayload, WindowConfig,
-    WindowCreatePayload, WindowEventKind, WindowEventPayload, WindowQueryResultPayload,
+    WindowCreatePayload, WindowCreatedPayload, WindowEventKind, WindowEventPayload,
+    WindowQueryResultPayload,
 };
 use ipc_channel::ipc::{self, IpcSender};
 
@@ -50,7 +51,7 @@ pub enum AppEvent {
     /// applied on the event-loop thread because winit only allows
     /// window creation from there. The optional `url` carries a
     /// fully-resolved asset-server URL.
-    CreateWindow(WindowConfig, Option<String>),
+    CreateWindow(WindowConfig, Option<String>, bool),
 }
 
 /// Custom `EventLoopWaker` so Servo's script / layout threads can request
@@ -1009,7 +1010,7 @@ impl AppProcess {
                         );
                         if let Some(proxy) = self.proxy.as_ref() {
                             if let Err(e) =
-                                proxy.send_event(AppEvent::CreateWindow(p.config, p.url))
+                                proxy.send_event(AppEvent::CreateWindow(p.config, p.url, p.runtime))
                             {
                                 println!("[App] proxy.send_event failed: {e:?}");
                             }
@@ -1768,8 +1769,17 @@ impl AppProcess {
         event_loop: &winit::event_loop::ActiveEventLoop,
         mut cfg: WindowConfig,
         url: Option<String>,
+        runtime: bool,
     ) {
         println!("[App] create_window started for label={}", cfg.label);
+        if cfg.label.is_empty() || cfg.label.len() > 128 {
+            eprintln!("[App] refusing window with invalid label length");
+            return;
+        }
+        if self.registry.get(&cfg.label).is_some() {
+            eprintln!("[App] refusing duplicate window label={}", cfg.label);
+            return;
+        }
         if cfg.remember_state
             && let Some(saved) = self.window_states.get(&cfg.label)
         {
@@ -1914,6 +1924,22 @@ impl AppProcess {
                 pending_scroll: None,
             },
         );
+        let payload = WindowCreatedPayload {
+            config: self
+                .registry
+                .get(&label)
+                .expect("window was just inserted")
+                .config
+                .clone(),
+            runtime,
+        };
+        if let Ok(payload) = serde_json::to_vec(&payload) {
+            let header =
+                MessageHeader::new(MessageType::WindowCreated, 0, 0, 0, payload.len() as u32);
+            let mut packet = serialize_header(&header).to_vec();
+            packet.extend_from_slice(&payload);
+            let _ = self.shared.main_sender.send(packet);
+        }
     }
 }
 
@@ -1947,8 +1973,8 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                 }
             }
             AppEvent::Shutdown => event_loop.exit(),
-            AppEvent::CreateWindow(cfg, url) => {
-                self.create_window(event_loop, cfg, url);
+            AppEvent::CreateWindow(cfg, url, runtime) => {
+                self.create_window(event_loop, cfg, url, runtime);
             }
         }
     }

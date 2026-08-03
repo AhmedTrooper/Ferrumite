@@ -15,7 +15,11 @@ pub fn register_window_commands(router: &Arc<FerrumIpcRouter>) {
                 .get("url")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
-            let payload = ferrum_ipc_protocol::messages::WindowCreatePayload { config, url };
+            let payload = ferrum_ipc_protocol::messages::WindowCreatePayload {
+                config,
+                url,
+                runtime: true,
+            };
             let payload_bytes = serde_json::to_vec(&payload)
                 .map_err(|e| serde_json::json!({ "err": format!("Serialization error: {}", e) }))?;
             let header = ferrum_ipc_protocol::messages::MessageHeader::new(

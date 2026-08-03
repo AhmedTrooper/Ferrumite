@@ -132,6 +132,28 @@ pub struct FerrumEngineCore {
         >,
     >,
     app_watchdog_pong: Arc<std::sync::atomic::AtomicU64>,
+    runtime_windows: Arc<
+        parking_lot::Mutex<
+            std::collections::HashMap<String, ferrum_ipc_protocol::messages::WindowConfig>,
+        >,
+    >,
+    window_creation_acknowledgements: Arc<parking_lot::Mutex<std::collections::HashSet<String>>>,
+}
+
+const MAX_RUNTIME_WINDOWS: usize = 32;
+
+fn record_runtime_window(
+    windows: &mut std::collections::HashMap<String, ferrum_ipc_protocol::messages::WindowConfig>,
+    config: ferrum_ipc_protocol::messages::WindowConfig,
+) -> bool {
+    if config.label.is_empty() || config.label.len() > 128 {
+        return false;
+    }
+    if windows.len() >= MAX_RUNTIME_WINDOWS && !windows.contains_key(&config.label) {
+        return false;
+    }
+    windows.insert(config.label.clone(), config);
+    true
 }
 
 impl FerrumEngineCore {
@@ -283,6 +305,10 @@ impl FerrumEngineCore {
                 std::collections::HashMap::new(),
             )),
             app_watchdog_pong,
+            runtime_windows: Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new())),
+            window_creation_acknowledgements: Arc::new(parking_lot::Mutex::new(
+                std::collections::HashSet::new(),
+            )),
         })
     }
 
@@ -369,6 +395,10 @@ impl FerrumEngineCore {
                 std::collections::HashMap::new(),
             )),
             app_watchdog_pong: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            runtime_windows: Arc::new(parking_lot::Mutex::new(std::collections::HashMap::new())),
+            window_creation_acknowledgements: Arc::new(parking_lot::Mutex::new(
+                std::collections::HashSet::new(),
+            )),
         }
     }
 
@@ -465,6 +495,8 @@ impl FerrumEngineCore {
 
         let router = Arc::clone(&self.router);
         let shutdown = Arc::clone(&self.shutdown_notifier);
+        let runtime_windows = Arc::clone(&self.runtime_windows);
+        let window_creation_acknowledgements = Arc::clone(&self.window_creation_acknowledgements);
 
         tokio::select! {
             _ = shutdown.notified() => {
@@ -753,6 +785,11 @@ impl FerrumEngineCore {
                                     });
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::WindowEvent => {
+                                    if let Ok(event) = serde_json::from_slice::<ferrum_ipc_protocol::messages::WindowEventPayload>(payload)
+                                        && event.kind == ferrum_ipc_protocol::messages::WindowEventKind::Destroyed
+                                    {
+                                        runtime_windows.lock().remove(&event.label);
+                                    }
                                     // P-11: the App process forwards
                                     // window-lifecycle events (resize,
                                     // move, focus, drag-drop, etc.) up
@@ -786,6 +823,16 @@ impl FerrumEngineCore {
                                         &relay_header,
                                         &framed,
                                     ).await;
+                                }
+                                ferrum_ipc_protocol::messages::MessageType::WindowCreated => {
+                                    if let Ok(created) = serde_json::from_slice::<ferrum_ipc_protocol::messages::WindowCreatedPayload>(payload)
+                                    {
+                                        window_creation_acknowledgements.lock().insert(created.config.label.clone());
+                                        if created.runtime {
+                                            let mut windows = runtime_windows.lock();
+                                            record_runtime_window(&mut windows, created.config);
+                                        }
+                                    }
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::WebViewConsole => {
                                     if let Ok(console) = serde_json::from_slice::<ferrum_ipc_protocol::messages::WebViewConsolePayload>(payload) {
@@ -1067,6 +1114,20 @@ impl FerrumEngineCore {
         Arc::clone(&self.config)
     }
 
+    pub fn runtime_windows(&self) -> Vec<ferrum_ipc_protocol::messages::WindowConfig> {
+        let mut windows: Vec<_> = self.runtime_windows.lock().values().cloned().collect();
+        windows.sort_by(|left, right| left.label.cmp(&right.label));
+        windows
+    }
+
+    pub fn begin_window_creation_generation(&self) {
+        self.window_creation_acknowledgements.lock().clear();
+    }
+
+    pub fn window_creation_acknowledged(&self, label: &str) -> bool {
+        self.window_creation_acknowledgements.lock().contains(label)
+    }
+
     /// Exposes the shared process registry. Used by both Rust and JS
     /// code to spawn / list / kill tracked processes, and used by the
     /// shutdown path to walk every entry and tree-terminate.
@@ -1172,6 +1233,49 @@ mod tests {
             args: serde_json::Value::Null,
             caller,
         }
+    }
+
+    #[test]
+    fn runtime_window_registry_is_bounded_and_updates_existing_labels() {
+        let mut windows = std::collections::HashMap::new();
+        for index in 0..MAX_RUNTIME_WINDOWS {
+            assert!(record_runtime_window(
+                &mut windows,
+                ferrum_ipc_protocol::messages::WindowConfig {
+                    label: format!("runtime-{index}"),
+                    ..Default::default()
+                },
+            ));
+        }
+        assert!(!record_runtime_window(
+            &mut windows,
+            ferrum_ipc_protocol::messages::WindowConfig {
+                label: "overflow".to_string(),
+                ..Default::default()
+            },
+        ));
+        assert!(record_runtime_window(
+            &mut windows,
+            ferrum_ipc_protocol::messages::WindowConfig {
+                label: "runtime-0".to_string(),
+                title: "updated".to_string(),
+                ..Default::default()
+            },
+        ));
+        assert_eq!(windows["runtime-0"].title, "updated");
+    }
+
+    #[test]
+    fn window_creation_acknowledgements_are_scoped_to_one_generation() {
+        let core = FerrumEngineCore::bootstrap_for_test(FerrumConfig::default());
+        core.window_creation_acknowledgements
+            .lock()
+            .insert("main".to_string());
+        assert!(core.window_creation_acknowledged("main"));
+
+        core.begin_window_creation_generation();
+
+        assert!(!core.window_creation_acknowledged("main"));
     }
 
     #[test]

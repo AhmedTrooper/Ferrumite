@@ -480,6 +480,7 @@ impl AppBuilder {
                 let payload = match serde_json::to_vec(&WindowCreatePayload {
                     config: config.clone(),
                     url: url.clone(),
+                    runtime: true,
                 }) {
                     Ok(p) => p,
                     Err(_) => {
@@ -1050,10 +1051,24 @@ impl App {
                 .cloned()
                 .collect();
             configured_windows.extend(extra_windows);
+            let configured_labels: std::collections::HashSet<String> = configured_windows
+                .iter()
+                .map(|window| window.label.clone())
+                .collect();
+            configured_windows.extend(
+                self.core
+                    .runtime_windows()
+                    .into_iter()
+                    .filter(|window| !configured_labels.contains(window.label.as_str())),
+            );
             let mut restored_windows = Vec::with_capacity(configured_windows.len());
+            let mut restored_configured_windows = Vec::new();
+            let mut restored_runtime_windows = Vec::new();
+            self.core.begin_window_creation_generation();
             for window in configured_windows {
                 let label = window.label.clone();
-                if let Err(error) = dispatch_window_create_blocking(&self.core, window) {
+                let runtime = !configured_labels.contains(label.as_str());
+                if let Err(error) = dispatch_window_create_blocking(&self.core, window, runtime) {
                     watchdog_stop.store(true, std::sync::atomic::Ordering::Release);
                     let _ = self
                         .core
@@ -1064,7 +1079,25 @@ impl App {
                     self.core.trigger_shutdown();
                     return Err(error);
                 }
-                restored_windows.push(label);
+                restored_windows.push(label.clone());
+                if runtime {
+                    restored_runtime_windows.push(label);
+                } else {
+                    restored_configured_windows.push(label);
+                }
+            }
+            if let Err(error) =
+                wait_for_window_creation_acknowledgements(&self.core, &restored_windows)
+            {
+                watchdog_stop.store(true, std::sync::atomic::Ordering::Release);
+                let _ = self
+                    .core
+                    .process_registry()
+                    .kill_tree(helper_process_id, 250);
+                let _ = child.wait();
+                unregister_app_node(&self.core)?;
+                self.core.trigger_shutdown();
+                return Err(error);
             }
 
             if let Some(previous_pid) = crashed_helper_pid.take() {
@@ -1074,6 +1107,8 @@ impl App {
                     previous_pid,
                     helper_pid,
                     restored_windows,
+                    restored_configured_windows,
+                    restored_runtime_windows,
                 );
             }
 
@@ -1497,6 +1532,8 @@ fn dispatch_helper_recovered_event(
     previous_pid: u32,
     new_pid: u32,
     restored_windows: Vec<String>,
+    configured_windows: Vec<String>,
+    runtime_windows: Vec<String>,
 ) {
     let data = ferrum_ipc_protocol::messages::HelperRecoveredData {
         role: "app-helper".to_string(),
@@ -1504,6 +1541,8 @@ fn dispatch_helper_recovered_event(
         previous_pid,
         new_pid,
         restored_windows,
+        configured_windows,
+        runtime_windows,
     };
     let payload = ProcessEventPayload {
         kind: ProcessEventKind::HelperRecovered,
@@ -1685,6 +1724,7 @@ fn dispatch_window_command(
 fn dispatch_window_create_blocking(
     core: &Arc<FerrumEngineCore>,
     config: WindowConfig,
+    runtime_window: bool,
 ) -> Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -1692,20 +1732,49 @@ fn dispatch_window_create_blocking(
         .map_err(|error| {
             FerrumError::BootstrapError(format!("build window-create runtime: {error}"))
         })?;
-    runtime.block_on(dispatch_window_create_checked(core, config))
+    runtime.block_on(dispatch_window_create_checked(core, config, runtime_window))
+}
+
+fn wait_for_window_creation_acknowledgements(
+    core: &FerrumEngineCore,
+    labels: &[String],
+) -> Result<()> {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while std::time::Instant::now() < deadline {
+        if labels
+            .iter()
+            .all(|label| core.window_creation_acknowledged(label))
+        {
+            return Ok(());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    let missing: Vec<_> = labels
+        .iter()
+        .filter(|label| !core.window_creation_acknowledged(label))
+        .cloned()
+        .collect();
+    Err(FerrumError::BootstrapError(format!(
+        "window creation acknowledgement timed out: {}",
+        missing.join(", ")
+    )))
 }
 
 async fn dispatch_window_create_checked(
     core: &FerrumEngineCore,
     config: WindowConfig,
+    runtime_window: bool,
 ) -> Result<()> {
     let url = config
         .html_path
         .as_deref()
         .map(|path| crate::asset_server::resolve_window_url(path).to_string());
-    let payload = serde_json::to_vec(&WindowCreatePayload { config, url }).map_err(|error| {
-        FerrumError::BootstrapError(format!("serialize window create: {error}"))
-    })?;
+    let payload = serde_json::to_vec(&WindowCreatePayload {
+        config,
+        url,
+        runtime: runtime_window,
+    })
+    .map_err(|error| FerrumError::BootstrapError(format!("serialize window create: {error}")))?;
     let header = MessageHeader::new(MessageType::WindowCreate, 0, 0, 0, payload.len() as u32);
     core.router()
         .dispatch_packet(ProcessIdentity::App, &header, &payload)
