@@ -45,6 +45,7 @@ use winit::window::{Fullscreen, Window, WindowAttributes, WindowId};
 #[derive(Debug, Clone)]
 pub enum AppEvent {
     Wake,
+    Shutdown,
     /// A `WindowCreate` request posted from the IPC thread. Must be
     /// applied on the event-loop thread because winit only allows
     /// window creation from there. The optional `url` carries a
@@ -958,6 +959,11 @@ impl AppProcess {
                     && let Ok(response) = watchdog_pong_packet(ping.nonce)
                 {
                     let _ = self.shared.main_sender.send(response);
+                }
+            }
+            MessageType::Shutdown => {
+                if let Some(proxy) = self.proxy.as_ref() {
+                    let _ = proxy.send_event(AppEvent::Shutdown);
                 }
             }
             MessageType::ApplySecurityPolicy => {
@@ -1920,6 +1926,7 @@ impl ApplicationHandler<AppEvent> for AppProcess {
                     servo.spin_event_loop();
                 }
             }
+            AppEvent::Shutdown => event_loop.exit(),
             AppEvent::CreateWindow(cfg, url) => {
                 self.create_window(event_loop, cfg, url);
             }
