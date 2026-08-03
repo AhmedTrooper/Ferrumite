@@ -2789,6 +2789,7 @@ dependencies = [
  "servo",
  "servo-embedder-traits",
  "sysinfo",
+ "tempfile",
  "tokio",
  "tracing",
  "tracing-subscriber",

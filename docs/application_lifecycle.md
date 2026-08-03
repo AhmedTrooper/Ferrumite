@@ -115,6 +115,10 @@ Ferrumite emits `helper-recovered` only after the replacement helper is
 registered and accepts creation packets for every configured visible window.
 The `attempt` field is the one-based restart attempt. Each listed window also
 uses Ferrumite's persisted, monitor-clamped geometry when available.
+Geometry is committed through a synced same-directory temporary file and
+atomic replacement, so an interrupted write cannot expose partially serialized
+JSON as current state. Failed writes remain dirty and are retried instead of
+being silently treated as persisted.
 
 This is deliberately a bounded restoration contract. It does not restore
 runtime-created windows, JavaScript heap state, DOM state, in-flight requests,
