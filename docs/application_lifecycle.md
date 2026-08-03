@@ -45,6 +45,22 @@ single-instance lock for at most five seconds while the old Main process
 finishes graceful teardown. Ferrumite invokes the executable directly without
 a shell, so arguments are never interpreted as shell syntax.
 
+## Before exit
+
+```ts
+import { onBeforeExit } from '@ferrumite/api/app';
+
+const unsubscribe = onBeforeExit(({ reason }) => {
+  console.log(`application is exiting for: ${reason}`);
+});
+```
+
+The event is delivered before the App helper receives its shutdown message and
+has the typed reason `quit` or `relaunch`. It is observational and deliberately
+not cancellable: security updates, process cleanup, and explicit user shutdown
+cannot be held indefinitely by renderer JavaScript. Persist critical state
+continuously instead of waiting for shutdown.
+
 ## Application identity
 
 Use the runtime metadata API instead of duplicating package identity in frontend code:

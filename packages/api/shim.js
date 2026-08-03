@@ -736,6 +736,15 @@
             relaunch: function(args) {
                 return window.ferrum.invoke('app:relaunch', { args: args || [] });
             },
+            onBeforeExit: function(cb) {
+                if (typeof cb !== 'function') return function() {};
+                if (!window.__ferrum_before_exit_listeners) window.__ferrum_before_exit_listeners = [];
+                window.__ferrum_before_exit_listeners.push(cb);
+                return function() {
+                    window.__ferrum_before_exit_listeners = window.__ferrum_before_exit_listeners.filter(
+                        function(x) { return x !== cb; });
+                };
+            },
             // ── Deep-link forwarding ──
             // Subscribe to incoming `myscheme://` URLs. The callback
             // receives an object:
@@ -1288,6 +1297,13 @@
     window.addEventListener('ferrum-navigation-blocked', function(e) {
         var detail = e.detail || {};
         window.__ferrum_nav_blocked_listeners.forEach(function(cb) {
+            try { cb(detail); } catch(err) { console.error(err); }
+        });
+    });
+    window.addEventListener('ferrum-before-exit', function(e) {
+        var detail = e.detail || {};
+        var listeners = window.__ferrum_before_exit_listeners || [];
+        listeners.forEach(function(cb) {
             try { cb(detail); } catch(err) { console.error(err); }
         });
     });

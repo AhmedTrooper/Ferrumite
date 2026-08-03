@@ -206,6 +206,7 @@ export interface WindowFerrumApp {
   getPath: (name: string) => Promise<unknown>;
   onDeepLink: (cb: (e: unknown) => void) => () => void;
   onSecondInstance: (cb: (e: unknown) => void) => () => void;
+  onBeforeExit: (cb: (e: unknown) => void) => () => void;
   quit: () => Promise<unknown>;
   relaunch: (args?: string[]) => Promise<unknown>;
 }

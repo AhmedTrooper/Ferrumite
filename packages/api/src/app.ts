@@ -18,6 +18,9 @@ export interface AppMetadata {
   identifier: string;
 }
 
+export type AppExitReason = 'quit' | 'relaunch';
+export interface BeforeExitEvent { reason: AppExitReason; }
+
 export type AppPathName = 'appData' | 'temp' | 'executable';
 
 export function onDeepLink(cb: (event: DeepLinkEvent) => void): () => void {
@@ -48,4 +51,8 @@ export function quit(): Promise<void> {
 /** Relaunch the current executable after graceful framework teardown. */
 export function relaunch(args?: string[]): Promise<void> {
   return window.ferrum.app.relaunch(args) as Promise<void>;
+}
+
+export function onBeforeExit(cb: (event: BeforeExitEvent) => void): () => void {
+  return window.ferrum.app.onBeforeExit(cb as (event: unknown) => void);
 }

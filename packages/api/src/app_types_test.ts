@@ -1,4 +1,4 @@
-import { AppMetadata, AppPathName, DeepLinkEvent, DeepLinkOrigin, SecondInstanceEvent, getIdentifier, getMetadata, getName, getPath, getVersion, onDeepLink, onSecondInstance, quit, relaunch } from './app';
+import { AppMetadata, AppPathName, BeforeExitEvent, DeepLinkEvent, DeepLinkOrigin, SecondInstanceEvent, getIdentifier, getMetadata, getName, getPath, getVersion, onBeforeExit, onDeepLink, onSecondInstance, quit, relaunch } from './app';
 
 const origin: DeepLinkOrigin = 'cold-start';
 // @ts-expect-error P-40: origins are a closed union.
@@ -18,6 +18,8 @@ const identifier: Promise<string> = getIdentifier();
 const pathName: AppPathName = 'appData';
 const appDataPath: Promise<string> = getPath(pathName);
 const relaunching: Promise<void> = relaunch(['--safe']);
+const beforeExit: BeforeExitEvent = { reason: 'quit' };
+onBeforeExit((event) => event.reason.toUpperCase());
 // @ts-expect-error relaunch arguments are strings only.
 relaunch([42]);
 // @ts-expect-error path names are a closed, framework-supported union.
@@ -34,3 +36,4 @@ void version;
 void identifier;
 void appDataPath;
 void relaunching;
+void beforeExit;

@@ -144,6 +144,7 @@
     "getLaunchArgs",
     "getMetadata",
     "getPath",
+    "onBeforeExit",
     "onDeepLink",
     "onSecondInstance",
     "quit",

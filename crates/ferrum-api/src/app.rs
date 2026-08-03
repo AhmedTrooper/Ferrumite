@@ -1225,6 +1225,14 @@ impl App {
                     break status;
                 }
                 if self.core.shutdown_requested() {
+                    dispatch_before_exit(
+                        &self.core,
+                        if self.core.relaunch_requested() {
+                            "relaunch"
+                        } else {
+                            "quit"
+                        },
+                    )?;
                     dispatch_app_shutdown(&self.core)?;
                     break child.wait().map_err(|e| {
                         FerrumError::BootstrapError(format!("Helper wait failed: {e}"))
@@ -1500,6 +1508,27 @@ fn dispatch_app_shutdown(core: &Arc<FerrumEngineCore>) -> Result<()> {
     runtime
         .block_on(router.dispatch_packet(ProcessIdentity::App, &header, &[]))
         .map_err(|error| FerrumError::BootstrapError(format!("{error:?}")))
+}
+
+fn dispatch_before_exit(core: &Arc<FerrumEngineCore>, reason: &str) -> Result<()> {
+    let payload = ferrum_ipc_protocol::messages::BeforeExitPayload {
+        reason: reason.to_string(),
+    };
+    let bytes = serde_json::to_vec(&payload)
+        .map_err(|error| FerrumError::BootstrapError(error.to_string()))?;
+    let header = MessageHeader::new(MessageType::BeforeExit, 0, 0, 0, bytes.len() as u32);
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| FerrumError::BootstrapError(error.to_string()))?;
+    runtime
+        .block_on(
+            core.router()
+                .dispatch_packet(ProcessIdentity::App, &header, &bytes),
+        )
+        .map_err(|error| FerrumError::BootstrapError(format!("{error:?}")))?;
+    std::thread::sleep(std::time::Duration::from_millis(25));
+    Ok(())
 }
 
 fn resolve_serve_dir_for_helper(serve_dir: &str) -> Result<std::path::PathBuf> {

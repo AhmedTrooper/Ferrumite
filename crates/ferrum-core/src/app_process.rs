@@ -517,6 +517,10 @@ impl WindowRegistry {
         self.by_label.keys()
     }
 
+    fn entries(&self) -> impl Iterator<Item = &WindowEntry> {
+        self.by_label.values()
+    }
+
     fn cursor_pos(&self, wid: WindowId) -> (f64, f64) {
         self.cursor_pos.get(&wid).copied().unwrap_or((0.0, 0.0))
     }
@@ -964,6 +968,20 @@ impl AppProcess {
             MessageType::Shutdown => {
                 if let Some(proxy) = self.proxy.as_ref() {
                     let _ = proxy.send_event(AppEvent::Shutdown);
+                }
+            }
+            MessageType::BeforeExit => {
+                if let Ok(event) = serde_json::from_slice::<
+                    ferrum_ipc_protocol::messages::BeforeExitPayload,
+                >(payload)
+                    && let Ok(reason) = serde_json::to_string(&event.reason)
+                {
+                    let script = format!(
+                        "window.dispatchEvent(new CustomEvent('ferrum-before-exit', {{ detail: {{ reason: {reason} }} }}));"
+                    );
+                    for entry in self.registry.entries() {
+                        entry.webview.evaluate_javascript(&script, |_| ());
+                    }
                 }
             }
             MessageType::ApplySecurityPolicy => {
