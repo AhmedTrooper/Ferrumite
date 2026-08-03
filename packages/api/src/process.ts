@@ -55,6 +55,8 @@ export type HelperRecoveredEvent = {
     previous_pid: number;
     new_pid: number;
     restored_windows: string[];
+    configured_windows: string[];
+    runtime_windows: string[];
   };
 };
 export type HelperRecoveryExhaustedEvent = {

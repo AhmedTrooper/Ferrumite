@@ -112,7 +112,8 @@ const unsubscribe = onHelperRecovered(({ data }) => {
 ```
 
 Ferrumite emits `helper-recovered` only after the replacement helper is
-registered and accepts creation packets for every configured visible window.
+registered and acknowledges successful native window and WebView creation for
+every restored window. The acknowledgement barrier is bounded to 30 seconds.
 The `attempt` field is the one-based restart attempt. Each listed window also
 uses Ferrumite's persisted, monitor-clamped geometry when available.
 Geometry is committed through a synced same-directory temporary file and
@@ -120,10 +121,18 @@ atomic replacement, so an interrupted write cannot expose partially serialized
 JSON as current state. Failed writes remain dirty and are retried instead of
 being silently treated as persisted.
 
-This is deliberately a bounded restoration contract. It does not restore
-runtime-created windows, JavaScript heap state, DOM state, in-flight requests,
-or arbitrary application state. Applications should persist durable state as
-it changes and rebuild page state during normal startup.
+Ferrumite also restores up to 32 successfully created runtime windows that
+were still alive when the helper crashed. The recovery payload distinguishes
+`configured_windows` from `runtime_windows`; `restored_windows` contains both.
+Descriptors are acknowledged by the helper only after native window and
+WebView creation succeeds, and native destruction removes them from Main's
+live registry. Fully resolved asset-server URLs are not retained; restoration
+re-resolves the bounded `html_path` descriptor against the current server.
+
+This remains a bounded restoration contract. It does not restore JavaScript
+heap state, DOM state, in-flight requests, or arbitrary application state.
+Applications should persist durable state as it changes and rebuild page state
+during normal startup.
 
 If the configured restart budget is exhausted, Ferrumite emits
 `helper-recovery-exhausted` with the completed `attempts` and configured

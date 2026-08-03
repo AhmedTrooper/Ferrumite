@@ -1119,7 +1119,10 @@
             (!Number.isSafeInteger(data.attempt) || data.attempt < 1 || data.attempt > 0xffffffff ||
              !Number.isSafeInteger(data.previous_pid) || data.previous_pid < 0 || data.previous_pid > 0xffffffff ||
              data.new_pid !== pid || !Array.isArray(data.restored_windows) ||
+             !Array.isArray(data.configured_windows) || !Array.isArray(data.runtime_windows) ||
              data.restored_windows.some(function(label) {
+                 return typeof label !== 'string' || label.length === 0 || label.length > 128;
+             }) || data.configured_windows.concat(data.runtime_windows).some(function(label) {
                  return typeof label !== 'string' || label.length === 0 || label.length > 128;
              }))) {
             return;

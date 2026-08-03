@@ -675,6 +675,10 @@ pub struct WindowCommandPayload {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowCreatePayload {
     pub config: WindowConfig,
+    /// Whether this descriptor originated from the runtime `window:create`
+    /// API and should participate in helper-crash session restoration.
+    #[serde(default)]
+    pub runtime: bool,
     /// Optional fully-resolved URL (e.g. `http://127.0.0.1:54321/index.html`)
     /// that the helper's WebView should load. When `None`, the helper falls
     /// back to `config.html_path` (a relative path) joined with the
@@ -686,7 +690,8 @@ pub struct WindowCreatePayload {
 /// Reply from the helper acknowledging a successful window creation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WindowCreatedPayload {
-    pub label: String,
+    pub config: WindowConfig,
+    pub runtime: bool,
 }
 
 /// Reply from the helper for query-style window commands (`is_visible`,
@@ -815,6 +820,8 @@ pub struct HelperRecoveredData {
     pub previous_pid: u32,
     pub new_pid: u32,
     pub restored_windows: Vec<String>,
+    pub configured_windows: Vec<String>,
+    pub runtime_windows: Vec<String>,
 }
 
 // ── Proxy Configuration (JS ⇄ Main) ─────────────────────────────────────
@@ -1390,7 +1397,10 @@ pub struct UpdateRolledBackPayload {
 
 #[cfg(test)]
 mod helper_recovery_tests {
-    use super::{HelperRecoveredData, ProcessEventKind, ProcessEventPayload};
+    use super::{
+        HelperRecoveredData, ProcessEventKind, ProcessEventPayload, WindowConfig,
+        WindowCreatePayload, WindowCreatedPayload,
+    };
 
     #[test]
     fn helper_recovery_payload_preserves_bounded_restoration_metadata() {
@@ -1405,6 +1415,8 @@ mod helper_recovery_tests {
                     previous_pid: 42,
                     new_pid: 43,
                     restored_windows: vec!["main".to_string(), "settings".to_string()],
+                    configured_windows: vec!["main".to_string()],
+                    runtime_windows: vec!["settings".to_string()],
                 })
                 .unwrap(),
             ),
@@ -1422,5 +1434,31 @@ mod helper_recovery_tests {
     fn helper_recovery_exhaustion_kind_has_stable_wire_name() {
         let encoded = serde_json::to_value(ProcessEventKind::HelperRecoveryExhausted).unwrap();
         assert_eq!(encoded, "helper-recovery-exhausted");
+    }
+
+    #[test]
+    fn runtime_window_origin_round_trips_through_create_acknowledgement() {
+        let create = WindowCreatePayload {
+            config: WindowConfig {
+                label: "settings".to_string(),
+                html_path: Some("settings.html".to_string()),
+                ..WindowConfig::default()
+            },
+            runtime: true,
+            url: Some("ferrum://app/settings.html".to_string()),
+        };
+        let decoded: WindowCreatePayload =
+            serde_json::from_slice(&serde_json::to_vec(&create).unwrap()).unwrap();
+        let acknowledged = WindowCreatedPayload {
+            config: decoded.config,
+            runtime: decoded.runtime,
+        };
+
+        assert!(acknowledged.runtime);
+        assert_eq!(acknowledged.config.label, "settings");
+        assert_eq!(
+            acknowledged.config.html_path.as_deref(),
+            Some("settings.html")
+        );
     }
 }

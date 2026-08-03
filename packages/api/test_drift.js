@@ -63,13 +63,13 @@ shimFerrum.process.onHelperRecovered((event) => {
 });
 processEventHandler({ detail: { kind: 'helper-recovered', id: 'app-helper:43', pid: 43, data: {
     role: 'app-helper', attempt: 1, previous_pid: 42, new_pid: 43,
-    restored_windows: ['main', 'settings']
+    restored_windows: ['main', 'settings'], configured_windows: ['main'], runtime_windows: ['settings']
 } } });
 processEventHandler({ detail: { kind: 'helper-recovered', id: 'app-helper:43', pid: 43, data: {
-    role: 'app-helper', attempt: 0, previous_pid: 42, new_pid: 43, restored_windows: ['main']
+    role: 'app-helper', attempt: 0, previous_pid: 42, new_pid: 43, restored_windows: ['main'], configured_windows: ['main'], runtime_windows: []
 } } });
 processEventHandler({ detail: { kind: 'helper-recovered', id: 'app-helper:43', pid: 43, data: {
-    role: 'app-helper', attempt: 1, previous_pid: 42, new_pid: 99, restored_windows: ['main']
+    role: 'app-helper', attempt: 1, previous_pid: 42, new_pid: 99, restored_windows: ['main'], configured_windows: ['main'], runtime_windows: []
 } } });
 if (recoveryEvents !== 1) {
     console.error(`Process recovery validation failed: expected 1 accepted event, got ${recoveryEvents}`);
