@@ -300,22 +300,50 @@ fn match_wildcard(pattern: &str, target: &str) -> bool {
     crate::glob::glob_match(pattern, target)
 }
 
-/// Helper function to expand variables like "$APP_DATA" or "$DOWNLOAD" dynamically
+/// Expands capability variables like `$APP_DATA` or `$DOWNLOAD` in
+/// permission scopes and requested paths.
+///
+/// `$APP_DATA` resolves through [`crate::window_state::app_data_dir()`]
+/// — the canonical OS-specific data directory the rest of the
+/// framework (window-state persistence, plugin data dirs) already
+/// uses. Rules and requests therefore track real storage on Linux
+/// (`$XDG_DATA_HOME` aware), macOS (`Library/Application Support`),
+/// and Windows (`%APPDATA%`) alike, and honor the `FERRUM_APP_DATA`
+/// override everywhere. `$DOWNLOAD` resolves to the platform's
+/// standard download folder.
 pub fn expand_variables(path: &str) -> String {
     let mut res = path.to_string();
     if res.contains("$APP_DATA") {
-        let app_data = std::env::var("HOME")
-            .map(|h| format!("{}/.local/share/ferrumite", h))
-            .unwrap_or_else(|_| "/tmp/ferrumite".to_string());
-        res = res.replace("$APP_DATA", &app_data);
+        let app_data = crate::window_state::app_data_dir();
+        res = res.replace("$APP_DATA", &app_data.to_string_lossy());
     }
     if res.contains("$DOWNLOAD") {
-        let download_dir = std::env::var("HOME")
-            .map(|h| format!("{}/Downloads", h))
-            .unwrap_or_else(|_| "/tmp/downloads".to_string());
-        res = res.replace("$DOWNLOAD", &download_dir);
+        let download_dir = default_download_dir();
+        res = res.replace("$DOWNLOAD", &download_dir.to_string_lossy());
     }
     res
+}
+
+/// Standard download folder per OS: `%USERPROFILE%\Downloads` on
+/// Windows, `$HOME/Downloads` elsewhere, falling back to the current
+/// directory when neither environment variable is available.
+fn default_download_dir() -> std::path::PathBuf {
+    #[cfg(target_os = "windows")]
+    {
+        if let Ok(profile) = std::env::var("USERPROFILE")
+            && !profile.is_empty()
+        {
+            return std::path::PathBuf::from(profile).join("Downloads");
+        }
+    }
+    if let Ok(home) = std::env::var("HOME")
+        && !home.is_empty()
+    {
+        return std::path::PathBuf::from(home).join("Downloads");
+    }
+    std::env::current_dir()
+        .unwrap_or_else(|_| std::path::PathBuf::from("."))
+        .join("Downloads")
 }
 
 impl Default for CentralizedCapabilityEnforcer {
@@ -444,14 +472,71 @@ mod tests {
         // 2. Unauthorized path (outside permitted rules)
         assert!(!enforcer.verify_path_permission("fs:read", "/etc/passwd"));
 
-        // 3. Explicitly denied path (denial overrides allowed wildcard)
-        let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp/ferrumite".to_string());
-        let secret_key_path = format!("{}/.local/share/ferrumite/secret.key", home);
+        // 3. Explicitly denied path (denial overrides allowed wildcard).
+        // Targets derive from the same canonical data directory the
+        // rules expand through, so the assertions hold on every OS.
+        let app_data = crate::window_state::app_data_dir()
+            .to_string_lossy()
+            .into_owned();
+        let secret_key_path = format!("{app_data}/secret.key");
         assert!(!enforcer.verify_path_permission("fs:read", &secret_key_path));
 
         // 4. Allowed path inside app data folder
-        let safe_app_data_path = format!("{}/.local/share/ferrumite/docs/index.html", home);
+        let safe_app_data_path = format!("{app_data}/docs/index.html");
         assert!(enforcer.verify_path_permission("fs:read", &safe_app_data_path));
+    }
+
+    #[test]
+    fn expand_variables_tracks_the_platform_app_data_dir() {
+        let app_data = crate::window_state::app_data_dir()
+            .to_string_lossy()
+            .into_owned();
+        assert_eq!(
+            expand_variables("$APP_DATA/config.json"),
+            format!("{app_data}/config.json")
+        );
+        assert_eq!(
+            expand_variables("$APP_DATA/a:$APP_DATA/b"),
+            format!("{app_data}/a:{app_data}/b")
+        );
+        assert_eq!(expand_variables("/plain/path"), "/plain/path");
+    }
+
+    #[test]
+    fn expand_variables_resolves_download_dir_per_platform() {
+        let expanded = expand_variables("$DOWNLOAD/report.pdf");
+        assert!(
+            expanded.ends_with("Downloads/report.pdf"),
+            "unexpected download expansion: {expanded}"
+        );
+        assert!(
+            !expanded.contains('$'),
+            "variable left unexpanded: {expanded}"
+        );
+    }
+
+    #[test]
+    fn expand_variables_follows_the_ferrum_app_data_override() {
+        static ENV_LOCK: std::sync::OnceLock<std::sync::Mutex<()>> = std::sync::OnceLock::new();
+        let _guard = ENV_LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap();
+        let previous = std::env::var("FERRUM_APP_DATA").ok();
+        // SAFETY: process-wide env mutation is serialised by ENV_LOCK;
+        // every assertion in this test derives from the same resolver,
+        // so sibling tests racing on the read side stay self-consistent.
+        unsafe { std::env::set_var("FERRUM_APP_DATA", "/custom/ferrumite-data") };
+        let expanded = expand_variables("$APP_DATA/state.json");
+        // SAFETY: same lock guards the restore.
+        unsafe {
+            match previous {
+                Some(value) => std::env::set_var("FERRUM_APP_DATA", value),
+                None => std::env::remove_var("FERRUM_APP_DATA"),
+            }
+        }
+        drop(_guard);
+        assert_eq!(expanded, "/custom/ferrumite-data/state.json");
     }
 
     #[test]
