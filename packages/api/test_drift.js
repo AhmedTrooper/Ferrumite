@@ -116,6 +116,93 @@ async function verifyInvokeTransport() {
     }
 }
 
+// The typed façade (src/os.ts) declares the developer contract: camelCase
+// option names that the shim translates to the snake_case wire format
+// consumed by crates/ferrum-core/src/commands/os.rs. This probe drives
+// every dialog method through the real invoke transport and asserts the
+// translation, so a rename on either side fails CI instead of silently
+// dropping caller-supplied values.
+async function verifyDialogOptionMapping() {
+    const takeWireArgs = async (invocation, expectedCmd) => {
+        await Promise.resolve();
+        if (transportRequests.length !== 1) {
+            throw new Error(`Dialog invoke emitted ${transportRequests.length} requests instead of 1`);
+        }
+        const request = transportRequests.shift();
+        const envelope = JSON.parse(new URL(request.url).searchParams.get('payload'));
+        if (envelope.cmd !== expectedCmd) {
+            throw new Error(`Dialog invoke used ${envelope.cmd} instead of ${expectedCmd}`);
+        }
+        context.window.__ferrum_callbacks[envelope.id].resolve({ ok: null });
+        await invocation;
+        return envelope.args;
+    };
+
+    const openArgs = await takeWireArgs(
+        shimFerrum.os.dialog.openFile({
+            title: 'Open',
+            initialDirectory: '/tmp/docs',
+            initialFileName: 'main.rs',
+            filters: [{ name: 'Rust', extensions: ['rs'] }]
+        }),
+        'os:dialog:open-file'
+    );
+    if (openArgs.multiple !== false || openArgs.folder !== false ||
+        openArgs.title !== 'Open' ||
+        openArgs.initial_dir !== '/tmp/docs' || openArgs.initial_file !== 'main.rs' ||
+        JSON.stringify(openArgs.filters) !== JSON.stringify([{ name: 'Rust', extensions: ['rs'] }])) {
+        throw new Error('openFile option mapping drifted from the typed contract');
+    }
+
+    const openManyArgs = await takeWireArgs(
+        shimFerrum.os.dialog.openFiles({ initialDirectory: '/tmp/docs' }),
+        'os:dialog:open-file'
+    );
+    if (openManyArgs.multiple !== true || openManyArgs.initial_dir !== '/tmp/docs') {
+        throw new Error('openFiles option mapping drifted from the typed contract');
+    }
+
+    const folderArgs = await takeWireArgs(
+        shimFerrum.os.dialog.openFolder({ title: 'Pick', initialDirectory: '/tmp/docs' }),
+        'os:dialog:open-folder'
+    );
+    if (folderArgs.folder !== true || folderArgs.title !== 'Pick' ||
+        folderArgs.initial_dir !== '/tmp/docs' || folderArgs.initial_file !== null) {
+        throw new Error('openFolder option mapping drifted from the typed contract');
+    }
+
+    const saveArgs = await takeWireArgs(
+        shimFerrum.os.dialog.saveFile({
+            initialDirectory: '/tmp/docs',
+            initialFileName: 'out.txt',
+            defaultExtension: 'txt'
+        }),
+        'os:dialog:save-file'
+    );
+    if (saveArgs.initial_dir !== '/tmp/docs' || saveArgs.initial_file !== 'out.txt' ||
+        saveArgs.default_extension !== 'txt') {
+        throw new Error('saveFile option mapping drifted from the typed contract');
+    }
+
+    const messageArgs = await takeWireArgs(
+        shimFerrum.os.dialog.message({
+            message: 'Continue?',
+            title: 'Confirm',
+            level: 'warning',
+            buttons: ['Yes', 'No'],
+            defaultButton: 0,
+            cancelButton: 1
+        }),
+        'os:dialog:message'
+    );
+    if (messageArgs.message !== 'Continue?' || messageArgs.title !== 'Confirm' ||
+        messageArgs.level !== 'warning' ||
+        JSON.stringify(messageArgs.buttons) !== JSON.stringify(['Yes', 'No']) ||
+        messageArgs.default_button !== 0 || messageArgs.cancel_button !== 1) {
+        throw new Error('message option mapping drifted from the typed contract');
+    }
+}
+
 // Parse the loaded shim structure to build a map of all available modules and their functions
 const manifest = {};
 for (const [mod, methods] of Object.entries(shimFerrum)) {
@@ -217,13 +304,13 @@ for (const mod of Object.keys(api)) {
     }
 }
 
-verifyInvokeTransport().then(() => {
+verifyDialogOptionMapping().then(() => verifyInvokeTransport()).then(() => {
     if (hasError) {
         console.error("\nDrift tests failed! Packages are not single-sourced.");
         process.exit(1);
     }
     console.log("\nSuccess: No drift detected between shim.js and api package.");
 }).catch((error) => {
-    console.error("Invoke transport validation failed:", error);
+    console.error("Shim contract validation failed:", error);
     process.exit(1);
 });

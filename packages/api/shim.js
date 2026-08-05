@@ -474,8 +474,8 @@
                         filters: (opts.filters || []).map(function(f) {
                             return { name: String(f.name), extensions: (f.extensions || []).map(String) };
                         }),
-                        initial_dir: opts.initialDir ? String(opts.initialDir) : null,
-                        initial_file: opts.initialFile ? String(opts.initialFile) : null,
+                        initial_dir: opts.initialDirectory ? String(opts.initialDirectory) : null,
+                        initial_file: opts.initialFileName ? String(opts.initialFileName) : null,
                         title: opts.title ? String(opts.title) : null
                     };
                 },
@@ -485,7 +485,7 @@
                         multiple: false,
                         folder: true,
                         filters: [],
-                        initial_dir: opts.initialDir ? String(opts.initialDir) : null,
+                        initial_dir: opts.initialDirectory ? String(opts.initialDirectory) : null,
                         initial_file: null,
                         title: opts.title ? String(opts.title) : null
                     };
@@ -496,8 +496,8 @@
                         filters: (opts.filters || []).map(function(f) {
                             return { name: String(f.name), extensions: (f.extensions || []).map(String) };
                         }),
-                        initial_dir: opts.initialDir ? String(opts.initialDir) : null,
-                        initial_file: opts.initialFile ? String(opts.initialFile) : null,
+                        initial_dir: opts.initialDirectory ? String(opts.initialDirectory) : null,
+                        initial_file: opts.initialFileName ? String(opts.initialFileName) : null,
                         title: opts.title ? String(opts.title) : null,
                         default_extension: opts.defaultExtension ? String(opts.defaultExtension) : null
                     };
