@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 #[derive(Debug, Error, Serialize)]
-#[serde(tag = "kind", rename_all = "snake_case")]
+#[serde(tag = "kind", content = "message", rename_all = "snake_case")]
 pub enum KvError {
     #[error("path traversal rejected: {0}")]
     PathTraversal(String),
@@ -148,19 +148,44 @@ pub extern "C" fn run(ptr: i32, len: i32, out_ptr: i32, out_cap: i32) -> i32 {
 }
 
 #[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ferrum_alloc(len: i32) -> i32 {
+    let mut buffer = Vec::<u8>::with_capacity(len.max(0) as usize);
+    let ptr = buffer.as_mut_ptr();
+    std::mem::forget(buffer);
+    ptr as i32
+}
+
+#[cfg(target_arch = "wasm32")]
+#[unsafe(no_mangle)]
+pub extern "C" fn ferrum_dealloc(ptr: i32, len: i32) {
+    if ptr > 0 && len > 0 {
+        unsafe {
+            drop(Vec::from_raw_parts(ptr as *mut u8, 0, len as usize));
+        }
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
 fn write_error<T: Serialize>(ptr: i32, cap: i32, error: &T) -> i32 {
     write_json(ptr, cap, &serde_json::json!({ "error": error }))
 }
 
 #[cfg(target_arch = "wasm32")]
 fn write_json<T: Serialize>(ptr: i32, cap: i32, value: &T) -> i32 {
-    let bytes = serde_json::to_vec(value)
-        .unwrap_or_else(|_| b"{\"error\":\"serialization failed\"}".to_vec());
-    let count = bytes.len().min(cap.max(0) as usize);
-    unsafe {
-        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, count);
+    let mut bytes = serde_json::to_vec(value)
+        .unwrap_or_else(|_| b"{\"error\":{\"kind\":\"serialization\"}}".to_vec());
+    let capacity = cap.max(0) as usize;
+    if bytes.len() > capacity {
+        bytes = b"{\"error\":{\"kind\":\"response_too_large\"}}".to_vec();
     }
-    count as i32
+    if bytes.len() > capacity {
+        return 0;
+    }
+    unsafe {
+        std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr as *mut u8, bytes.len());
+    }
+    bytes.len() as i32
 }
 
 #[cfg(test)]
@@ -204,5 +229,31 @@ mod tests {
             set(directory.path(), "state.json", "", serde_json::Value::Null),
             Err(KvError::EmptyKey)
         ));
+    }
+
+    #[test]
+    fn serializes_error_envelopes_with_kind_and_message() {
+        assert_eq!(
+            serde_json::to_value(KvError::Io("disk full".to_string())).unwrap(),
+            serde_json::json!({ "kind": "io", "message": "disk full" })
+        );
+        assert_eq!(
+            serde_json::to_value(KvError::PathTraversal("../x".to_string())).unwrap(),
+            serde_json::json!({ "kind": "path_traversal", "message": "../x" })
+        );
+        assert_eq!(
+            serde_json::to_value(KvError::EmptyKey).unwrap(),
+            serde_json::json!({ "kind": "empty_key" })
+        );
+    }
+
+    #[test]
+    fn declares_the_standard_run_guest_abi() {
+        let source = include_str!("lib.rs");
+        assert!(source.contains(
+            "pub extern \"C\" fn run(ptr: i32, len: i32, out_ptr: i32, out_cap: i32) -> i32"
+        ));
+        assert!(source.contains("pub extern \"C\" fn ferrum_alloc(len: i32) -> i32"));
+        assert!(source.contains("pub extern \"C\" fn ferrum_dealloc(ptr: i32, len: i32)"));
     }
 }

@@ -1,6 +1,7 @@
 .antigravitycli/
 .puku/
 .puku-cli/
+.qwen/
 target/
 boot.md
 node_modules/
