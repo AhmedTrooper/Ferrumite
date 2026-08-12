@@ -32,8 +32,7 @@ authors = ["Your Team"]
 license = "MIT OR Apache-2.0"
 
 [workspace.dependencies]
-# IPC & Serialization
-flatbuffers = "24.3.25"
+# IPC & Serialization — P-18: JSON control plane + SHM bulk is the v0.2 official model (flatbuffers removed as unused)
 ipc-channel = "0.18.0"
 shared_memory = "0.12.4"
 
