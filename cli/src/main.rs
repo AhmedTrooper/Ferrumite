@@ -229,6 +229,21 @@ Use `ferrumite dev` to start development.
 "#
     );
 
+    // Derive bundle_id for namespacing (P-30: secret store + config scope)
+    let bundle_id = format!(
+        "com.ferrumite.{}",
+        name.to_lowercase()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect::<String>()
+            .trim_matches('-')
+    );
+    let bundle_id = if bundle_id == "com.ferrumite." {
+        "com.ferrumite.app".to_string()
+    } else {
+        bundle_id
+    };
+
     // Setup the default ferrum config with strict security defaults
     let config_json = format!(
         r#"{{
@@ -236,6 +251,7 @@ Use `ferrumite dev` to start development.
     "name": "{name}",
     "version": "0.1.0"
   }},
+  "bundle_id": "{bundle_id}",
   "window": {{
     "title": "{name} - Ferrumite View",
     "width": 1024,
