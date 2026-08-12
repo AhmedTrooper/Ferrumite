@@ -29,15 +29,12 @@ impl CentralizedCapabilityEnforcer {
     /// returns without mutating state.
     pub fn update_rules(&self, new_config: PermissionsConfig) {
         if let Err(unknown) = identifiers::validate(&new_config) {
-            eprintln!(
-                "[Enforcer] refusing dynamic rule reload: {}. Keeping the previous matrix active.",
-                unknown
-            );
+            tracing::warn!(error = %unknown, "Refusing dynamic rule reload — keeping previous matrix active");
             return;
         }
         if let Ok(mut config) = self.config.write() {
             *config = new_config;
-            println!("[Enforcer] Dynamically updated capability permissions matrix from disk!");
+            tracing::info!("Dynamically updated capability permissions matrix from disk");
         }
     }
 
@@ -93,10 +90,12 @@ impl CentralizedCapabilityEnforcer {
                 crate::host::config::PermissionScope::Simple(pattern) => {
                     let pattern_normalized = expand_variables(pattern);
                     if match_wildcard(&pattern_normalized, &target_path_normalized) {
-                        println!(
-                            "[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'",
-                            target_path, pattern
+                        tracing::warn!(
+                            denied = %redact_path(target_path),
+                            pattern = %pattern,
+                            "Path explicitly blocked by deny pattern"
                         );
+                        tracing::debug!(full_path = %target_path, pattern = %pattern, "Path denied (full)");
                         return false;
                     }
                 }
@@ -106,10 +105,12 @@ impl CentralizedCapabilityEnforcer {
                     {
                         let pattern_normalized = expand_variables(pattern);
                         if match_wildcard(&pattern_normalized, &target_path_normalized) {
-                            println!(
-                                "[Enforcer] Path '{}' explicitly BLOCKED by deny pattern '{}'",
-                                target_path, pattern
+                            tracing::warn!(
+                                denied = %redact_path(target_path),
+                                pattern = %pattern,
+                                "Path explicitly blocked by deny pattern"
                             );
+                            tracing::debug!(full_path = %target_path, pattern = %pattern, "Path denied (full)");
                             return false;
                         }
                     }
@@ -168,10 +169,12 @@ impl CentralizedCapabilityEnforcer {
                 crate::host::config::PermissionScope::Simple(pattern) => {
                     let pattern_normalized = pattern.trim().to_lowercase();
                     if match_wildcard(&pattern_normalized, &target_url_normalized) {
-                        println!(
-                            "[Enforcer] Network fetch to '{}' explicitly BLOCKED by deny pattern '{}'",
-                            target_url, pattern
+                        tracing::warn!(
+                            denied = %redact_url(target_url),
+                            pattern = %pattern,
+                            "Network fetch explicitly blocked by deny pattern"
                         );
+                        tracing::debug!(full_url = %target_url, pattern = %pattern, "Network denied (full)");
                         return false;
                     }
                 }
@@ -190,19 +193,24 @@ impl CentralizedCapabilityEnforcer {
                                             .unwrap_or(false)
                                     });
                                     if matches_method {
-                                        println!(
-                                            "[Enforcer] Network fetch [{}]: '{}' explicitly BLOCKED by detailed deny rules",
-                                            method, target_url
+                                        tracing::warn!(
+                                            denied = %redact_url(target_url),
+                                            method = %method,
+                                            pattern = %pattern,
+                                            "Network fetch explicitly blocked by detailed deny rules"
                                         );
+                                        tracing::debug!(full_url = %target_url, method = %method, pattern = %pattern, "Network denied (full)");
                                         return false;
                                     }
                                 }
                             } else {
                                 // No specific methods defined -> blocks all methods for this URL
-                                println!(
-                                    "[Enforcer] Network fetch to '{}' explicitly BLOCKED by detailed deny rules",
-                                    target_url
+                                tracing::warn!(
+                                    denied = %redact_url(target_url),
+                                    pattern = %pattern,
+                                    "Network fetch explicitly blocked by detailed deny rules"
                                 );
+                                tracing::debug!(full_url = %target_url, pattern = %pattern, "Network denied (full)");
                                 return false;
                             }
                         }
@@ -344,6 +352,39 @@ fn default_download_dir() -> std::path::PathBuf {
     std::env::current_dir()
         .unwrap_or_else(|_| std::path::PathBuf::from("."))
         .join("Downloads")
+}
+
+fn redact_path(path: &str) -> String {
+    // P-24: never log full paths at warn level — emit only the basename
+    // so logs remain useful for debugging pattern mismatches without
+    // leaking sensitive directory structures (e.g. /home/alice/secret/...).
+    // Full path is emitted at debug level only.
+    let basename = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "***".to_string());
+    if basename == "***" || basename.is_empty() {
+        "***".to_string()
+    } else {
+        format!("***/{basename}")
+    }
+}
+
+fn redact_url(url: &str) -> String {
+    // P-24: log only host for blocked fetches at warn level; full URL
+    // with path/query goes to debug. Host is enough to audit deny patterns
+    // without leaking tokens in query strings.
+    if let Ok(parsed) = url::Url::parse(url)
+        && let Some(host) = parsed.host_str()
+    {
+        return host.to_string();
+    }
+    // Fallback: truncate to first 24 chars + ellipsis so we never emit full URL at warn
+    if url.len() > 24 {
+        format!("{}...", &url[..24])
+    } else {
+        "***".to_string()
+    }
 }
 
 impl Default for CentralizedCapabilityEnforcer {
