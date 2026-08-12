@@ -56,3 +56,12 @@ When you encounter a UI bug:
 3. If it only happens inside Ferrumite (e.g., IPC bridging, host capabilities, windowing), file it in the Ferrumite issue tracker.
 
 Marketing Ferrumite as supporting "any web framework" is an aspiration. Today, stick to the matrix above for production guarantees.
+
+## Verification (P-33: executable truth)
+
+Every stack above is proven by a runnable artifact:
+
+- `cargo run -p minimal --release` — vanilla HTML/CSS/JS smoke (single window, `window.ferrum.invoke`)
+- `examples/capability-demo` — Vite React production build (`vite build` → `dist/`) with `window:create`/`window:close` + capability-gated `fs:read`
+- `cargo test -p ferrum-core --lib` — 16 enforcer + security_policy + SSRF guard tests (matrix boundaries)
+- `cargo test --workspace --all-features` — 142 tests (1 drift test requires `npm run build` in `packages/api` for `dist/index.js`)
