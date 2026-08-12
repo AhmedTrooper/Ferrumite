@@ -9,6 +9,7 @@ mod bundle_windows;
 mod deep_links;
 mod dev;
 mod npm_plugins;
+mod sign;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().collect();
@@ -51,6 +52,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Some(&linux_opts),
             )?;
         }
+        "sign-update" => {
+            if let Err(e) = sign::run_sign_update(&args[2..]) {
+                eprintln!("sign-update failed: {e}");
+                exit(1);
+            }
+        }
+        "generate-key" => {
+            if let Err(e) = sign::run_generate_key() {
+                eprintln!("generate-key failed: {e}");
+                exit(1);
+            }
+        }
         "--help" | "-h" => {
             print_usage();
         }
@@ -78,6 +91,10 @@ fn print_usage() {
     println!(
         "  bundle [--target <target>]  Package application into distribution installers (.AppImage, .dmg, .nsi, tar.gz)"
     );
+    println!(
+        "  sign-update --private-key <b64> --manifest <path>  Sign an update manifest (ed25519 canonical)"
+    );
+    println!("  generate-key                            Generate ed25519 keypair for updater");
     println!("\nBundle options (macOS only):");
     println!(
         "  --sign <IDENTITY>           Codesign with the given Developer ID (e.g. \"Developer ID Application: Foo (TEAMID)\")"

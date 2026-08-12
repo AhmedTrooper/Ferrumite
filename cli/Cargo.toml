@@ -5,9 +5,13 @@ edition.workspace = true
 
 [dependencies]
 axum = { workspace = true, features = ["ws"] }
+base64.workspace = true
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 ferrum-single-instance = { version = "0.1.0", path = "../crates/ferrum-single-instance" }
+ferrum-updater = { version = "0.1.0", path = "../crates/ferrum-updater" }
 futures-util = "0.3.33"
 hyper = "1.11.0"
+rand = "0.8.5"
 reqwest = { version = "0.13.4", features = ["stream"] }
 serde.workspace = true
 serde_json.workspace = true
