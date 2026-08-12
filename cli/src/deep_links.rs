@@ -25,10 +25,13 @@ pub fn from_config(config: Option<&Value>, app_name: &str) -> Result<DeepLinkBun
     };
     let mut schemes = Vec::with_capacity(raw_schemes.len());
     for value in raw_schemes {
-        let scheme = value
+        let raw = value
             .as_str()
-            .ok_or_else(|| "deep_links.schemes must contain only strings".to_string())?
-            .to_ascii_lowercase();
+            .ok_or_else(|| "deep_links.schemes must contain only strings".to_string())?;
+        let scheme = raw.trim().to_ascii_lowercase();
+        if scheme.is_empty() {
+            return Err("deep_links.schemes must not contain empty strings".to_string());
+        }
         if !schemes.contains(&scheme) {
             schemes.push(scheme);
         }
