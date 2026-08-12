@@ -16,6 +16,21 @@ pub struct HelperRestartConfig {
     pub watchdog_timeout_ms: u64,
 }
 
+impl HelperRestartConfig {
+    /// Clamp to production-safe bounds (P-21: never infinite restart).
+    pub fn normalized(&self) -> Self {
+        let mut c = self.clone();
+        c.max_attempts = c.max_attempts.clamp(1, 20);
+        c.backoff_ms = c.backoff_ms.clamp(100, 30_000);
+        c.watchdog_interval_ms = c.watchdog_interval_ms.clamp(100, 60_000);
+        c.watchdog_timeout_ms = c
+            .watchdog_timeout_ms
+            .max(c.watchdog_interval_ms)
+            .clamp(100, 120_000);
+        c
+    }
+}
+
 impl Default for HelperRestartConfig {
     fn default() -> Self {
         Self {
