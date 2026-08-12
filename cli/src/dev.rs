@@ -23,11 +23,24 @@ pub struct AppState {
     pub target_ws: String,
 }
 
-pub fn run_dev_mode() -> Result<(), Box<dyn std::error::Error>> {
-    println!("⚙️ Starting Ferrumite dev mode...");
-
+fn resolve_dev_url() -> String {
+    if let Ok(env_url) = std::env::var("FERRUM_DEV_SERVER")
+        && !env_url.trim().is_empty()
+    {
+        return env_url;
+    }
+    if let Ok(content) = std::fs::read_to_string("ferrum.config.json")
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&content)
+        && let Some(url) = v
+            .get("build")
+            .and_then(|b| b.get("dev_server"))
+            .and_then(|s| s.as_str())
+        && !url.trim().is_empty()
+    {
+        return url.to_string();
+    }
     let has_frontend_package = std::path::Path::new("package.json").exists();
-    let dev_url = if has_frontend_package {
+    if has_frontend_package {
         println!("🚀 Starting frontend bundler (bun run dev)...");
         let mut bun_command = Command::new(if cfg!(windows) { "bun.exe" } else { "bun" });
         bun_command.arg("run").arg("dev");
@@ -35,7 +48,33 @@ pub fn run_dev_mode() -> Result<(), Box<dyn std::error::Error>> {
         "http://127.0.0.1:5173".to_string()
     } else {
         "http://127.0.0.1:8080".to_string()
-    };
+    }
+}
+
+fn resolve_proxy_port() -> u16 {
+    if let Ok(v) =
+        std::env::var("FERRUM_PROXY_PORT").or_else(|_| std::env::var("FERRUM_DEV_PROXY_PORT"))
+        && let Ok(p) = v.parse::<u16>()
+    {
+        return p;
+    }
+    if let Ok(content) = std::fs::read_to_string("ferrum.config.json")
+        && let Ok(v) = serde_json::from_str::<serde_json::Value>(&content)
+        && let Some(p) = v
+            .get("dev")
+            .and_then(|d| d.get("proxy_port"))
+            .and_then(|n| n.as_u64())
+        && (1024..=65535).contains(&p)
+    {
+        return p as u16;
+    }
+    1420
+}
+
+pub fn run_dev_mode() -> Result<(), Box<dyn std::error::Error>> {
+    println!("⚙️ Starting Ferrumite dev mode...");
+
+    let dev_url = resolve_dev_url();
 
     let target_ws = dev_url.replace("http://", "ws://");
 
@@ -50,16 +89,27 @@ pub fn run_dev_mode() -> Result<(), Box<dyn std::error::Error>> {
             target_ws,
         };
 
+        let proxy_port = resolve_proxy_port();
+        let dev_url_for_proxy = state.target_url.clone();
         let app = Router::new().fallback(any(proxy_handler)).with_state(state);
-
-        let proxy_port = 1420;
         let listener = TcpListener::bind(format!("127.0.0.1:{}", proxy_port))
             .await
             .unwrap();
         println!("🔄 Proxy listening on http://127.0.0.1:{}", proxy_port);
 
+        // Wait for frontend dev server to be ready before spawning cargo run
+        let dev_url_clone = dev_url_for_proxy.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(2)).await;
+            let client = Client::builder()
+                .timeout(Duration::from_millis(1500))
+                .build()
+                .unwrap_or_else(|_| Client::new());
+            for _ in 0..15 {
+                if client.get(&dev_url_clone).send().await.is_ok() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
             println!("⚙️ Starting Ferrumite app in development mode...");
             let mut cmd = Command::new("cargo");
             cmd.arg("run").env(
