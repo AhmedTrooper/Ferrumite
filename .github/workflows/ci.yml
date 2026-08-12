@@ -242,16 +242,5 @@ jobs:
     - name: cargo fmt --check (P-12 hard gate)
       run: cargo fmt --all -- --check
 
-    # Soft report: list current warnings so reviewers see the
-    # baseline shrink on each PR. Promote to `-D warnings` once
-    # the workspace is clean (P-12 follow-up).
-    - name: cargo clippy (baseline report)
-      run: cargo clippy --workspace --all-targets --no-deps --message-format=short 2>&1 | tee clippy-report.txt
-      continue-on-error: true
-
-    - name: Upload clippy baseline
-      if: always()
-      uses: actions/upload-artifact@v4
-      with:
-        name: clippy-baseline-${{ matrix.os }}
-        path: clippy-report.txt
+    - name: cargo clippy -D warnings (P-12 hard gate)
+      run: cargo clippy --workspace --all-targets --all-features -- -D warnings
