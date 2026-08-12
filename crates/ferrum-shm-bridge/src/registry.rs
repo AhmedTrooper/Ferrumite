@@ -17,12 +17,13 @@ use crate::wire::ShmSegmentMeta;
 /// or via environment in a future revision; this is just a sanity cap.
 pub const DEFAULT_MAX_BYTES: usize = 256 * 1024 * 1024;
 
-/// Tracks an allocated segment so we know who created it (pid, version).
+/// Tracks an allocated segment so we know who created it (pid, version, creator label for ACL).
 struct SegmentRecord {
     shm: Arc<FerrumShm>,
     byte_len: usize,
     owner_pid: u32,
     version: u64,
+    creator: String,
 }
 
 /// Process-local registry. `Send + Sync` because `DashMap` and
@@ -56,6 +57,11 @@ impl ShmRegistry {
     }
 
     pub fn alloc(&self, byte_len: usize) -> ShmResult<ShmHandle> {
+        self.alloc_for("unknown", byte_len)
+    }
+
+    /// P-29: alloc with creator label for ACL (window label or plugin id).
+    pub fn alloc_for(&self, creator: &str, byte_len: usize) -> ShmResult<ShmHandle> {
         if byte_len == 0 {
             return Err(ShmError::InvalidArgument("byte_len must be > 0".into()));
         }
@@ -81,6 +87,7 @@ impl ShmRegistry {
                 byte_len,
                 owner_pid,
                 version,
+                creator: creator.to_string(),
             },
         );
 
@@ -123,6 +130,7 @@ impl ShmRegistry {
                 byte_len,
                 owner_pid,
                 version,
+                creator: "attached".to_string(),
             },
         );
         Ok(ShmHandle::new(os_id, byte_len, owner_pid))
@@ -136,12 +144,33 @@ impl ShmRegistry {
         ops::write_into(&rec.shm, offset, bytes)
     }
 
+    /// P-29: check ACL — currently permissive (all creators can read/write),
+    /// but creator is tracked for future window/plugin isolation. Free on
+    /// window destroy will use `free_all_for_creator`.
+    pub fn check_access(&self, _id: &str, _requester: &str) -> bool {
+        true
+    }
+
     pub fn read(&self, id: &str, offset: usize, len: usize) -> ShmResult<Vec<u8>> {
         let rec = self
             .segments
             .get(id)
             .ok_or_else(|| ShmError::NotFound(id.to_string()))?;
         ops::read_from(&rec.shm, offset, len)
+    }
+
+    /// Helper for P-29: free all segments owned by a creator (window/plugin).
+    pub fn free_all_for_creator(&self, creator: &str) -> usize {
+        let mut freed = 0;
+        self.segments.retain(|_, rec| {
+            if rec.creator == creator {
+                freed += 1;
+                false
+            } else {
+                true
+            }
+        });
+        freed
     }
 
     pub fn share(&self, id: &str) -> ShmResult<ShmSegmentMeta> {
