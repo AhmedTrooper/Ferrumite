@@ -491,7 +491,7 @@ impl FerrumEngineCore {
     ///   - the routing of `InvokeCommand` / `CommandResponse` packets
     ///     between the app process and the plugin broker.
     pub async fn run_loop(&self) {
-        println!("[Main Process] High-frequency framework event matrix active.");
+        tracing::info!("High-frequency framework event matrix active");
 
         let router = Arc::clone(&self.router);
         let shutdown = Arc::clone(&self.shutdown_notifier);
@@ -500,7 +500,7 @@ impl FerrumEngineCore {
 
         tokio::select! {
             _ = shutdown.notified() => {
-                println!("[Main Process] Teardown intercept triggered. Purging node tracking queues...");
+                tracing::info!("Teardown intercept triggered — purging node tracking queues");
             }
             _ = async {
                 while let Some((identity, packet)) = router.next_message().await {
@@ -515,7 +515,7 @@ impl FerrumEngineCore {
                                         if identity == ProcessIdentity::App {
                                             self.record_app_watchdog_pong(pong.nonce);
                                         }
-                                        println!("[Main] Watchdog pong from {:?}: nonce={}", identity, pong.nonce);
+                                        tracing::debug!(?identity, nonce = pong.nonce, "Watchdog pong");
                                     }
                                 }
                                 ferrum_ipc_protocol::messages::MessageType::InvokeCommand => {
