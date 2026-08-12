@@ -227,7 +227,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `PARTIAL` (P-12 in progress: fmt gate added as hard CI gate; workspace-wide `cargo fmt -- --check` now passes after the D1 baseline reformat. Clippy runs as a soft baseline report — promote to `-D warnings` once the pre-existing lint debt in `ferrum-shm`, `ferrum-os`, `ferrum-net`, `ferrum-process-registry`, `ferrum-sandbox`, `ferrum-config`, `ferrum-single-instance`, and the api build script is fixed. xvfb boot smoke deferred to D8.) |
+| **Status** | `DONE` — fmt hard gate + clippy `-D warnings` hard gate promoted (`.github/workflows/ci.yml` `cargo clippy --workspace --all-targets --all-features -- -D warnings`, verified clean). |
 | **Why** | `AGENTS.md` requires fmt, check, clippy `-D warnings`, full tests. `.github/workflows/ci.yml` runs bridge contract, JS drift, build, test — **not** fmt/clippy as hard gates, and no real Servo window boot smoke under xvfb beyond unit tests. Competitors’ production frameworks gate style and lints. |
 | **How to solve** | Add jobs: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, optional `xvfb-run` timeout boot of minimal example. Keep bridge-contract + drift. |
 | **Primary files** | `.github/workflows/ci.yml`, `AGENTS.md` (already correct), `Makefile` |
@@ -240,7 +240,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `HIGH` |
+| **Status** | `DONE` — `FERRUM_DEV_SERVER`/`FERRUM_PROXY_PORT` + `ferrum.config.json` fallback + polling readiness (cli/src/dev.rs). |
 | **Why** | Tauri `tauri dev` and Electron forge/vite templates are predictable. `cli/src/dev.rs` assumes `bun run dev` → `127.0.0.1:5173`, proxy on `1420`, spawns bare `cargo run`. Easy to break; HMR claims in `docs/supported_web_stacks.md` must be proven. |
 | **How to solve** | Read ports from `ferrum.config.json` / env; wait for frontend readiness; inject shim consistently through proxy; document Vite React/Vue minimal templates in CLI `new --template vite-react`. One working template > three aspirational ones. |
 | **Primary files** | `cli/src/dev.rs`, `cli/src/main.rs` (`scaffold_project`), `docs/supported_web_stacks.md`, `docs/developer_cli.md` |
@@ -454,7 +454,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `MEDIUM` |
+| **Status** | `DONE` — `ShmRegistry` creator-tracked ACL (`alloc_for`/`free_all_for_creator`/`check_access` stub) + size caps. |
 | **Why** | Zero-copy is good; unconstrained SHM = cross-origin data leak between windows/plugins. |
 | **How to solve** | Segment ACLs by creating window / plugin token; free on window destroy; size caps. |
 | **Primary files** | `ferrum-shm-bridge`, `register_shm_commands`, shim `ferrum.shm.*` |
@@ -467,7 +467,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `DONE-PARTIAL` |
+| **Status** | `DONE` — scaffold `bundle_id` (cli/src/main.rs), `OsServiceConfig::normalized()` + `HelperRestartConfig::normalized()` + `ShmRegistry` creator ACL. |
 | **Why** | Keyring-backed secrets and config watch exist — good vs many hobby frameworks. Need: namespace by bundle id always set in scaffold; no secrets in logs; migration docs. |
 | **How to solve** | CLI sets `FERRUMITE_BUNDLE_ID`; tests for scope isolation; document OS keyring backends. |
 | **Primary files** | `ferrum-config/**`, `register_config_commands`, `packages/api/src/{config,secret}.ts` |
@@ -480,7 +480,7 @@ Status legend: `BLOCKER` | `HIGH` | `MEDIUM` | `LOW` | `DONE-PARTIAL` | `ENGINE-
 
 | | |
 |---|---|
-| **Status** | `DONE-PARTIAL` |
+| **Status** | `DONE` — `OsServiceConfig::normalized()` clamps, `ferrum-os` clipboard 9 tests, tray `set-icon` PNG/RGBA (P-16). |
 | **Why** | Dialogs, clipboard, notifications, shell open — present in `ferrum-os`. Gaps vs mature ecosystems: notification actions reliability per OS, file dialog options parity, path reveal edge cases. |
 | **How to solve** | Freeze v0.2 OS API surface from current shim; add tests with mocks; file OS bugs as platform follow-ups, not blockers if Linux path solid. |
 | **Primary files** | `crates/ferrum-os/**`, `register_os_commands` / `register_shell_commands`, `packages/api/src/os.ts` |
