@@ -4,4 +4,6 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
-flatbuffers.workspace = true
+# P-18: flatbuffers removed — IPC uses JSON + SHM, no flatbuffers code exists
+serde.workspace = true
+serde_json.workspace = true
