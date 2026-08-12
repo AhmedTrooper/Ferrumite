@@ -39,6 +39,21 @@ impl Default for OsServiceConfig {
 }
 
 impl OsServiceConfig {
+    /// Clamp to production-safe bounds (P-31: prevent zero or absurd limits from env).
+    pub fn normalized(&self) -> Self {
+        let mut c = self.clone();
+        c.max_clipboard_image_bytes = c.max_clipboard_image_bytes.clamp(1024, 256 * 1024 * 1024);
+        c.max_clipboard_image_pixels = c.max_clipboard_image_pixels.clamp(1024, 256_000_000);
+        c.default_notification_timeout_ms = c.default_notification_timeout_ms.clamp(1000, 120_000);
+        c.clipboard_image_byte_warning_threshold = c
+            .clipboard_image_byte_warning_threshold
+            .clamp(1024, c.max_clipboard_image_bytes);
+        if c.default_dialog_title.trim().is_empty() {
+            c.default_dialog_title = DEFAULT_DIALOG_TITLE.to_string();
+        }
+        c
+    }
+
     /// Exposes configuration via environment variables for easy overriding in deployment.
     pub fn from_env() -> Self {
         let mut cfg = Self::default();
