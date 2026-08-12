@@ -303,6 +303,19 @@ mod tests {
     }
 
     #[test]
+    fn plugin_broker_and_gpu_have_expected_restrictions() {
+        let broker = WindowsSandboxConfig::for_plugin_broker();
+        assert_eq!(broker.ui_restrictions, 0x1F);
+        assert_eq!(broker.integrity_rid, 0x2000);
+        assert_eq!(broker.memory_limit_bytes, Some(2 * 1024 * 1024 * 1024));
+        let gpu = WindowsSandboxConfig::for_gpu();
+        assert_eq!(gpu.ui_restrictions, 0);
+        assert_eq!(gpu.integrity_rid, 0x2000);
+        assert_eq!(gpu.memory_limit_bytes, Some(8 * 1024 * 1024 * 1024));
+        assert!(gpu.memory_limit_bytes.unwrap() > broker.memory_limit_bytes.unwrap());
+    }
+
+    #[test]
     fn config_lookup_dispatches_by_profile() {
         assert_eq!(
             windows_sandbox_config_for(SandboxProfile::Renderer).integrity_rid,
