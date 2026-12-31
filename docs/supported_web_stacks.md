@@ -4,28 +4,22 @@ Ferrumite uses Servo as its embedded rendering engine. This provides consistent 
 
 This document defines the **official support matrix** for UI stacks in Ferrumite. Failures outside of this matrix are considered engine limitations (Servo), not Ferrumite framework gaps.
 
-## Verified Supported Stacks
+## Supported Stacks
 
-The following web technologies are tested and officially supported for building Ferrumite frontends:
-
-1. **Vanilla HTML/CSS/JS (ES Modules)**
+1. **Vanilla HTML/CSS/JS (ES Modules)** — *verified in-tree*
    - Standard DOM manipulation
    - `fetch` API (same-origin and capability-gated host fetch)
    - CSS Grid and Flexbox (core features)
    - ES6 modules (`<script type="module">`)
 
-2. **Vite + React (Vanilla JS/TS build)**
-   - Production builds (`vite build`) are supported.
-   - Core React (v18+) rendering and hooks.
-   - Vite HMR is fully supported in development mode via `ferrumite dev`, which automatically proxies HMR WebSockets and injects the necessary IPC bridge.
-
-3. **Vite + Vue 3**
-   - Production builds (`vite build`) are supported.
-   - Core Vue 3 reactivity and components.
+2. **Vite + React / Vite + Vue 3 (built bundles & dev server)** — *supported via `build.serve_dir` / `build.dev_server`, subject to Servo compatibility*
+   - Production static builds (`vite build` → `dist/`) can be served through `build.serve_dir` over `ferrum://` or HTTP.
+   - Vite dev servers can be wired via `build.dev_server` (or `ferrumite-cli dev`), which proxies HTTP/WebSocket traffic while injecting `window.ferrum`.
+   - Note: no Vite+React or Vite+Vue example is currently checked into `examples/`; validate your specific UI dependency tree on Servo before shipping.
 
 ## Native Bundle Asset Protocol
 
-Production bundles can load local HTML, CSS, JavaScript, images, and other static files directly through Servo without opening a localhost HTTP listener:
+Production bundles default to loading local HTML, CSS, JavaScript, images, and other static files directly through Servo without opening a localhost HTTP listener:
 
 ```json
 {
@@ -36,7 +30,7 @@ Production bundles can load local HTML, CSS, JavaScript, images, and other stati
 }
 ```
 
-With this opt-in mode, window paths such as `dist/index.html` resolve to `ferrum://app/index.html`. Ferrumite registers the scheme through Servo's native protocol registry, serves MIME-typed responses from the canonical `serve_dir`, and rejects path traversal outside that directory. A configured development server still takes precedence so Vite HMR continues to use HTTP/WebSocket transport.
+In this default production mode (`"asset_protocol": "ferrum"`), window paths such as `dist/index.html` resolve to `ferrum://app/index.html`. Ferrumite registers the scheme through Servo's native protocol registry, serves MIME-typed responses from the canonical `serve_dir`, and rejects path traversal outside that directory. Setting `"asset_protocol": "http"` or configuring `build.dev_server` switches to HTTP/WebSocket transport (so Vite HMR continues to work in development).
 
 ## Known Unsupported or Broken APIs (Engine Limitations)
 
@@ -55,13 +49,13 @@ When you encounter a UI bug:
 2. If it is a Servo bug, file it upstream at [servo/servo](https://github.com/servo/servo).
 3. If it only happens inside Ferrumite (e.g., IPC bridging, host capabilities, windowing), file it in the Ferrumite issue tracker.
 
-Marketing Ferrumite as supporting "any web framework" is an aspiration. Today, stick to the matrix above for production guarantees.
+Marketing Ferrumite as supporting "any web framework" is an aspiration. Validate your UI stack on Servo early.
 
 ## Verification (P-33: executable truth)
 
-Every stack above is proven by a runnable artifact:
+In-tree runnable examples and test suites:
 
-- `cargo run -p minimal --release` — vanilla HTML/CSS/JS smoke (single window, `window.ferrum.invoke`)
-- `examples/capability-demo` — Vite React production build (`vite build` → `dist/`) with `window:create`/`window:close` + capability-gated `fs:read`
-- `cargo test -p ferrum-core --lib` — 16 enforcer + security_policy + SSRF guard tests (matrix boundaries)
-- `cargo test --workspace --all-features` — 142 tests (1 drift test requires `npm run build` in `packages/api` for `dist/index.js`)
+- `cargo run -p minimal --release` — vanilla HTML/CSS/JS smoke app (`examples/minimal/ui/`, single window, `window.ferrum.invoke`)
+- `cargo run -p capability-demo --release` — vanilla HTML/CSS/JS multi-window app (`examples/capability-demo/ui/`, `window:create`/`window:close` + capability-gated `demo:fs-read` and `demo:updater-check` handlers)
+- `cargo test -p ferrum-core --lib` — enforcer, `security_policy`, `ferrum://` traversal guard, `invoke_transport`, and `ssrf_guard` unit tests
+- `make precommit` — runs `make test-js` (`bun run build` in `packages/api` + `packages/test`, `test_drift.js`, `test_shim_isolation.js`, `ferrum-bridge-manifest`), `cargo test --workspace`, `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, and `tsc --noEmit`

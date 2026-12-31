@@ -6,7 +6,7 @@ Ferrumite ships three first-party WASM plugins:
 - `ferrum-plugin-sqlite` provides SQLite `execute` and `query` operations.
 - `ferrum-plugin-kv` provides persistent JSON `get`, `set`, `delete`, and `keys` operations.
 
-Both plugins compile as `wasm32-wasip1` modules and use Ferrumite's standard `run` guest ABI. Their data paths are relative to the plugin worker's durable `FERRUM_APP_DATA` directory (with `/tmp` as a development fallback); absolute paths and parent traversal are rejected.
+All three plugins compile as `wasm32-wasip1` modules and use Ferrumite's standard `run` guest ABI. Their data paths are relative to the plugin worker's durable `FERRUM_APP_DATA` directory (with `/tmp` as a development fallback); absolute paths and parent traversal are rejected.
 
 ## Build
 

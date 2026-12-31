@@ -126,14 +126,14 @@ prove it can't reach anything you didn't grant it.
 
 | Layer | What it does | Where it lives |
 |---|---|---|
-| 1. Capability enforcer | Rejects invoke commands whose `permission_id` isn't in `permissions.rules`. Default-deny. | `crates/ferrum-core/src/host/enforcer.rs` |
-| 2. Navigation allowlist (P-25) | Blocks top-level + sub-frame navigations to off-list origins. Fires `ferrum-navigation-blocked` event. | `crates/ferrum-core/src/app_process.rs` (`request_navigation`) |
-| 3. CSP injection (P-25) | Injects `Content-Security-Policy` header into every HTML response based on `SecurityConfig.csp`. | `crates/ferrum-core/src/app_process.rs` |
-| 4. Kernel sandbox (P-03) | OS-level isolation of each helper process. Strict by default; aborts on apply failure. | `crates/ferrum-sandbox/src/{linux,macos,windows}.rs` |
-| 5. Plugin mesh (P-21) | Each plugin runs in its own wasm32-wasip1 worker with a per-instance capability token; deny-by-default. | `crates/ferrum-core/src/plugin_host.rs` + `plugin_worker/` |
+| 1. Capability enforcer | Rejects invoke commands whose `permission_id` isn't in `permissions.rules` (plus optional per-window/origin `bindings`). Default-deny. | `crates/ferrum-core/src/host/enforcer.rs` |
+| 2. Navigation allowlist (P-25) | Blocks navigations to off-list origins and dangerous schemes (`javascript:`, `data:`, `vbscript:`, `file:`). Fires `ferrum-navigation-blocked` event. | `crates/ferrum-core/src/app_process.rs` (`request_navigation`) + `security_policy.rs` |
+| 3. CSP header middleware | Injects `Content-Security-Policy` HTTP headers in localhost HTTP asset-server mode (`asset_protocol: "http"` / dev proxy). Note: `app_process.rs::load_web_resource` does not inject CSP headers, and `ferrum_protocol.rs` (`ferrum://`) does not attach a `Content-Security-Policy` header yet. | `crates/ferrum-api/src/asset_server.rs` |
+| 4. Kernel sandbox (P-03) | OS-level isolation of each helper process (`strict` by default; aborts on failure). Linux namespaces+seccomp requires `CAP_SYS_ADMIN` today; Windows uses JobObject+MIC (not AppContainer, memory limit flag unset); macOS SBPL backend is currently incomplete/broken. See `docs/sandbox_privileges.md`. | `crates/ferrum-sandbox/src/{linux,macos,windows}.rs` |
+| 5. Plugin mesh (P-21) | Each plugin runs in its own fuel-bounded `wasmtime` worker process with a per-instance capability token and per-plugin manifest; deny-by-default. | `crates/ferrum-core/src/plugin_host/mod.rs` + `plugin_worker/` |
 | 6. Shim isolation (P-05) | Freezes the JS bridge object so page scripts can't replace it. Best-effort until Servo ships an isolated world. | `packages/api/shim.js` |
-| 7. Process registry | Every child process (binaries, shell, plugin workers, helpers) flows through one tree that can be enumerated and force-terminated. | `crates/ferrum-process-registry/src/` |
-| 8. Sandbox attestation (P-03) | Helper reports its kernel sandbox outcome to Main; `core.kernel_isolation_active()` is the source of truth for "kernel isolation" claims. | `crates/ferrum-core/src/lib.rs` |
+| 7. Process registry | Tracked child processes (binaries, shell commands, App helper) flow through one tree that can be enumerated and force-terminated. | `crates/ferrum-process-registry/src/` |
+| 8. Sandbox attestation (P-03) | The App helper (`--type=app`) reports its kernel sandbox outcome to Main; `core.kernel_isolation_active()` is the source of truth for "kernel isolation" claims (`plugin-broker` and `plugin-worker` do not report attestation yet). | `crates/ferrum-core/src/lib.rs` |
 
 ## App-helper crash supervision
 

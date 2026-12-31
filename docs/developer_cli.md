@@ -1,6 +1,6 @@
 # Ferrumite Developer CLI
 
-The Ferrumite Developer CLI (`ferrumite-cli`) is a lightweight, cross-platform command-line utility designed to scaffold new projects, run apps in development mode with active hot-reloading configurations, and compile highly optimized production bundles.
+The Ferrumite Developer CLI (`ferrumite-cli`) is a cross-platform command-line tool to scaffold new projects, run apps in development mode, build/package bundles, and generate/sign Ed25519 auto-updater keys and manifests.
 
 ---
 
@@ -10,66 +10,73 @@ To compile the CLI tool from the workspace root:
 
 ```bash
 cargo build --package ferrumite-cli --release
+# or: make cli-release
 ```
 
-This places the compiled binary in `target/release/ferrumite`. You can copy this binary to your path or reference it directly.
+This places the compiled binary at `target/release/ferrumite-cli` (or run directly via `cargo run -p ferrumite-cli -- <command>`).
 
 ---
 
 ## 2. Command Reference
 
-### `ferrumite new <project_name>`
+### `ferrumite-cli new <project_name>`
 
-Scaffolds a new, fully configured Ferrumite desktop application inside a directory named `<project_name>`.
+Scaffolds a new Ferrumite desktop application inside `<project_name>`.
 
 #### Generated Files:
-*   **`Cargo.toml`**: Configures package details and links `ferrum-api`. If executed inside our local development workspace, it dynamically configures a local `path` dependency so you can compile and run instantly without publishing to a registry.
-*   **`ferrum.config.json`**: Central JSON configuration declaring window dimensions, hidden startup state, keybindings (F5/Ctrl+R reloads), and filesystem capability permissions.
-*   **`src/main.rs`**: A standard async main entry point setting up a `winit` window, registering a sample `"greet"` backend invoke handler, and running the `App` orchestrator.
-*   **`ui/index.html`**: Minimal local page with a custom frameless titlebar (`window:drag` / `window:minimize` / `window:maximize` / `window:close`) and a `greet` form wired through `window.ferrum.invoke`.
-*   **`ui/style.css`**: Local stylesheet, no remote fonts.
-*   **`ui/app.js`**: Frontend IPC bridge; all listeners wired via `addEventListener`, no inline handlers (CSP `default-src 'self'`).
-*   **`.gitignore`**: Excludes build artifacts and local lockfiles (`/target`, `/Cargo.lock`).
+*   **`Cargo.toml`**: Configures package details and links `ferrum-api` (pointing to the local workspace path when invoked inside the monorepo).
+*   **`ferrum.config.json`**: Central JSON configuration declaring window defaults, security policy, shortcuts, and capability permissions.
+*   **`src/main.rs`**: Async entry point setting up a `WindowBuilder`, registering a sample `"greet"` handler, and running `App`.
+*   **`ui/index.html`**, **`ui/style.css`**, **`ui/app.js`**: Minimal local UI with frameless window controls (`window:drag` / `minimize` / `maximize` / `close`) and `window.ferrum.invoke("greet", ...)`.
+*   **`.gitignore`**: Excludes `/target` and `/Cargo.lock`.
 
 ---
 
-### `ferrumite dev`
+### `ferrumite-cli dev`
 
 Compiles and launches the desktop application inside the current directory in debug mode.
 
-*   Runs `cargo run` internally.
-*   Seamlessly integrates with frontend bundlers like Vite (e.g., `bun run dev`), proxying the dev server and HMR WebSockets, and automatically injecting the `window.ferrum` bridge securely into the stream.
-*   Streams all compiler outputs, startup diagnostics, console messages (`println!`), and webview logs directly back to your active terminal.
-*   Works in tandem with configuration dynamic hot-reloading (F5 / Ctrl+R refreshes layout properties and keybindings instantly from disk).
+*   Runs `cargo run` internally and streams compiler/host/webview logs to the terminal.
+*   Integrates with frontend dev servers such as Vite (e.g., `bun run dev`) when `build.dev_server` or `FERRUM_DEV_SERVER` is configured, proxying HTTP/WebSocket traffic while injecting `window.ferrum`.
 
 ---
 
-### `ferrumite build`
+### `ferrumite-cli build [--with-plugins]`
 
-Compiles the current desktop application with full release optimization.
+Compiles the current desktop application in release mode (`cargo build --release`).
 
-*   Runs `cargo build --release` internally.
-*   Saves the compiled binary inside `target/release/`.
+*   Auto-discovers installed `@ferrumite/plugin-*` / `ferrumite-plugin-*` packages in `node_modules` and registers deny-by-default plugin instances in `ferrum.config.json`.
+*   With `--with-plugins`, also builds workspace WASM plugins.
 
 ---
 
-### `ferrumite bundle [--target <target>]`
+### `ferrumite-cli bundle [--target <target>] [options]`
 
-Packages the compiled desktop application, helper process, configuration, and UI resources into standalone release installers and release archives under `target/release/bundle/`.
+Packages the compiled desktop application, `ferrum-helper`, configuration, and UI resources under `target/release/bundle/`.
 
-*   **Targets supported**: `linux-appimage`, `macos-dmg`, `windows-nsis`, `tar.gz`, `zip`.
-*   **Staged output structure**: Co-locates `bin/`, `ui/`, and `ferrum.config.json` into a single release package suitable for direct execution or auto-updater deployment.
 *   **Platform tool integrations**:
-    *   *Linux*: Generates `.desktop` files and integrates with `appimagetool` when available in PATH.
-    *   *macOS*: Creates structured `.app` bundles with `Info.plist` and automatically invokes `codesign` if `CODESIGN_IDENTITY` is set in the environment.
-    *   *Windows*: Generates NSIS installer scripts (`installer.nsi`) and invokes `makensis` when available.
+    *   *Linux*: Stages `.tar.gz`, generates `.desktop` / Snap / Flatpak metadata, and runs `appimagetool` for `.AppImage` (verified as a golden-path CI job in `.github/workflows/ci.yml` with `--require-tools`).
+    *   *macOS*: Generates `.app` bundles with `Info.plist` / entitlements and supports `--sign`, `--notarize`, `--keychain-profile`, `--sandbox <off|app-store>`, and `--dry-run` (CLI-implemented; not yet gated on live Apple signing certs in CI).
+    *   *Windows*: Generates NSIS/MSIX packaging inputs and supports `--cert-pfx`, `--cert-thumbprint`, `--timestamp-url`, `--publisher`, and `--dry-run` (CLI-implemented; not yet gated on live signing certs in CI).
+
+---
+
+### `ferrumite-cli generate-key`
+
+Generates an Ed25519 keypair for signing and verifying `ferrum-updater` update manifests.
+
+---
+
+### `ferrumite-cli sign-update --private-key <b64> --manifest <path>`
+
+Signs an update manifest using canonical Ed25519 signing compatible with `ferrum-updater`'s `ManifestKeyring`.
 
 ---
 
 ## 3. Best Practices for Developers
 
-1.  **Frameless & Custom Styles**: You can set `"decorations": false` and `"transparent": true` under `"window"` in `ferrum.config.json` to configure a frameless, transparent interface, then style it using modern CSS.
-2.  **Custom Keybindings**: Map key patterns to arbitrary action strings inside `"shortcuts"` (e.g., `"Ctrl+Shift+U": "user-custom-action"`), then subscribe to these events inside your guest application:
+1.  **Frameless & Custom Styles**: Set `"decorations": false` and `"transparent": true` under `"window"` in `ferrum.config.json` to build a frameless window styled in CSS.
+2.  **Custom Keybindings**: Map key patterns to custom action strings under `"shortcuts"` (e.g., `"Ctrl+Shift+U": "user-custom-action"`) and handle them in JS:
     ```javascript
     window.addEventListener("ferrum-event", (e) => {
         if (e.detail.event === "shortcut-triggered" && e.detail.data.action === "user-custom-action") {

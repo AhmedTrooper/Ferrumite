@@ -63,10 +63,11 @@ its own crate set and its own allowlist. See
 
 ## Tooling integration
 
-The CI job `cargo doc --no-deps -p ferrum-api` enforces the
-allowlist at the rustdoc level — anything not on the list and not
-`#[doc(hidden)]` fails the build. The unit tests in
-`ferrum_api::public_api_v02` enforce it at the symbol level.
+The unit tests in `ferrum_api::public_api_v02::*` (run by `cargo test --workspace`
+in CI and `make precommit`) enforce the allowlist at compile time and test time,
+including checking that internal modules keep `#[doc(hidden)]`. You can also
+verify the generated rustdoc surface locally with `cargo doc --no-deps -p ferrum-api`
+(not yet wired as a separate job in `.github/workflows/ci.yml`).
 
 If you find yourself needing an internal symbol from a Ferrumite app
 you control, copy the relevant type into your own crate — that keeps

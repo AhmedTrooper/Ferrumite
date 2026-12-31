@@ -31,7 +31,7 @@ unlisten();
 ---
 
 ### `window.ferrum.listen_binary(event, callback)`
-Subscribes directly to raw zero-copy binary streams (`ArrayBuffer`) piped directly from Rust bypassing JSON serialization completely.
+Subscribes to binary events (`ArrayBuffer`) emitted from Rust via `emit_binary_event`, avoiding JSON encoding on the Rust IPC wire (note: the App helper currently hex-encodes bytes into `evaluate_javascript` to build the `ArrayBuffer`, so this is not true zero-copy into JS; see `docs/binary_events.md`).
 
 *   **Parameters**:
     *   `event` (string): Unique identifier of the binary event to listen for.

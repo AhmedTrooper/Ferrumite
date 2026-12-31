@@ -69,11 +69,11 @@ Three problems the existing frameworks do not solve together:
 |---|---|
 | **Hello window + invoke** | Working path: Main → `ferrum-helper --type=app` → `winit` + Servo (`WindowRenderingContext`) + injected `window.ferrum` over locked `POST http://ferrum.invoke/?payload=...` |
 | **Process model** | **Main daemon + App (Renderer + GPU)** always; on-demand **PluginBroker + per-plugin PluginWorker** when plugins are configured. Legacy `--type=renderer` / `--type=gpu` are rejected (protocol variants remain reserved) |
-| **Asset serving** | Production defaults to native **`ferrum://`** protocol (canonicalized root, path-traversal guarded, zero localhost ports); `"asset_protocol": "http"` or `build.dev_server` uses embedded `axum` HTTP |
+| **Asset serving** | Production defaults to native **`ferrum://`** protocol (canonicalized root, path-traversal guarded, zero localhost ports; does not inject an HTTP CSP header yet); `"asset_protocol": "http"` or `build.dev_server` uses embedded `axum` HTTP with CSP middleware |
 | **OS APIs** | Dialogs (`rfd`), clipboard text + bounded RGBA images (`arboard`), notifications (`notify-rust`), tray (including PNG/RGBA `tray:set-icon`), native menus, shell open — **implemented** in `ferrum-os` + `ferrum-core` |
-| **Security** | Default-deny capability enforcer + per-window/origin caller bindings + SSRF-guarded `http:fetch` + navigation allowlist + CSP. Kernel sandbox is **`strict` by default** (aborts boot on failure) with runtime `SandboxAttestation`; set `"sandbox": "best_effort"` in `ferrum.config.json` for unprivileged dev/CI (`FERRUMITE_SKIP_SANDBOX=1` is dev-only and ignored in release builds unless built with `--features allow-skip-sandbox`) |
-| **JS package & contract** | `@ferrumite/api` (`packages/api`) exposes typed TypeScript modules across all bridge namespaces plus `packages/api/shim.js`, verified in CI by `ferrum-bridge-contract`, `test_drift.js`, headless `test_ui_smoke.js`, and `test_shim_isolation.js` |
-| **Plugins** | 3 first-party WASM plugins in tree (`ferrum-plugin-fs`, `ferrum-plugin-sqlite`, `ferrum-plugin-kv`) + npm plugin auto-discovery on `ferrumite build` |
+| **Security** | Default-deny capability enforcer + per-window/origin caller bindings + SSRF-guarded `http:fetch` + navigation allowlist. Kernel sandbox is **`strict` by default** (aborts boot on failure) with `--type=app` runtime `SandboxAttestation`; Linux `unshare` requires `CAP_SYS_ADMIN` today (set `"sandbox": "best_effort"` for unprivileged Linux dev/CI; `FERRUMITE_SKIP_SANDBOX=1` is dev-only and ignored in release builds unless built with `--features allow-skip-sandbox`); Windows uses `JobObject` + integrity levels (not AppContainer); macOS SBPL backend currently has compile/profile defects |
+| **JS package & contract** | `@ferrumite/api` (`packages/api`) exposes typed TypeScript modules across all bridge namespaces plus `packages/api/shim.js`; `@ferrumite/api` ↔ `shim.js` parity is verified by `test_drift.js` and bridge sealing by `test_shim_isolation.js`, while `ferrum-bridge-contract` performs static source/regex channel discovery (`test_ui_smoke.js` currently enumerates 0 channels in its VM stub — see [Known gaps](#partial--known-gaps)) |
+| **Plugins** | 3 first-party WASM plugins in tree (`ferrum-plugin-fs`, `ferrum-plugin-sqlite`, `ferrum-plugin-kv`) + npm plugin auto-discovery on `ferrumite-cli build` |
 | **CLI / bundle** | `ferrumite-cli` supports `new`, `build`, `dev`, `bundle` (Linux AppImage/Snap/Flatpak/tar.gz, macOS DMG/codesign/notarize/App Sandbox, Windows NSIS/MSIX/signtool), `generate-key`, `sign-update`. Linux AppImage is a verified CI golden path; macOS/Windows signed installer CI proof is still pending |
 | **vs shipping Electron** | Not a drop-in replacement for Chromium-class apps (Servo web-compat is the gate) |
 | **vs shipping Tauri 2** | Closer on Rust host shape and capability model; behind on ecosystem size, mobile, and cross-OS installer maturity |
@@ -178,8 +178,9 @@ cargo run -p ferrumite-cli -- new myapp
 │                                                         └──────────┘ │
 └──────────────────────────────────────────────────────────────────────┘
 * Kernel sandboxing is `strict` by default (helper aborts boot on apply
-  failure) with runtime `SandboxAttestation` reported to Main; set
-  `"sandbox": "best_effort"` in `ferrum.config.json` for unprivileged dev/CI.
+  failure), with `--type=app` reporting runtime `SandboxAttestation` to Main;
+  Linux `unshare` requires `CAP_SYS_ADMIN` today, so set `"sandbox": "best_effort"`
+  in `ferrum.config.json` for unprivileged dev/CI. See `docs/sandbox_privileges.md`.
 ```
 
 ### Processes in use today
@@ -193,7 +194,7 @@ cargo run -p ferrumite-cli -- new myapp
 
 **Direct GPU rendering in App (why there is no separate GPU process):** Servo's `WindowRenderingContext` + `webrender` composites directly onto each `winit` window's GPU surface inside `--type=app`, replacing the removed legacy offscreen software-render + SHM + `softbuffer` blit pipeline. Legacy `--type=renderer` and `--type=gpu` flags are rejected at helper startup, while dedicated GPU message variants remain reserved in `ferrum-ipc-protocol` if an optional split is added later.
 
-**IPC & bulk transfers:** Inter-process communication uses typed `MessageHeader` + JSON control packets (and bincode between broker and workers) over `ipc-channel`, routed by process identity. Bulk binary payloads move over the shared-memory bridge (`ferrum-shm` / `ferrum-shm-bridge`), passing only OS segment IDs across IPC.
+**IPC & shared memory:** Inter-process communication uses typed `MessageHeader` + JSON control packets (and bincode between broker and workers) over `ipc-channel`, routed by process identity. `ferrum-shm` / `ferrum-shm-bridge` create real OS shared-memory segments across Rust processes by handle ID; the JS-facing `shm:read` / `shm:write` invoke commands currently encode payloads as base64 over JSON rather than mapping directly into JS `ArrayBuffer` memory.
 
 **JS → Rust invoke transport:** `window.ferrum.invoke(cmd, args)` uses a locked **`POST http://ferrum.invoke/?payload=<encoded-json>`** transport intercepted in Servo's resource loader (method-validated, 64 KiB decoded payload cap, max 256 concurrent calls, 30s timeout; bulk data uses `shm:*`). Structured errors use `InvokeError { code, message }` (with framework codes `4000` invalid payload, `4001` permission denied, `4004` not found).
 
@@ -221,7 +222,7 @@ await window.ferrum.shell.openUrl("https://example.com");
 await window.ferrum.http.fetch("https://api.example.com", { method: "GET" });
 ```
 
-Bridge consistency is enforced automatically in CI: `ferrum-bridge-contract` statically extracts Rust invoke channels and checks them against `packages/api/shim.js`, paired with `packages/api/test_drift.js`, headless `packages/test/test_ui_smoke.js`, and V8 shim-freezing isolation tests (`packages/test/test_shim_isolation.js`).
+Bridge consistency is checked in CI: `packages/api/test_drift.js` verifies `@ferrumite/api` ↔ `packages/api/shim.js` parity across all namespaces, `packages/test/test_shim_isolation.js` verifies V8 sealing of `window.ferrum`, and `ferrum-bridge-contract` statically discovers Rust invoke channels from source (note: `packages/test/test_ui_smoke.js` currently enumerates 0 channels in its stub VM due to missing globals — see [Known gaps](#partial--known-gaps)).
 
 ### The split, concretely
 
@@ -245,17 +246,21 @@ Threat model for plugins: **worst-case untrusted `.wasm`**. Host code and config
 1. **Process isolation** — Each `PluginWorker` runs in a dedicated OS process supervised by `PluginBroker`; `App` runs separately from Main with bounded crash recovery and watchdog supervision.
 2. **WASM engine + fuel isolation** — Each plugin worker instantiates its own `wasmtime::Engine` with fuel metering enabled to trap runaway guests, plus an isolated preopened data directory.
 3. **Default-deny capability gating** — `CentralizedCapabilityEnforcer` validates identifiers against the framework catalogue ([docs/permissions.md](docs/permissions.md)), enforces path/URL wildcard allow/deny rules (deny overrides allow, denied paths/URLs redacted in logs), supports per-window/per-origin `bindings`, and loads isolated per-plugin manifests inside each plugin worker.
-4. **Strict-by-default OS sandboxing + runtime attestation** — `ferrum-helper` applies OS sandbox profiles (Linux namespaces + seccomp, macOS SBPL/`sandbox-exec`, Windows Job Object + integrity levels) **before** entering its role loop. Policy defaults to **`strict`** (aborts boot on failure); set `"sandbox": "best_effort"` or `"off"` for unprivileged dev/CI. `FERRUMITE_SKIP_SANDBOX=1` is dev-only and ignored in release builds unless compiled with `--features allow-skip-sandbox`. Helpers report their actual boot outcome via `SandboxAttestation` IPC packets.
-5. **Native `ferrum://` assets, navigation allowlist, CSP & SSRF guard** — Production loads UI assets over `ferrum://` with canonicalized path-traversal checks and no open localhost port. Dangerous schemes (`javascript:`, `data:`, `vbscript:`, `file:`) are unconditionally blocked; external navigation and IPC origins require allowlist globs. Host `http:fetch` blocks non-HTTP(S) schemes, private/loopback/link-local/cloud-metadata IPs and `localhost`, and disables automatic redirects.
+4. **Strict-by-default OS sandboxing + runtime attestation** — `ferrum-helper` applies OS sandbox profiles **before** entering its role loop, defaulting to **`strict`** (aborts boot on failure; set `"sandbox": "best_effort"` or `"off"` for unprivileged dev/CI; `FERRUMITE_SKIP_SANDBOX=1` is dev-only and ignored in release builds unless compiled with `--features allow-skip-sandbox`). Current platform implementation status:
+   - **Linux**: `unshare(CLONE_NEWPID | CLONE_NEWNET [+ CLONE_NEWNS for plugin workers])` + `seccompiler` BPF allowlist. `CLONE_NEWUSER` is not used, so `CAP_SYS_ADMIN` is required today (unprivileged Linux runs hit `EPERM` before seccomp installs).
+   - **Windows**: `JobObject` (`UIRestrictions`) + Mandatory Integrity Control (`Medium`/`Low` integrity via `SetTokenInformation`) — **not** AppContainer; `ProcessMemoryLimit` currently leaves `LimitFlags` unset.
+   - **macOS**: SBPL profile definitions exist in `crates/ferrum-sandbox/src/macos.rs`, but macOS enforcement is currently incomplete/broken (`lib.rs` calls `enforce_macos_sandbox` instead of `apply_macos_sandbox`, `(deny default)` is commented out in the SBPL header, and self-re-exec lacks `CommandExt` and a loop guard).
+   - **Attestation**: `--type=app` sends a `SandboxAttestation` IPC report to Main (`core.kernel_isolation_active()`); `plugin-broker` and `plugin-worker` do not yet report attestation packets.
+5. **Native `ferrum://` assets, navigation allowlist, CSP & SSRF guard** — Production loads UI assets over `ferrum://` with canonicalized path-traversal checks and no open localhost port (note: HTTP `Content-Security-Policy` headers are currently injected in localhost HTTP mode via `asset_server.rs`, not yet on `ferrum://` responses). Dangerous schemes (`javascript:`, `data:`, `vbscript:`, `file:`) are unconditionally blocked; external navigation and IPC origins require allowlist globs. Host `http:fetch` blocks non-HTTP(S) schemes, private/loopback/link-local/cloud-metadata IPs and `localhost`, and disables automatic redirects (DNS rebinding remains a documented future hardening item).
 
 ### Per-profile sandbox summary
 
-| Profile | Linux | macOS | Windows |
+| Profile | Linux (`CAP_SYS_ADMIN` today) | macOS *(incomplete/broken today)* | Windows (`JobObject` + MIC) |
 |---|---|---|---|
-| **Renderer / App** | namespaces + seccomp allowlist | `sandbox-exec` SBPL scheme | Job Object + Medium integrity |
-| **Gpu** *(reserved)* | broader GPU/EGL-oriented profile | Metal/IOKit-oriented | Job Object (no UIRestrictions) |
-| **PluginBroker** | + clone/exec/wait for workers | + process-exec for helper | Medium integrity |
-| **PluginWorker** | tightest (no network/exec) | tightest deny network/exec | **Low** integrity + UIRestrictions |
+| **Renderer / App** | namespaces + seccomp allowlist | SBPL scheme drafted in `macos.rs` | Job Object + Medium integrity |
+| **Gpu** *(reserved)* | broader GPU/EGL-oriented profile | Metal/IOKit scheme drafted | Job Object (no UIRestrictions) |
+| **PluginBroker** | + clone/exec/wait for workers | process-exec scheme drafted | Medium integrity + UIRestrictions |
+| **PluginWorker** | tightest (no network/exec) | deny network/exec scheme drafted | **Low** integrity + UIRestrictions |
 
 ---
 
@@ -290,12 +295,12 @@ Threat model for plugins: **worst-case untrusted `.wasm`**. Host code and config
 
 ## Cross-platform
 
-Code is written and compiled/tested in CI across **Linux, macOS, and Windows**. Depth of signed installer proof varies by platform (Linux AppImage is built and verified in CI; macOS/Windows signed installer CI proof is still pending).
+Code targets **Linux, macOS, and Windows** and `.github/workflows/ci.yml` defines a three-OS matrix, though practical maturity differs by platform today: Linux is the primary verified target (including the AppImage golden-path CI job), Windows compiles with Job Object + MIC sandboxing (memory-limit flag not yet activated), and macOS currently has a compile/profile gap in `crates/ferrum-sandbox/src/macos.rs` (`enforce_macos_sandbox` vs `apply_macos_sandbox`).
 
 | | **Linux** | **macOS** | **Windows** |
 |---|---|---|---|
 | Renderer | Servo + webrender (`WindowRenderingContext`) | Servo + webrender (`WindowRenderingContext`) | Servo + webrender (`WindowRenderingContext`) |
-| Sandbox | `unshare` + seccomp (strict default; `best_effort` opt-in) | SBPL / `sandbox-exec` (strict default; `best_effort` opt-in) | Job Object + integrity (strict default; `best_effort` opt-in) |
+| Sandbox | `unshare` + seccomp (strict default, requires `CAP_SYS_ADMIN` today; `best_effort` opt-in) | SBPL drafted in `macos.rs` *(currently broken/unverified)* | Job Object + Medium/Low integrity (strict default; `best_effort` opt-in; memory limit flag unset) |
 | Windowing | `winit` | `winit` | `winit` |
 | Asset transport | `ferrum://` default (`axum` HTTP for dev/opt-in) | `ferrum://` default (`axum` HTTP for dev/opt-in) | `ferrum://` default (`axum` HTTP for dev/opt-in) |
 | Native dialogs | `rfd` | `rfd` | `rfd` |
@@ -317,19 +322,23 @@ Rendering is **the same engine version** on every machine because Servo ships wi
 - **Window management**: multi-window create/close/destroy, min/max, show/hide, focus, title, decorations, center, vibrancy, navigation (`go-back`/`go-forward`/`reload`), atomic geometry state persistence
 - **Application lifecycle**: splashscreen close invoke + JS shim, typed `before-exit` lifecycle events, capability-gated `app:relaunch`, graceful shutdown
 - **Native desktop shell**: system tray (`tray:init`, `tray:set-tooltip`, `tray:set-menu`, PNG path & raw RGBA `tray:set-icon`), native application menus (`muda`), global shortcuts (`global-hotkey`) + in-window shortcut manager
-- **Security & capabilities**: default-deny `CentralizedCapabilityEnforcer`, Tauri-shaped permission catalogue, per-window/origin caller bindings, `gated_invoke_handler`, `#[command]` macro (`Option<T>`), structured `InvokeError { code, message }`, strict-by-default kernel sandboxes with `SandboxAttestation`
-- **Asset & network layer**: native `ferrum://` custom protocol (default, traversal-guarded, zero open ports), embedded `axum` asset server/dev proxy, SSRF-protected `http:fetch` via `ferrum-net` (scoped proxy registry, PAC, `no_proxy`)
+- **Security & capabilities**: default-deny `CentralizedCapabilityEnforcer`, Tauri-shaped permission catalogue, per-window/origin caller bindings, `gated_invoke_handler`, `#[command]` macro (`Option<T>`), structured `InvokeError { code, message }`, strict-by-default kernel sandboxes (Linux namespaces+seccomp, Windows JobObject+MIC; macOS SBPL incomplete) with `--type=app` `SandboxAttestation`
+- **Asset & network layer**: native `ferrum://` custom protocol (default, traversal-guarded, zero open ports), embedded `axum` asset server/dev proxy (with HTTP CSP middleware), SSRF-protected `http:fetch` via `ferrum-net` (scoped proxy registry, PAC, `no_proxy`, redirects disabled)
 - **Filesystem & OS bridges**: native file watchers (`fs:watch`/`fs:unwatch`), capability-gated `fs:*` operations, custom font loading (`font:load`), native dialogs, bounded RGBA/text clipboard, notifications with action events, shell openers (`open-url`, `open-path`, `show-in-folder`)
-- **Process supervision & IPC**: `ferrum-process-registry` (spawn, list, kill, OS-level kill-tree, stdout/stderr chunk events), shared-memory bulk bridge (`ferrum-shm` / `ferrum-shm-bridge`), single-instance locking + cold/warm deep-link forwarding
+- **Process supervision & IPC**: `ferrum-process-registry` (spawn, list, kill, OS-level kill-tree, stdout/stderr chunk events), Rust/IPC shared-memory segment registry (`ferrum-shm` / `ferrum-shm-bridge`, exposed to JS via base64 `shm:*` commands), single-instance locking + cold/warm deep-link forwarding
 - **Config, secrets & auto-updater**: live-reloading `ConfigStore` + OS-keyring `SecretStore` (bundle-ID namespaced), Ed25519-signed update manifests, staged downloads (`OnLaunch`/`OnQuit`/`Manual`) + progress events + automatic `RollbackRegistry`
 - **WASM plugin mesh & first-party plugins**: on-demand `PluginBroker` + fuel-bounded `PluginWorker` (`wasmtime` 21) with per-plugin manifests, three official WASM plugins (**`ferrum-plugin-fs`**, **`ferrum-plugin-sqlite`**, **`ferrum-plugin-kv`**), and npm plugin auto-discovery
-- **Typed JS SDK & static contract verification**: `@ferrumite/api` TypeScript modules + hardened `shim.js`, static `ferrum-bridge-contract` drift analyzer, headless Node smoke & shim-isolation tests, stable v0.2 `ferrum-api` Rust allowlist tests
-- **CLI & CI gates**: `ferrumite-cli` (`new`, `build --with-plugins`, `dev`, `bundle` for Linux AppImage/Snap/Flatpak/tar.gz, macOS DMG/codesign/notarize/App Sandbox, Windows NSIS/MSIX/signtool, `generate-key`, `sign-update`); cross-OS CI with `cargo fmt --check`, `cargo clippy -- -D warnings`, workspace tests, and a Linux AppImage golden-path build job
+- **Typed JS SDK & contract checks**: `@ferrumite/api` TypeScript modules + hardened `shim.js` (`test_drift.js` + `test_shim_isolation.js`), static `ferrum-bridge-contract` source analyzer, stable v0.2 `ferrum-api` Rust allowlist tests
+- **CLI & CI gates**: `ferrumite-cli` (`new`, `build --with-plugins`, `dev`, `bundle` for Linux AppImage/Snap/Flatpak/tar.gz, macOS DMG/codesign/notarize/App Sandbox, Windows NSIS/MSIX/signtool, `generate-key`, `sign-update`); CI with `cargo fmt --check`, `cargo clippy -- -D warnings`, workspace tests, and a Linux AppImage golden-path build job
 
 ### Partial / known gaps
 
+- **OS sandbox platform gaps**: Linux `unshare` lacks `CLONE_NEWUSER` (requires `CAP_SYS_ADMIN` for strict mode); macOS SBPL backend in `ferrum-sandbox/src/macos.rs` has a `lib.rs` symbol mismatch, commented `(deny default)` header, and missing `CommandExt`/re-exec guard; Windows `ProcessMemoryLimit` does not yet set `JOB_OBJECT_LIMIT_PROCESS_MEMORY` in `LimitFlags`; `SandboxAttestation` is sent only by `--type=app` today (not `plugin-broker` or `plugin-worker`)
+- **CSP on `ferrum://`**: HTTP `Content-Security-Policy` headers are set by `asset_server.rs` (localhost HTTP mode), while `FerrumProtocolHandler` (`ferrum://`) does not yet inject a `Content-Security-Policy` response header
+- **JS-side binary/SHM copy overhead**: `ferrum-shm` / `ferrum-shm-bridge` use real OS shared memory on the Rust/IPC side, but JS `shm:read` / `shm:write` commands currently pass base64 over JSON invoke, and binary events hex-encode bytes into JS `evaluate_javascript` rather than direct zero-copy `ArrayBuffer` mapping
+- **Headless smoke VM stub**: `packages/test/test_ui_smoke.js` currently enumerates 0 channels in its VM stub (missing `setTimeout`/`encodeURIComponent` globals); real JS↔TS contract parity is enforced by `packages/api/test_drift.js` and `packages/test/test_shim_isolation.js`
 - **Servo web compatibility**: heavy modern SPAs, WebRTC, and media-intensive apps remain **engine-limited** compared to Chromium (see [docs/supported_web_stacks.md](docs/supported_web_stacks.md))
-- **Invoke wire transport**: uses locked `POST http://ferrum.invoke/?payload=...` (64 KiB cap) because Servo 0.3 does not yet expose raw request bodies or native host↔DOM message ports (tracked upstream in [servo/servo#35665](https://github.com/servo/servo/issues/35665), consolidating [servo/servo#47370](https://github.com/servo/servo/issues/47370), with active PR [servo/servo#50462](https://github.com/servo/servo/pull/50462)); bulk data uses `shm:*`
+- **Invoke wire transport**: uses locked `POST http://ferrum.invoke/?payload=...` (64 KiB cap) because Servo 0.3 does not yet expose raw request bodies or native host↔DOM message ports (tracked upstream in [servo/servo#35665](https://github.com/servo/servo/issues/35665), consolidating [servo/servo#47370](https://github.com/servo/servo/issues/47370), with active PR [servo/servo#50462](https://github.com/servo/servo/pull/50462))
 - **Multi-OS installer CI proof**: Linux AppImage is built and asserted in CI, while macOS signed/notarized DMG and Windows signed NSIS/MSIX pipelines are implemented in CLI but not yet gated on live signing certificates in CI
 - **Optional GPU process split**: App owns rendering/GPU today; dedicated GPU process protocol types are reserved for future opt-in isolation
 - **Ecosystem size**: 3 official WASM plugins ship in tree, far smaller than the Tauri/Electron plugin ecosystems

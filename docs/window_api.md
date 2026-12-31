@@ -310,9 +310,9 @@ document.getElementById('transition-btn').addEventListener('click', () => {
 
 ## 4. How It Works Under the Hood
 
-1.  **Direct Main-Thread Execution**: When a console packet with the `window:` namespace is parsed, the delegator bypasses the child-process IPC router completely to prevent routing latency.
-2.  **Capability Filtering**: The payload is passed to `self.core.enforcer().verify_generic_permission(cmd)`. If the enforcer returns `false`, a rejected Promise containing a `"Permission denied"` string is returned immediately.
-3.  **Winit Invocation**: The core issues thread-safe event loop execution calls straight onto `winit::window::Window`, which seamlessly signals the platform window manager.
+1.  **Resource-Loader Invoke Interception**: When JS calls `window.ferrum.invoke('window:...', args)`, the shim issues a locked `POST http://ferrum.invoke/?payload=...` request intercepted by `app_process.rs::load_web_resource` (validated via `invoke_transport::decode_request` and `security_policy::is_ipc_origin_permitted`), then forwards an `InvokeCommand` IPC packet to the Main process.
+2.  **Capability Filtering in Main**: Main checks `enforcer().verify_caller_permission(...)` / `verify_generic_permission(cmd)`. If denied, Main returns a rejected `CommandResponse` with `"Permission denied"` immediately.
+3.  **App Helper `winit` Execution**: If authorized, Main dispatches a `WindowCommand` (or `WindowCreate`) IPC packet back to `ferrum-helper --type=app`, which executes the window operation on the `winit` event-loop thread.
 
 ---
 
