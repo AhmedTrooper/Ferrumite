@@ -6,13 +6,13 @@
 
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](LICENSE-MIT)
 [![Rust 2024](https://img.shields.io/badge/rust-2024-orange.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/)
-[![Status](https://img.shields.io/badge/status-0.2.0%20productizing-informational.svg)](#-current-status)
-[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](#-cross-platform)
-[![Renderer](https://img.shields.io/badge/renderer-Servo%20%2B%20webrender-9b6a4d)](#-architecture)
+[![Status](https://img.shields.io/badge/status-0.2.0%20productizing-informational.svg)](#current-status)
+[![Platforms](https://img.shields.io/badge/platforms-Linux%20%7C%20macOS%20%7C%20Windows-success)](#cross-platform)
+[![Renderer](https://img.shields.io/badge/renderer-Servo%20%2B%20webrender-9b6a4d)](#architecture)
 
-**Ferrumite is a Rust-first desktop framework that ships its own HTML/CSS/JS engine and runs third-party plugin code in fuel-bounded WASM workers under OS sandbox profiles.** The host architecture is further along than packaging, DX, and web-engine parity with Electron/Tauri.
+**Ferrumite is a Rust-first desktop framework that ships its own HTML/CSS/JS engine and runs third-party plugin code in fuel-bounded WASM workers under OS sandbox profiles.** The host architecture, security layer, and CI contract gates are further along than multi-OS installer automation and web-engine parity with Chromium/Electron.
 
-[Quick start](#-quick-start) · [Current status](#-current-status) · [Architecture](#-architecture) · [vs Tauri / Electron](#-ferrumite-vs-tauri-2x-vs-electron) · [Roadmap](#-roadmap) · [Contributing](#-contributing)
+[Quick Start](#quick-start) · [Current status](#current-status) · [Architecture](#architecture) · [vs Tauri / Electron](#ferrumite-vs-tauri-2x-vs-electron) · [Roadmap](#roadmap) · [Contributing](#contributing)
 
 </div>
 
@@ -20,34 +20,34 @@
 
 ## Table of Contents
 
-1. [What is Ferrumite?](#-what-is-ferrumite)
-2. [Why does it exist?](#-why-does-it-exist)
-3. [Current status](#-current-status)
-4. [Quick Start](#-quick-start)
-5. [Architecture](#-architecture)
-6. [JavaScript surface](#-javascript-surface)
-7. [Isolation & Security](#-isolation--security)
-8. [Ferrumite vs. Tauri 2.x vs. Electron](#-ferrumite-vs-tauri-2x-vs-electron)
-9. [Cross-platform](#-cross-platform)
-10. [Features](#-features)
-11. [Performance & footprint](#-performance--footprint)
-12. [Project layout](#-project-layout)
-13. [Documentation](#-documentation)
-14. [Roadmap](#-roadmap)
-15. [Contributing](#-contributing)
-16. [License](#-license)
+1. [What is Ferrumite?](#what-is-ferrumite)
+2. [Why does it exist?](#why-does-it-exist)
+3. [Current status](#current-status)
+4. [Quick Start](#quick-start)
+5. [Architecture](#architecture)
+6. [JavaScript surface](#javascript-surface)
+7. [Isolation & Security](#isolation--security)
+8. [Ferrumite vs. Tauri 2.x vs. Electron](#ferrumite-vs-tauri-2x-vs-electron)
+9. [Cross-platform](#cross-platform)
+10. [Features](#features)
+11. [Performance & footprint](#performance--footprint)
+12. [Project layout](#project-layout)
+13. [Documentation](#documentation)
+14. [Roadmap](#roadmap)
+15. [Contributing](#contributing)
+16. [License](#license)
 
 ---
 
 ## What is Ferrumite?
 
-Ferrumite is an opinionated, Rust-native framework for building cross-platform desktop applications. It pairs a Rust **main process** with a Rust-built **renderer** (Servo + webrender) and an optional **WASM plugin host** (wasmtime). The renderer is **shipped with the app**, so rendering does not depend on each Linux distro’s WebKitGTK version.
+Ferrumite is an opinionated, Rust-native framework for building cross-platform desktop applications. It pairs a trusted Rust **Main daemon** with a GPU-backed **App renderer** (Servo + webrender) and an on-demand **WASM plugin mesh** (wasmtime). The renderer is **shipped with the app**, so rendering does not depend on each Linux distro's WebKitGTK version.
 
 It is designed for: **Rust backend + HTML/CSS/JS frontend**, with a hard wall between untrusted plugin code and the host.
 
-It is **not** Electron and **not** Tauri. The three frameworks look similar at a glance but occupy different parts of the design space (see [comparison](#-ferrumite-vs-tauri-2x-vs-electron)).
+It is **not** Electron and **not** Tauri. The three frameworks look similar at a glance but occupy different parts of the design space (see [comparison](#ferrumite-vs-tauri-2x-vs-electron)).
 
-**Maturity note:** workspace version is **0.1.0**. Framework skeleton (multi-process, IPC, enforcer, OS bridge, updater) is substantial; productization (installers, typed JS package, ecosystem, multi-OS CI proof) is early. See [architecture.md](architecture.md) for the code-backed problem inventory and 10-day plan.
+**Maturity note:** workspace version is **0.1.0** with a stabilized **v0.2 Rust public API allowlist** ([docs/public_api.md](docs/public_api.md)). Core runtime, multi-process isolation, capability enforcement, strict-by-default sandboxing with runtime attestation, signed auto-updates, first-party WASM plugins, and CI drift/lint gates are real and code-backed; multi-OS signed installer CI proof and Servo web-compat breadth remain active work. See [docs/security_model.md](docs/security_model.md), [docs/sandbox_privileges.md](docs/sandbox_privileges.md), and [docs/supported_web_stacks.md](docs/supported_web_stacks.md) for current boundaries.
 
 ---
 
@@ -55,11 +55,11 @@ It is **not** Electron and **not** Tauri. The three frameworks look similar at a
 
 Three problems the existing frameworks do not solve together:
 
-1. **Linux renderer consistency.** WebKitGTK versions vary across distros. An app built on system WebViews can look different on the user’s machine than on the dev box. **Ferrumite ships Servo + webrender**, trading size for identical engine version everywhere (Electron’s idea, Rust engine).
+1. **Linux renderer consistency.** WebKitGTK versions vary across distros. An app built on system WebViews can look different on the user's machine than on the dev box. **Ferrumite ships Servo + webrender**, trading size for an identical engine version everywhere (Electron's idea, Rust engine).
 
-2. **Third-party plugin isolation.** Extension marketplaces need untrusted code. Node modules in Electron often share too much privilege; Rust crates in Tauri compile into the host with no WASM sandbox. **Ferrumite’s plugin model is WASM-first** (wasmtime), fuel-bounded, with optional OS sandbox profiles and a capability enforcer.
+2. **Third-party plugin isolation.** Extension marketplaces need untrusted code. Node modules in Electron often share too much privilege; Rust crates in Tauri compile into the host with no WASM sandbox. **Ferrumite's plugin model is WASM-first** (`wasmtime`), fuel-bounded, with per-plugin OS sandbox profiles and per-worker default-deny capability manifests.
 
-3. **Rust-shaped host, JS-shaped UI.** Backend and OS bridge stay in Rust; UI stays web. Frontend is plain HTML/CSS/JS served by an embedded `axum` asset server (`ferrum.config.json` → local dist).
+3. **Rust-shaped host, JS-shaped UI.** Backend and OS bridge stay in Rust; UI stays web. Production UI assets load directly through Servo's native **`ferrum://` custom protocol** (no open localhost port), while local dev servers (e.g. Vite HMR) seamlessly switch to the embedded `axum` HTTP proxy path.
 
 ---
 
@@ -67,16 +67,18 @@ Three problems the existing frameworks do not solve together:
 
 | Area | Reality (code) |
 |---|---|
-| **Hello window + invoke** | Working path: Main → `ferrum-helper --type=app` → winit + Servo + injected `window.ferrum` |
-| **Process model** | **4 roles in use**: Main, App, PluginBroker, PluginWorker. GPU/renderer split is **reserved in protocol**, not a separate process today |
-| **OS APIs** | Dialogs (`rfd`), clipboard (`arboard`), notifications (`notify-rust`), shell open — **implemented** in `ferrum-os` |
-| **Security** | Capability enforcer + navigation allowlist + CSP `default-src 'self'` + asset bearer token. Kernel sandbox is **`strict` by default** (P-02: aborts boot on apply failure); set `"sandbox": "best_effort"` in `ferrum.config.json` for unprivileged dev/CI, or `FERRUMITE_SKIP_SANDBOX=1` to bypass entirely |
-| **JS package** | `packages/api` is a thin TypeScript façade over the injected shim (~130 LOC). Real surface lives in `INJECTED_SHIM` inside `ferrum-core` |
-| **CLI / bundle** | `ferrumite new|build|dev|bundle` exists; installers are **scaffolding** (tar.gz + optional appimagetool / makensis / codesign) |
+| **Hello window + invoke** | Working path: Main → `ferrum-helper --type=app` → `winit` + Servo (`WindowRenderingContext`) + injected `window.ferrum` over locked `POST http://ferrum.invoke/?payload=...` |
+| **Process model** | **Main daemon + App (Renderer + GPU)** always; on-demand **PluginBroker + per-plugin PluginWorker** when plugins are configured. Legacy `--type=renderer` / `--type=gpu` are rejected (protocol variants remain reserved) |
+| **Asset serving** | Production defaults to native **`ferrum://`** protocol (canonicalized root, path-traversal guarded, zero localhost ports); `"asset_protocol": "http"` or `build.dev_server` uses embedded `axum` HTTP |
+| **OS APIs** | Dialogs (`rfd`), clipboard text + bounded RGBA images (`arboard`), notifications (`notify-rust`), tray (including PNG/RGBA `tray:set-icon`), native menus, shell open — **implemented** in `ferrum-os` + `ferrum-core` |
+| **Security** | Default-deny capability enforcer + per-window/origin caller bindings + SSRF-guarded `http:fetch` + navigation allowlist + CSP. Kernel sandbox is **`strict` by default** (aborts boot on failure) with runtime `SandboxAttestation`; set `"sandbox": "best_effort"` in `ferrum.config.json` for unprivileged dev/CI (`FERRUMITE_SKIP_SANDBOX=1` is dev-only and ignored in release builds unless built with `--features allow-skip-sandbox`) |
+| **JS package & contract** | `@ferrumite/api` (`packages/api`) exposes typed TypeScript modules across all bridge namespaces plus `packages/api/shim.js`, verified in CI by `ferrum-bridge-contract`, `test_drift.js`, headless `test_ui_smoke.js`, and `test_shim_isolation.js` |
+| **Plugins** | 3 first-party WASM plugins in tree (`ferrum-plugin-fs`, `ferrum-plugin-sqlite`, `ferrum-plugin-kv`) + npm plugin auto-discovery on `ferrumite build` |
+| **CLI / bundle** | `ferrumite-cli` supports `new`, `build`, `dev`, `bundle` (Linux AppImage/Snap/Flatpak/tar.gz, macOS DMG/codesign/notarize/App Sandbox, Windows NSIS/MSIX/signtool), `generate-key`, `sign-update`. Linux AppImage is a verified CI golden path; macOS/Windows signed installer CI proof is still pending |
 | **vs shipping Electron** | Not a drop-in replacement for Chromium-class apps (Servo web-compat is the gate) |
-| **vs shipping Tauri 2** | Closer on Rust host shape; behind on DX, packaging maturity, and ecosystem |
+| **vs shipping Tauri 2** | Closer on Rust host shape and capability model; behind on ecosystem size, mobile, and cross-OS installer maturity |
 
-**Honest one-liner:** framework skeleton + multi-process model + capability enforcer + updater crypto are real and code-backed; packaging / typed JS / multi-OS CI proof are the open work tracked in [architecture.md](architecture.md).
+**Honest one-liner:** multi-process runtime, GPU-backed Servo rendering, strict-by-default sandboxing with attestation, capability enforcer, signed updater with rollback, first-party WASM plugins, and CI drift/lint gates are real and code-backed; multi-OS signed installer automation and broader web-engine parity are the remaining productization work.
 
 ---
 
@@ -84,16 +86,21 @@ Three problems the existing frameworks do not solve together:
 
 > **Prerequisite**: Rust 1.85+ (2024 edition), `cargo`. On Linux: `libgtk-3-dev`, `libxcb-shape0-dev`, `libxcb-xfixes0-dev`, `libssl-dev` (and typical build tools).
 
-### Run the minimal example
+### Run the examples
 
 ```bash
 git clone <this-repo>
 cd ferrumite
 cargo build --release -p ferrum-api -p ferrum-helper
+
+# Minimal single-window IPC smoke app (or run ./run_smoke.sh)
 cargo run --release -p minimal
+
+# Multi-window + capability-gated invoke demo
+cargo run --release -p capability-demo
 ```
 
-Main spawns `ferrum-helper --type=app`, which owns the OS window and Servo. The example's UI assets come from `examples/minimal/ui/` via the embedded asset server.
+Main spawns `ferrum-helper --type=app`, which owns the OS window and GPU-backed Servo instance. Local UI assets are loaded directly via `ferrum://` (or the embedded asset server in dev/HTTP mode).
 
 ### Minimal app shape
 
@@ -136,11 +143,10 @@ async fn main() -> ferrum_api::error::Result<()> {
 </script>
 ```
 
-Optional CLI scaffolder (from `cli/`):
+Optional CLI scaffolder (from `cli/`, package `ferrumite-cli`):
 
 ```bash
-cargo run -p ferrumite -- new myapp   # binary name depends on cli package
-# or after install: ferrumite new myapp
+cargo run -p ferrumite-cli -- new myapp
 ```
 
 ---
@@ -148,53 +154,54 @@ cargo run -p ferrumite -- new myapp   # binary name depends on cli package
 ## Architecture
 
 ```
-┌──────────────────────────────────────────────────────────────────┐
-│                       Ferrumite application                       │
-│                                                                    │
-│  ┌──────────────┐                ┌──────────────────────────────┐  │
-│  │   Frontend   │   IPC bridge   │   Rust backend (Main)        │  │
-│  │ HTML/CSS/JS  │  ─────────────►│  - #[command] handlers       │  │
-│  │  (Servo +    │  ◄─────────────│  - capability enforcer       │  │
-│  │   webrender) │   events       │  - tray, updater, fs, OS     │  │
-│  └──────────────┘                └────────┬─────────────────────┘  │
-│                                            │                       │
-│                          ┌─────────────────┼──────────────────┐    │
-│                          ▼                 ▼                  ▼    │
-│                  ┌──────────────┐ ┌──────────────┐ ┌──────────────┐│
-│                  │ App process  │ │ PluginBroker │ │ PluginWorker ││
-│                  │ (window +    │ │ (multi-WASM  │ │ (per-WASM    ││
-│                  │  Servo)      │ │  supervisor) │ │  sandbox)    ││
-│                  │              │ │              │ │              ││
-│                  │ SBPL/Job/    │ │ SBPL/Job/    │ │ SBPL/Job/    ││
-│                  │ seccomp*     │ │ seccomp*     │ │ seccomp*     ││
-│                  └──────────────┘ └──────┬───────┘ └──────┬───────┘│
-│                                         │ spawns         │ runs   │
-│                                         └────────────────┘        │
-│                                            WASM (wasmtime)         │
-└──────────────────────────────────────────────────────────────────┘
-* Sandbox application is best-effort; capability enforcement on Main remains the primary gate.
+┌──────────────────────────────────────────────────────────────────────┐
+│                        Ferrumite application                         │
+│                                                                      │
+│  ┌──────────────┐   POST http://ferrum.invoke    ┌────────────────┐  │
+│  │   Frontend   │ ─────────────────────────────► │  Rust backend  │  │
+│  │ HTML/CSS/JS  │ ◄───────────────────────────── │ (Main daemon)  │  │
+│  │  (Servo +    │   IPC events / SHM bulk data   │ - #[command]   │  │
+│  │   webrender) │                                │ - enforcer     │  │
+│  └──────────────┘                                │ - OS, updater, │  │
+│         ▲                                        │   config, net  │  │
+│         │ direct GPU surface                     └───────┬────────┘  │
+│         │ (WindowRenderingContext)                       │           │
+│         │                               ┌────────────────┼─────────┐ │
+│         ▼                               ▼                          ▼ │
+│  ┌──────────────────────┐   ┌───────────────────────┐   ┌──────────┐ │
+│  │ App process          │   │ PluginBroker          │   │ Plugin   │ │
+│  │ (--type=app)         │   │ (--type=plugin-broker)│   │ Worker   │ │
+│  │ winit + Servo + GPU  │   │ on-demand supervisor  ├──►│ (per     │ │
+│  │ ferrum:// protocol   │   │                       │   │  .wasm)  │ │
+│  │ SBPL/Job/seccomp*    │   │ SBPL/Job/seccomp*     │   │ wasmtime │ │
+│  └──────────────────────┘   └───────────────────────┘   │ + fuel*  │ │
+│                                                         └──────────┘ │
+└──────────────────────────────────────────────────────────────────────┘
+* Kernel sandboxing is `strict` by default (helper aborts boot on apply
+  failure) with runtime `SandboxAttestation` reported to Main; set
+  `"sandbox": "best_effort"` in `ferrum.config.json` for unprivileged dev/CI.
 ```
 
 ### Processes in use today
 
 | Process | Binary / role | Sandbox profile |
 |---|---|---|
-| **Main** | `ferrum-api` / your app binary | Trusted (no sandbox) |
-| **App** | `ferrum-helper --type=app` | Renderer-grade |
-| **PluginBroker** | `ferrum-helper --type=plugin-broker` | PluginBroker |
-| **PluginWorker** | `ferrum-helper --type=plugin-worker` | PluginWorker (strictest) |
+| **Main** | Your app binary (`ferrum-api` + `ferrum-core`) | Trusted daemon (no sandbox) |
+| **App** | `ferrum-helper --type=app` | Renderer-grade (`WindowRenderingContext` direct GPU compositing) |
+| **PluginBroker** | `ferrum-helper --type=plugin-broker` *(spawned on demand when plugins are configured)* | PluginBroker |
+| **PluginWorker** | `ferrum-helper --type=plugin-worker` *(one per WASM plugin)* | PluginWorker (strictest) |
 
-**GPU / dedicated renderer process:** message types exist in `ferrum-ipc-protocol`; helper `--type=renderer` / `--type=gpu` are **legacy and rejected**. Renderer and GPU currently share the App process.
+**Direct GPU rendering in App (why there is no separate GPU process):** Servo's `WindowRenderingContext` + `webrender` composites directly onto each `winit` window's GPU surface inside `--type=app`, replacing the removed legacy offscreen software-render + SHM + `softbuffer` blit pipeline. Legacy `--type=renderer` and `--type=gpu` flags are rejected at helper startup, while dedicated GPU message variants remain reserved in `ferrum-ipc-protocol` if an optional split is added later.
 
-Inter-process communication uses a typed `MessageHeader` + JSON payload over `ipc-channel`, routed by process identity. Large buffers can go through the shared-memory bridge (`ferrum-shm` / `ferrum-shm-bridge`).
+**IPC & bulk transfers:** Inter-process communication uses typed `MessageHeader` + JSON control packets (and bincode between broker and workers) over `ipc-channel`, routed by process identity. Bulk binary payloads move over the shared-memory bridge (`ferrum-shm` / `ferrum-shm-bridge`), passing only OS segment IDs across IPC.
 
-JS → Rust invoke is currently bridged via the injected user script and a console-message channel into the App process (not a Chromium-style native IPC port).
+**JS → Rust invoke transport:** `window.ferrum.invoke(cmd, args)` uses a locked **`POST http://ferrum.invoke/?payload=<encoded-json>`** transport intercepted in Servo's resource loader (method-validated, 64 KiB decoded payload cap, max 256 concurrent calls, 30s timeout; bulk data uses `shm:*`). Structured errors use `InvokeError { code, message }` (with framework codes `4000` invalid payload, `4001` permission denied, `4004` not found).
 
 ---
 
 ## JavaScript surface
 
-**Backend is Rust-first; most app UI code can still be JS.** The live API is `window.ferrum.*` injected as `INJECTED_SHIM` in the App process. Optional package: `packages/api` (thin wrappers).
+**Backend is Rust-first; most app UI code can still be JS.** The runtime API is `window.ferrum.*`, backed by `packages/api/shim.js` and typed TypeScript modules in `@ferrumite/api` (`packages/api/src/`): `app`, `config`, `core`, `errors`, `fonts`, `fs`, `http`, `menu`, `net`, `os`, `plugin`, `process`, `secret`, `security`, `shell`, `shm`, `shortcut`, `splashscreen`, `tray`, `updater`, and `window`.
 
 ```javascript
 // Invoke a Rust handler
@@ -210,45 +217,45 @@ await window.ferrum.os.clipboard.readText();
 await window.ferrum.os.notification.send({ title: "Hi", body: "..." });
 await window.ferrum.shell.openUrl("https://example.com");
 
-// HTTP (capability-gated host fetch)
+// HTTP (capability-gated & SSRF-protected host fetch)
 await window.ferrum.http.fetch("https://api.example.com", { method: "GET" });
 ```
+
+Bridge consistency is enforced automatically in CI: `ferrum-bridge-contract` statically extracts Rust invoke channels and checks them against `packages/api/shim.js`, paired with `packages/api/test_drift.js`, headless `packages/test/test_ui_smoke.js`, and V8 shim-freezing isolation tests (`packages/test/test_shim_isolation.js`).
 
 ### The split, concretely
 
 | You write this in JS | You write this in Rust |
 |---|---|
-| UI (React/Vue/Svelte/vanilla — **if Servo supports your stack**) | `#[command]` / `invoke_handler` handlers |
-| DOM, layout, app state | Capability rules in `ferrum.config.json` / enforcer |
-| `window.ferrum.*` calls | Updater keys, sandbox policy, plugin broker config |
+| UI (React/Vue/Svelte/vanilla — **if Servo supports your stack**) | `#[command]` / `invoke_handler` / `gated_invoke_handler` handlers |
+| DOM, layout, app state | Capability rules & caller bindings in `ferrum.config.json` |
+| `window.ferrum.*` / `@ferrumite/api` calls | Updater keys, sandbox policy, plugin broker config |
 | Events, drag-drop handlers | Anything that must touch the OS beyond the built-in bridge |
 
-**Caveat:** “any web framework” is **aspirational** and depends on **Servo web compatibility**, not only Ferrumite glue. Validate your UI stack on Servo before committing a product. See the [Supported Web Stacks](docs/supported_web_stacks.md) matrix.
+**Caveat:** "any web framework" depends on **Servo web compatibility**, not only Ferrumite glue. Validate your UI stack on Servo before committing a product. See the [Supported Web Stacks](docs/supported_web_stacks.md) matrix.
 
 ---
 
 ## Isolation & Security
 
-Threat model for plugins: **worst-case untrusted `.wasm`**. Host code and config still trust Main.
+Threat model for plugins: **worst-case untrusted `.wasm`**. Host code and config trust Main. See [docs/security_model.md](docs/security_model.md) and [docs/sandbox_privileges.md](docs/sandbox_privileges.md) for the full breakdown.
 
 ### Layers
 
-1. **Process isolation** — PluginWorker is a separate OS process; broker supervises crashes.
-2. **WASM fuel** — wasmtime fuel budget traps runaway guests.
-3. **Capability gating** — `CentralizedCapabilityEnforcer` (default deny, path/URL rules, plugin tokens).
-4. **OS sandbox profiles** (Linux seccomp / macOS SBPL / Windows Job + integrity) — applied in the helper **when possible**; failure does not abort the process (capability layer still applies).
-5. **Navigation allowlist + CSP** on the asset server; local assets can require a per-boot bearer token.
+1. **Process isolation** — Each `PluginWorker` runs in a dedicated OS process supervised by `PluginBroker`; `App` runs separately from Main with bounded crash recovery and watchdog supervision.
+2. **WASM engine + fuel isolation** — Each plugin worker instantiates its own `wasmtime::Engine` with fuel metering enabled to trap runaway guests, plus an isolated preopened data directory.
+3. **Default-deny capability gating** — `CentralizedCapabilityEnforcer` validates identifiers against the framework catalogue ([docs/permissions.md](docs/permissions.md)), enforces path/URL wildcard allow/deny rules (deny overrides allow, denied paths/URLs redacted in logs), supports per-window/per-origin `bindings`, and loads isolated per-plugin manifests inside each plugin worker.
+4. **Strict-by-default OS sandboxing + runtime attestation** — `ferrum-helper` applies OS sandbox profiles (Linux namespaces + seccomp, macOS SBPL/`sandbox-exec`, Windows Job Object + integrity levels) **before** entering its role loop. Policy defaults to **`strict`** (aborts boot on failure); set `"sandbox": "best_effort"` or `"off"` for unprivileged dev/CI. `FERRUMITE_SKIP_SANDBOX=1` is dev-only and ignored in release builds unless compiled with `--features allow-skip-sandbox`. Helpers report their actual boot outcome via `SandboxAttestation` IPC packets.
+5. **Native `ferrum://` assets, navigation allowlist, CSP & SSRF guard** — Production loads UI assets over `ferrum://` with canonicalized path-traversal checks and no open localhost port. Dangerous schemes (`javascript:`, `data:`, `vbscript:`, `file:`) are unconditionally blocked; external navigation and IPC origins require allowlist globs. Host `http:fetch` blocks non-HTTP(S) schemes, private/loopback/link-local/cloud-metadata IPs and `localhost`, and disables automatic redirects.
 
 ### Per-profile sandbox summary
 
 | Profile | Linux | macOS | Windows |
 |---|---|---|---|
-| **Renderer / App** | namespaces + seccomp allowlist (where applied) | `sandbox-exec` SBPL schemes | Job Object + Medium integrity |
-| **Gpu** (reserved) | broader dup/EGL-oriented profile | Metal/IOKit-oriented | Job Object (no UIRestrictions) |
+| **Renderer / App** | namespaces + seccomp allowlist | `sandbox-exec` SBPL scheme | Job Object + Medium integrity |
+| **Gpu** *(reserved)* | broader GPU/EGL-oriented profile | Metal/IOKit-oriented | Job Object (no UIRestrictions) |
 | **PluginBroker** | + clone/exec/wait for workers | + process-exec for helper | Medium integrity |
-| **PluginWorker** | tightest (no network/exec intent) | tightest deny network/exec | **Low** integrity + UIRestrictions |
-
-A compromised plugin **should not** freely network, exec, or open paths outside granted capabilities—**when** sandbox apply succeeds **and** host capabilities are correctly configured. Treat both as required for production threat models.
+| **PluginWorker** | tightest (no network/exec) | tightest deny network/exec | **Low** integrity + UIRestrictions |
 
 ---
 
@@ -260,16 +267,16 @@ A compromised plugin **should not** freely network, exec, or open paths outside 
 |---|---|---|---|
 | Backend | Rust | Rust | JavaScript / TypeScript |
 | Renderer | **Servo + webrender (shipped)** | OS WebView | Chromium (shipped) |
-| Plugin model | **WASM (sandboxed) + host enforcer** | Rust crates / plugins | Node / utility processes |
-| Processes (typical) | **4 active** (Main/App/Broker/Worker); GPU split planned | Host + WebView | Main + renderer (+ gpu/utility) |
+| Plugin model | **WASM (sandboxed) + per-plugin enforcer** | Rust crates / plugins | Node / utility processes |
+| Processes (typical) | **Main + App (Renderer+GPU)** (+ on-demand Broker/Workers) | Host + WebView | Main + renderer (+ gpu/utility) |
 | JS UI support | Via Servo (subset of the full web) | Mature OS WebViews | Full Chromium web |
 | Mobile | Future | First-class | Limited / third-party |
 | Bundle size (empty, order of magnitude) | Tens of MB (shipped engine) | Few MB | ~100 MB class |
 | Linux rendering consistency | Same engine binary everywhere | WebKitGTK-dependent | Same Chromium everywhere |
-| Auto-updater | Signed manifests + **`RollbackRegistry`** path | Mature ecosystem tooling | Mature ecosystem tooling |
-| Default-deny capabilities | Yes (host enforcer) | Yes | Opt-in / app-dependent |
-| Ecosystem / plugins | **Minimal** (e.g. `ferrum-plugin-fs`) | Large | Huge |
-| Production readiness | **Early** | Production | Production |
+| Auto-updater | Ed25519-signed manifests + **`RollbackRegistry`** | Mature ecosystem tooling | Mature ecosystem tooling |
+| Default-deny capabilities | Yes (host + per-plugin enforcers) | Yes | Opt-in / app-dependent |
+| Ecosystem / plugins | **3 first-party WASM plugins (`fs`, `sqlite`, `kv`)** | Large | Huge |
+| Production readiness | **Early / productizing** | Production | Production |
 
 ### When to pick each (honest)
 
@@ -279,75 +286,62 @@ A compromised plugin **should not** freely network, exec, or open paths outside 
 | You are building **extension isolation** around WASM and can invest in the framework | Bundle size and OS WebView are acceptable | Porting an existing Electron app |
 | You are prototyping / internal tools on a **Servo-safe** UI | You want the best small-team ship path now | You need Chrome-level web compatibility |
 
-For a pillar-by-pillar view of what is real vs aspirational, see **[architecture.md](architecture.md)**.
-
 ---
 
 ## Cross-platform
 
-Code is written for **Linux, macOS, and Windows**. Depth of production proof varies by platform; treat multi-OS signed shipping as a roadmap item, not a finished guarantee.
+Code is written and compiled/tested in CI across **Linux, macOS, and Windows**. Depth of signed installer proof varies by platform (Linux AppImage is built and verified in CI; macOS/Windows signed installer CI proof is still pending).
 
 | | **Linux** | **macOS** | **Windows** |
 |---|---|---|---|
-| Renderer | Servo + webrender | Servo + webrender | Servo + webrender |
-| Sandbox | `unshare` + seccomp (best-effort) | SBPL / `sandbox-exec` (best-effort) | Job Object + integrity (best-effort) |
-| Windowing | winit | winit | winit |
-| Asset server | axum + tower-http | axum + tower-http | axum + tower-http |
-| Native dialogs | `rfd` (platform backends) | `rfd` | `rfd` |
+| Renderer | Servo + webrender (`WindowRenderingContext`) | Servo + webrender (`WindowRenderingContext`) | Servo + webrender (`WindowRenderingContext`) |
+| Sandbox | `unshare` + seccomp (strict default; `best_effort` opt-in) | SBPL / `sandbox-exec` (strict default; `best_effort` opt-in) | Job Object + integrity (strict default; `best_effort` opt-in) |
+| Windowing | `winit` | `winit` | `winit` |
+| Asset transport | `ferrum://` default (`axum` HTTP for dev/opt-in) | `ferrum://` default (`axum` HTTP for dev/opt-in) | `ferrum://` default (`axum` HTTP for dev/opt-in) |
+| Native dialogs | `rfd` | `rfd` | `rfd` |
 | Clipboard | `arboard` | `arboard` | `arboard` |
 | Notifications | `notify-rust` | `notify-rust` | `notify-rust` |
-| Auto-update | `ferrum-updater` + rollback registry | same | same |
+| Auto-update | `ferrum-updater` + `RollbackRegistry` | same | same |
 | IPC | `ipc-channel` | `ipc-channel` | `ipc-channel` |
-| Single-instance / deep links | Unix impl | Unix impl | Windows impl |
+| Single-instance / deep links | Unix `flock` impl | Unix `flock` impl | Windows named Mutex impl |
 
-Rendering is **the same engine version** on every machine because Servo ships with the app (same trade-off class as Electron shipping Chromium).
+Rendering is **the same engine version** on every machine because Servo ships with the app (same trade-off class as Electron shipping Chromium; see [docs/supply_chain.md](docs/supply_chain.md) for the CVE/pin policy).
 
 ---
 
 ## Features
 
-### Implemented in tree (0.1)
+### Implemented in tree (0.1 / v0.2 API)
 
-- Multi-process App helper (winit 0.30 + Servo `WindowRenderingContext`)
-- Multi-window create/close/destroy, min/max, show/hide, focus, title, decorations, center, vibrancy
-- Navigation helpers: go-back / go-forward / reload
-- Window state persistence (geometry / maximized)
-- Splashscreen close invoke + JS shim
-- Tray init / tooltip + menu bridge (`muda` / tray-icon)
-- Global shortcuts (`global-hotkey`) + in-window shortcut manager
-- Capability enforcer + `gated_invoke_handler` + `#[command]` macro (`Option<T>`)
-- File watch (`fs:watch` / `fs:unwatch`); FS plugin for list/read/write/stat
-- OS: notifications, open/save/folder/message dialogs, clipboard text/image, shell openUrl/openPath/showInFolder
-- Process registry: spawn, list, kill, kill-tree, stdout/stderr events (incl. chunk mode)
-- HTTP: capability-scoped `http:fetch` via `ferrum-net` / proxy registry (PAC, no_proxy, scopes)
-- Config store + secret store + change events
-- Shared-memory bridge for bulk payloads
-- Single-instance + deep-link forwarding
-- Auto-updater path: check / download / apply / cancel + progress events + rollback registry
-- Embedded asset server (axum) with CSP and per-boot bearer gating
-- WASM plugin broker/worker (wasmtime 21) + sample `ferrum-plugin-fs`
-- CLI: `new`, `build`, `dev`, `bundle` (staging + archive; optional external packagers)
-- Docs under `docs/` for window, splash, updater, config, IPC, shortcuts, etc.
+- **Multi-process GPU-backed App helper**: `winit` 0.30 + Servo `WindowRenderingContext` direct compositing, watchdog ping/pong, bounded crash recovery, and runtime window restoration
+- **Window management**: multi-window create/close/destroy, min/max, show/hide, focus, title, decorations, center, vibrancy, navigation (`go-back`/`go-forward`/`reload`), atomic geometry state persistence
+- **Application lifecycle**: splashscreen close invoke + JS shim, typed `before-exit` lifecycle events, capability-gated `app:relaunch`, graceful shutdown
+- **Native desktop shell**: system tray (`tray:init`, `tray:set-tooltip`, `tray:set-menu`, PNG path & raw RGBA `tray:set-icon`), native application menus (`muda`), global shortcuts (`global-hotkey`) + in-window shortcut manager
+- **Security & capabilities**: default-deny `CentralizedCapabilityEnforcer`, Tauri-shaped permission catalogue, per-window/origin caller bindings, `gated_invoke_handler`, `#[command]` macro (`Option<T>`), structured `InvokeError { code, message }`, strict-by-default kernel sandboxes with `SandboxAttestation`
+- **Asset & network layer**: native `ferrum://` custom protocol (default, traversal-guarded, zero open ports), embedded `axum` asset server/dev proxy, SSRF-protected `http:fetch` via `ferrum-net` (scoped proxy registry, PAC, `no_proxy`)
+- **Filesystem & OS bridges**: native file watchers (`fs:watch`/`fs:unwatch`), capability-gated `fs:*` operations, custom font loading (`font:load`), native dialogs, bounded RGBA/text clipboard, notifications with action events, shell openers (`open-url`, `open-path`, `show-in-folder`)
+- **Process supervision & IPC**: `ferrum-process-registry` (spawn, list, kill, OS-level kill-tree, stdout/stderr chunk events), shared-memory bulk bridge (`ferrum-shm` / `ferrum-shm-bridge`), single-instance locking + cold/warm deep-link forwarding
+- **Config, secrets & auto-updater**: live-reloading `ConfigStore` + OS-keyring `SecretStore` (bundle-ID namespaced), Ed25519-signed update manifests, staged downloads (`OnLaunch`/`OnQuit`/`Manual`) + progress events + automatic `RollbackRegistry`
+- **WASM plugin mesh & first-party plugins**: on-demand `PluginBroker` + fuel-bounded `PluginWorker` (`wasmtime` 21) with per-plugin manifests, three official WASM plugins (**`ferrum-plugin-fs`**, **`ferrum-plugin-sqlite`**, **`ferrum-plugin-kv`**), and npm plugin auto-discovery
+- **Typed JS SDK & static contract verification**: `@ferrumite/api` TypeScript modules + hardened `shim.js`, static `ferrum-bridge-contract` drift analyzer, headless Node smoke & shim-isolation tests, stable v0.2 `ferrum-api` Rust allowlist tests
+- **CLI & CI gates**: `ferrumite-cli` (`new`, `build --with-plugins`, `dev`, `bundle` for Linux AppImage/Snap/Flatpak/tar.gz, macOS DMG/codesign/notarize/App Sandbox, Windows NSIS/MSIX/signtool, `generate-key`, `sign-update`); cross-OS CI with `cargo fmt --check`, `cargo clippy -- -D warnings`, workspace tests, and a Linux AppImage golden-path build job
 
 ### Partial / known gaps
 
-- GPU process split (not live; App owns rendering)
-- Kernel sandbox apply may fail open (process continues)
-- JS invoke via console bridge (works; not as robust as native ports)
-- `@ferrumite/api` TypeScript package is thin; types incomplete
-- Tray runtime `set-icon` still limited (procedural icon path)
-- Packaging: not a full Electron Builder / `tauri-cli` equivalent
-- macOS App Sandbox via entitlements (SBPL path first)
-- First-party persistence plugins: SQLite and persistent JSON key-value storage
-- Servo web-compat for heavy modern SPAs / WebRTC / media — **engine-limited**
+- **Servo web compatibility**: heavy modern SPAs, WebRTC, and media-intensive apps remain **engine-limited** compared to Chromium (see [docs/supported_web_stacks.md](docs/supported_web_stacks.md))
+- **Invoke wire transport**: uses locked `POST http://ferrum.invoke/?payload=...` (64 KiB cap) because Servo 0.3 does not yet expose raw request bodies or native host↔DOM message ports (tracked upstream in [servo/servo#35665](https://github.com/servo/servo/issues/35665), consolidating [servo/servo#47370](https://github.com/servo/servo/issues/47370), with active PR [servo/servo#50462](https://github.com/servo/servo/pull/50462)); bulk data uses `shm:*`
+- **Multi-OS installer CI proof**: Linux AppImage is built and asserted in CI, while macOS signed/notarized DMG and Windows signed NSIS/MSIX pipelines are implemented in CLI but not yet gated on live signing certificates in CI
+- **Optional GPU process split**: App owns rendering/GPU today; dedicated GPU process protocol types are reserved for future opt-in isolation
+- **Ecosystem size**: 3 official WASM plugins ship in tree, far smaller than the Tauri/Electron plugin ecosystems
 
 ### Future scope
 
-- Mobile (iOS / Android)
-- Store distribution templates (App Store, Play, MSIX, snap, flatpak, …)
-- Remote-loaded URLs with strict default-deny CSP
-- Plugin marketplace / signed WASM distribution
-- Deeper Tauri-compatible JS API surface and Vite HMR workflow
+- Dedicated optional GPU process split
+- Native message-channel or request-body invoke transport once exposed by upstream Servo
+- Signed macOS/Windows installer CI proof and store distribution workflows
+- Plugin marketplace / signed WASM distribution and broader first-party plugin set
+- Deeper Vite HMR integration and remote-URL apps with strict default-deny CSP
+- Mobile (iOS / Android) if/when windowing + engine allow
 
 ---
 
@@ -358,10 +352,10 @@ Ferrumite ships a full engine, so empty-app size and RSS sit **between Tauri (sy
 | Metric | Directional expectation |
 |---|---|
 | Install size | Tens of MB (Servo + app), not few-MB Tauri |
-| Idle RSS | Higher than WKWebView; typically lower than full Chromium class apps |
-| Cold start | Sensitive to Servo + multi-process spawn |
+| Idle RSS | Higher than WKWebView; typically lower than full Chromium-class apps |
+| Cold start | Sensitive to Servo + helper spawn |
 
-**No formal public benchmark suite is checked into this tree as a CI gate.** Treat any absolute numbers elsewhere as non-authoritative until measured on your hardware and UI. Prefer measuring `cargo run -p ferrum-api --release` and your real frontend.
+**No formal public benchmark suite is checked into this tree as a CI gate.** Treat any absolute numbers elsewhere as non-authoritative until measured on your hardware and UI. Prefer measuring `cargo run -p minimal --release` and your real frontend.
 
 ---
 
@@ -370,33 +364,37 @@ Ferrumite ships a full engine, so empty-app size and RSS sit **between Tauri (sy
 ```
 ferrumite/
 ├── crates/
-│   ├── ferrum-api/              # user-facing facade (AppBuilder, App, asset server)
-│   ├── ferrum-core/             # Main loop, IPC router, app_process, plugins, commands
+│   ├── ferrum-api/              # stable v0.2 public Rust API (App, AppBuilder, asset server)
+│   ├── ferrum-bridge-contract/  # static JS↔Rust invoke channel & shim drift analyzer
+│   ├── ferrum-config/           # live-reloading ConfigStore + OS-keyring SecretStore
+│   ├── ferrum-core/             # Main daemon, IPC router, enforcer, app_process, ferrum://, plugins
 │   ├── ferrum-helper/           # multi-role child (--type=app|plugin-broker|plugin-worker)
-│   ├── ferrum-ipc-protocol/     # MessageHeader + payload enums
-│   ├── ferrum-sandbox/          # Linux / macOS / Windows sandbox profiles
-│   ├── ferrum-config/           # config + secret stores
-│   ├── ferrum-updater/          # signed manifest, staging, rollback
-│   ├── ferrum-process-registry/ # supervised child processes
-│   ├── ferrum-runtime/          # runtime helpers / bindings placeholder
-│   ├── ferrum-net/              # proxy client / PAC / no_proxy
-│   ├── ferrum-os/               # dialogs, clipboard, notifications, shell
-│   ├── ferrum-shm/              # shared-memory primitives
-│   ├── ferrum-shm-bridge/       # typed shm bridge
-│   ├── ferrum-single-instance/  # single-instance + deep links
-│   ├── ferrum-macro/            # #[command] proc-macro
-│   └── ferrum-plugin-api/       # types for plugin authors + host
+│   ├── ferrum-ipc-protocol/     # MessageHeader + IPC payload definitions
+│   ├── ferrum-macro/            # #[command] and #[ferrum_plugin] proc-macros
+│   ├── ferrum-net/              # scoped proxy client / PAC / no_proxy
+│   ├── ferrum-os/               # native dialogs, clipboard, notifications, shell
+│   ├── ferrum-plugin-api/       # shared types for plugin authors + host
+│   ├── ferrum-process-registry/ # supervised child processes + per-OS tree kill
+│   ├── ferrum-sandbox/          # Linux / macOS / Windows sandbox profiles + attestation
+│   ├── ferrum-shm/              # low-level OS shared-memory primitives
+│   ├── ferrum-shm-bridge/       # DashMap-backed typed SHM segment bridge
+│   ├── ferrum-single-instance/  # single-instance lock + deep-link forwarding
+│   └── ferrum-updater/          # Ed25519-signed manifests, staging, RollbackRegistry
 ├── plugins/
-│   └── ferrum-plugin-fs/        # sample filesystem plugin
+│   ├── ferrum-plugin-fs/        # official filesystem WASM plugin
+│   ├── ferrum-plugin-kv/        # official persistent JSON key-value WASM plugin
+│   └── ferrum-plugin-sqlite/    # official SQLite WASM plugin
 ├── packages/
-│   ├── api/                     # TypeScript façade over window.ferrum
-│   └── test/                    # headless JS shim + drift tests
+│   ├── api/                     # @ferrumite/api TypeScript SDK + shim.js + drift test
+│   └── test/                    # @ferrumite/test headless UI smoke + shim isolation tests
 ├── examples/
-│   ├── minimal/                 # smoke-test app: IPC + single window
-│   └── capability-demo/         # multi-window + capability-gated invoke (P-37)
-├── cli/                         # ferrumite CLI (new / build / dev / bundle)
-├── docs/                        # feature guides
-├── architecture.md              # problem inventory + 10-day productization plan
+│   ├── minimal/                 # single-window smoke-test app (IPC + #[command])
+│   └── capability-demo/         # multi-window + capability-gated invoke demo
+├── cli/                         # ferrumite-cli (new / build / dev / bundle / sign-update / generate-key)
+├── schemas/
+│   └── ferrum.config.schema.json # JSON Schema for ferrum.config.json
+├── docs/                        # feature, security, API, and operations guides (23 docs)
+├── run_smoke.sh                 # one-command minimal example smoke runner
 └── ferrum.config.template.json  # secure-default config template (copy per app)
 ```
 
@@ -406,79 +404,98 @@ ferrumite/
 
 | Doc | Topic |
 |---|---|
-| [architecture.md](architecture.md) | Problem inventory, 10-day productization plan, framework decisions |
-| `docs/window_api.md` | Window config, multi-window patterns |
-| `docs/splash_screen_integration.md` | Splash → first-frame → swap |
-| `docs/auto_updater.md` | Manifests, channels, rollback |
-| `docs/configuration_engine.md` | `ferrum.config.json` |
-| `docs/invoke_error_handling.md` | JS ↔ Rust errors |
-| `docs/keyboard_shortcuts.md` | Global + per-window shortcuts |
-| `docs/preload_css.md` | Injected shim / preload CSS |
-| `docs/single_instance_and_deep_links.md` | Deep links, secondary instance |
-| `docs/asynchronous_event_api.md` | Events / emit |
-| `docs/binary_events.md` | Binary event wire format |
-| `docs/startup_window_visibility.md` | First-frame reveal |
-| `docs/supported_web_stacks.md` | Supported UI stacks & Servo matrix |
-| `docs/developer_cli.md` | CLI commands |
+| [docs/public_api.md](docs/public_api.md) | Stable v0.2 Rust public API allowlist (`ferrum-api`) |
+| [docs/security_model.md](docs/security_model.md) | Layered security model, navigation/IPC allowlists, CSP, error envelopes |
+| [docs/permissions.md](docs/permissions.md) | Capability identifier catalogue and allow/deny rule syntax |
+| [docs/sandbox_privileges.md](docs/sandbox_privileges.md) | Per-platform kernel sandbox profiles and runtime attestation |
+| [docs/supply_chain.md](docs/supply_chain.md) | Servo/dependency pin policy and CVE upgrade playbook |
+| [docs/supported_web_stacks.md](docs/supported_web_stacks.md) | Supported UI stacks and Servo compatibility matrix |
+| [docs/standard_plugins.md](docs/standard_plugins.md) | First-party WASM plugins (`fs`, `sqlite`, `kv`) |
+| [docs/application_lifecycle.md](docs/application_lifecycle.md) | Graceful shutdown, `before-exit` events, and `app:relaunch` |
+| [docs/window_api.md](docs/window_api.md) | Capability-based window control and multi-window patterns |
+| [docs/startup_window_visibility.md](docs/startup_window_visibility.md) | Lazy-spawning and first-frame window reveal |
+| [docs/splash_screen_integration.md](docs/splash_screen_integration.md) | Splashscreen → first-frame → main window handoff |
+| [docs/configuration_engine.md](docs/configuration_engine.md) | `ferrum.config.json` configuration engine |
+| [docs/invoke_error_handling.md](docs/invoke_error_handling.md) | `Result<T, E>` and `InvokeError` propagation across JS ↔ Rust |
+| [docs/asynchronous_event_api.md](docs/asynchronous_event_api.md) | Bidirectional async event bus (`emit`, `listen`, targeted events) |
+| [docs/binary_events.md](docs/binary_events.md) | Binary event wire format (`ArrayBuffer` delivery) |
+| [docs/http_fetch.md](docs/http_fetch.md) | Capability-gated, SSRF-protected host HTTP client |
+| [docs/filesystem_watchers.md](docs/filesystem_watchers.md) | Capability-gated native filesystem watchers (`fs.watch`) |
+| [docs/keyboard_shortcuts.md](docs/keyboard_shortcuts.md) | Global and per-window keyboard shortcuts |
+| [docs/preload_css.md](docs/preload_css.md) | Preloading custom CSS stylesheets from Rust |
+| [docs/single_instance_and_deep_links.md](docs/single_instance_and_deep_links.md) | Single-instance locking and custom URL scheme forwarding |
+| [docs/auto_updater.md](docs/auto_updater.md) | Ed25519-signed manifests, update channels, and rollback |
+| [docs/developer_cli.md](docs/developer_cli.md) | `ferrumite-cli` scaffolding, dev server, bundling, and signing |
+| [docs/install_layout.md](docs/install_layout.md) | Dual-binary install layout (main executable + `ferrum-helper`) |
 
 ---
 
 ## Roadmap
 
-Aligned with architecture reality and [architecture.md](architecture.md) status.
-
 ### Near term (productization)
 
-- Harden multi-OS CI (Linux / macOS / Windows build + smoke boot)
-- Expand typed `packages/api` and document the full `window.ferrum` surface
-- Packaging templates: AppImage / NSIS / `.app` beyond scaffolding
-- Tray runtime icon; sandbox apply metrics / fail policies for production
-- Servo compat checklist for supported UI stacks
+- Extend golden-path CI bundle verification from Linux AppImage to signed/notarized macOS DMG and Windows MSIX/NSIS
+- Expand Servo compatibility testing and reference templates for supported UI stacks
+- Keep tightening `@ferrumite/api` TypeScript definitions and bridge-contract coverage
+- Wire `SandboxAttestation` reporting for `plugin-broker` and `plugin-worker` alongside `app`
 
 ### Medium term (Tauri-class simple apps)
 
-- GPU process split (optional)
-- Stronger native invoke channel (replace console bridge)
-- Vite / HMR workflow against running host
-- Broader first-party plugins beyond FS, SQLite, and KV
-- Apple entitlements path alongside SBPL
+- Native message-channel (`MessagePort`) invoke transport once upstream [servo/servo#35665](https://github.com/servo/servo/issues/35665) / [servo/servo#50462](https://github.com/servo/servo/pull/50462) lands in a Servo release
+- Optional dedicated GPU process split
+- Richer Vite HMR dev workflow against the running host
+- Broader first-party WASM plugin catalog beyond `fs`, `sqlite`, and `kv`
 
 ### Longer term (category depth)
 
-- Electron-class apps only where Servo (or a future engine strategy) is enough
-- Plugin marketplace / signed WASM distribution
-- Remote URLs with default-deny CSP
+- Electron-class apps where Servo (or a future engine strategy) meets web-compat needs
+- Plugin marketplace and signed WASM artifact distribution
+- Remote-loaded URLs with strict default-deny CSP
 - Mobile ports if/when windowing + engine allow
 
 ---
 
 ## Contributing
 
-Contributions are welcome—especially from people who have shipped Tauri, Electron, or Wails apps and can keep claims honest against code.
+Contributions are welcome — especially from people who have shipped Tauri, Electron, or Wails apps and can keep claims honest against code.
 
 ### Development setup
 
 ```bash
-# Prereqs: Rust 1.85+ (2024 edition). On Debian/Ubuntu-like systems:
+# Prereqs: Rust 1.85+ (2024 edition), Bun. On Debian/Ubuntu-like systems:
 sudo apt install build-essential libssl-dev libgtk-3-dev \
-                 libxcb-shape0-dev libxcb-xfixes0-dev lld
+                 libxcb-shape0-dev libxcb-xfixes0-dev lld xvfb
 
 git clone <this-repo>
 cd ferrumite
-cargo build --workspace --all-targets
-cargo test  --workspace
-cargo run -p minimal --release   # boots the minimal example window
+make hooks       # enable .githooks/pre-commit
+make build-dev
+make test
+./run_smoke.sh   # boots the minimal example window
 ```
 
-### Workflow
+### CI quality gates & workflow
 
-1. **One problem per PR** when possible.
-2. **`cargo check --workspace --all-targets`** clean before review.
-3. **`cargo test --workspace`** green for code you touch; add tests with new logic.
-4. **`cargo run -p minimal`** should boot without panic / handshake stall.
-5. **Conventional commits**, one-line messages (`feat:`, `fix:`, `docs:`, …).
-6. Prefer **`cargo add` / `cargo update`** over hand-editing lockfile dependency graphs.
-7. **`cargo fmt`** and **`cargo clippy`** before push when practical.
+See [COMMIT_RULES.md](COMMIT_RULES.md) for the full commit checklist and hook policy. Run `make precommit` before committing (or enable `.githooks/pre-commit` once per clone via `make hooks`).
+
+1. **One problem per PR / commit** when possible.
+2. **Formatting & Clippy (hard CI gates):**
+   ```bash
+   make fmt-check
+   make clippy
+   ```
+3. **Rust build & tests:**
+   ```bash
+   make check
+   make test-rust   # auto-wraps with xvfb-run -a when headless on Linux
+   ```
+4. **JS bridge contract, drift & isolation checks (Bun):**
+   ```bash
+   make test-js     # runs ferrum-bridge-manifest, test_drift.js, test_ui_smoke.js, test_shim_isolation.js
+   ```
+5. **Smoke boot:** `make run-release` (`examples/minimal`) should boot cleanly without panic or handshake stall.
+6. **Human-readable commits:** follow [COMMIT_RULES.md](COMMIT_RULES.md) (single-line headline, clear what/why, no emoji spam or trailers).
+7. Prefer **`cargo add` / `cargo update`** over hand-editing `Cargo.lock`, and **`bun`** for all JS/TS commands.
 
 ### Coding conventions
 
@@ -486,23 +503,24 @@ cargo run -p minimal --release   # boots the minimal example window
 - Prefer **`parking_lot::Mutex`** in sync host paths; do not hold `tokio::sync::Mutex` across unexpected boundaries.
 - **Never `block_on` inside an already-running Tokio runtime** from sync contexts that re-enter the runtime.
 - Cross-crate IPC types live in **`ferrum-ipc-protocol`**.
-- OS gates via **`#[cfg(target_os = "...")]`** and platform modules under sandbox / process-registry / single-instance.
+- OS gates via **`#[cfg(target_os = "...")]`** and platform modules under `ferrum-sandbox`, `ferrum-process-registry`, and `ferrum-single-instance`.
 - Comments explain **why**, not restating the code.
 
 ### Adding a crate
 
 1. Define the boundary (who depends on it, what stays out).
-2. `cargo new --lib crates/<name>` and add to workspace `members`.
-3. Keep the crate warning-clean with minimal surface.
+2. `cargo new --lib crates/<name>` and add to workspace `members` in `Cargo.toml`.
+3. Keep the crate `cargo clippy -- -D warnings` clean with a minimal surface.
 
 ### Adding a plugin
 
-Plugins are WASM modules under `plugins/<name>/`:
+Plugins are `wasm32-wasip1` modules under `plugins/<name>/`:
 
 1. Build a `.wasm` loadable by `ferrum-helper --type=plugin-worker`.
+2. Use the standard plugin ABI (`__ferrum_abi_invoke` / `ferrum-plugin-api`) — no free host imports.
+3. Declare explicit capabilities in `ferrum.config.json` and exercise a broker round-trip in tests.
 
-Published npm plugins are mounted automatically during `ferrumite build`. Packages named
-`@ferrumite/plugin-*` or `ferrumite-plugin-*` can declare their artifact in `package.json`:
+Published npm plugins are mounted automatically during `ferrumite-cli build`. Packages named `@ferrumite/plugin-*` or `ferrumite-plugin-*` can declare their artifact in `package.json`:
 
 ```json
 {
@@ -515,17 +533,12 @@ Published npm plugins are mounted automatically during `ferrumite build`. Packag
 }
 ```
 
-Ferrumite discovers the installed package in `node_modules`, confines the resolved `.wasm`
-path to that package, and adds an idempotent plugin instance to `ferrum.config.json`. Newly
-discovered plugins receive no permissions by default; applications must grant explicit scopes.
-2. Use the host ABI (`__ferrum_abi_invoke` / documented plugin API)—no free host imports.
-3. Declare capabilities; exercise a broker round-trip in tests when possible.
+Ferrumite discovers the installed package in `node_modules`, confines the resolved `.wasm` path to that package, and adds an idempotent plugin instance to `ferrum.config.json`. Newly discovered plugins receive no permissions by default; applications must grant explicit scopes.
 
 ### Docs
 
-- User-facing: `docs/<feature>.md`.
-- Completeness / competitive honesty: update **[architecture.md](architecture.md)** statuses when major pillars change.
-- Keep README feature lists aligned with code (prefer “implemented / partial / future”).
+- User-facing guides live in `docs/<feature>.md`.
+- Keep `README.md` feature lists, status tables, and links aligned with the code (prefer "implemented / partial / future").
 
 ### Security disclosures
 
