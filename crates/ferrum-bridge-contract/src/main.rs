@@ -419,8 +419,5 @@ fn looks_like_channel(s: &str) -> bool {
         "this",
         "self",
     ];
-    if BLOCKLIST.contains(&s) {
-        return false;
-    }
-    true
+    !BLOCKLIST.contains(&s)
 }
